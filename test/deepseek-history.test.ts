@@ -81,6 +81,7 @@ describe("DeepSeek v4 transcript projection", () => {
   it("reads a real Minimal log, with prompts, reasoning, reply, and ordinary tool frames", async () => {
     await put(logFile("minimal", "synthetic-minimal", "session.v4.jsonl"), plain);
     const history = await readDeepSeekHistory(storage, "minimal", "synthetic-minimal", cwd);
+    expect(history?.frames.find(frame => frame.type === "agentEnd")).toMatchObject({ timestampMs: 1700000012000 });
     expect(history?.userMessages).toBe(1);
     expect(history?.frames).toContainEqual(expect.objectContaining({
       type: "userMessageChunk", text: "SYNTHETIC_ROOT: print output and delegate if available.", forkBefore: FIRST_PROMPT_EDIT,

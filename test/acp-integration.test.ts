@@ -260,7 +260,8 @@ describe("ACP integration (real subprocess, fake CLI)", () => {
       expect(live.filter((msg) => msg.type === "agentEnd")).toEqual([
         { type: "agentEnd", meta: expect.any(Object), durationMs: 5_000, stopped: cancelled },
       ]);
-      expect(session.buffer.filter((msg) => msg.type === "agentEnd")).toEqual(live.filter((msg) => msg.type === "agentEnd"));
+      expect(session.buffer.filter((msg) => msg.type === "agentEnd")).toEqual(
+        live.filter((msg) => msg.type === "agentEnd").map(msg => ({ ...msg, timestampMs: expect.any(Number) })));
     } finally {
       clock.mockRestore();
     }

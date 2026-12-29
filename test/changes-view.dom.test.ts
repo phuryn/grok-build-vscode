@@ -1631,7 +1631,7 @@ describe("late git availability and existing turn cards", () => {
     await settle();
     dispatch(h.window, { type: "agentStart" });
     dispatch(h.window, { type: "toolCall", call: { toolCallId: "edit", kind: "edit", title: "Edit a.ts" } });
-    dispatch(h.window, { type: "toolCallUpdate", call: { toolCallId: "edit", content: [
+    dispatch(h.window, { type: "toolCallUpdate", call: { toolCallId: "edit", status: "completed", content: [
       { type: "diff", path: "a.ts", oldText: "x", newText: "y" },
     ] } });
     dispatch(h.window, { type: "agentEnd" });

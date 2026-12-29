@@ -8,7 +8,7 @@ function start(window: any, turnId?: string, cwd = "/repo") {
   if (turnId) dispatch(window, { type: "turnDiffBaseline", turnId, cwd });
 }
 function edit(window: any, id: string, path = "a.ts", oldText = "old", newText = "new") {
-  dispatch(window, { type: "toolCall", call: { toolCallId: id, kind: "edit", title: "Edit " + path,
+  dispatch(window, { type: "toolCall", call: { toolCallId: id, status: "completed", kind: "edit", title: "Edit " + path,
     content: [{ type: "diff", path, oldText, newText }] } });
 }
 const rows = (doc: Document) => [...doc.querySelectorAll(".turn-diff-file")];

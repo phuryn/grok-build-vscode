@@ -8860,9 +8860,22 @@ Only continue if you trust this code.`,
       : undefined;
     if (!usesTextFork(session.provider) && forkPoint && session.activeSessionId) {
       const id = session.activeSessionId;
+      const end = Date.now();
+      message = { ...message, timestampMs: end };
+      let prompt: HostMsg | undefined;
+      for (let i = session.buffer.length - 1; i >= 0; i--) {
+        const frame = session.buffer[i];
+        if (frame.type === "agentEnd") break;
+        if (frame.type === "userMessage") { prompt = frame; break; }
+      }
+      const timing = { id: forkPoint, end,
+        ...(prompt?.type === "userMessage" && !prompt.steer && prompt.timestampMs ? {
+          sent: prompt.timestampMs, promptHash: createHash("sha256").update(forkPoint).update(prompt.text).digest("base64"),
+        } : {}) };
       void this.updateSessionMeta((current) => ({
         ...current,
-        [id]: { ...current[id], forkReplyIds: [...new Set([...(current[id]?.forkReplyIds ?? []), forkPoint])] },
+        [id]: { ...current[id], forkReplyIds: [...new Set([...(current[id]?.forkReplyIds ?? []), forkPoint])],
+          replyTimes: [...(current[id]?.replyTimes ?? []), timing].slice(-200) },
       })).catch(() => this.host.appendLine("[fork] could not record the turn end"));
     }
     this.emit(session, forkPoint ? { ...message, forkPoint } : message);
@@ -13834,6 +13847,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         // models only appeared after clicking New session — for a session
         // that already was new. Re-post the catalog so the picker picks it up
         // in place.
+        if ((provider === "claude" || provider === "muse" || provider === "agy") && nowUsable.includes(provider)
+            && !this.state.get<ProviderModelCache>(PROVIDER_MODEL_CACHE_KEY, {})[provider]?.models?.length) {
+          // Auth status alone can prove sign-in without opening a session or listing models.
+          void this.rereadProviderModels(provider);
+        }
         if (usesAdapterHistory(provider)) this.scheduleAdapterHistoryRefresh(provider, this.sessionCwd(session));
         if (!session.hasHistory) this.postSessionModels(session);
         this.postSessionsList();
@@ -27692,6 +27710,14 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    * focused one, so this is behaviorally identical to `post`.)
    */
   private emit(session: Session, message: HostMsg): void {
+    if (session.replaying && message.type === "messageChunk" && message.forkPoint) {
+      const time = session.replayTimes?.get(message.forkPoint);
+      if (time) {
+        // A steer, attachment or external edit can change the preceding prompt.
+        const samePrompt = time.sent && time.promptHash === createHash("sha256").update(message.forkPoint).update(session.replayUserRaw).digest("base64");
+        message = { ...message, timestampMs: message.timestampMs ?? time.end, ...(samePrompt ? { promptTimestampMs: time.sent } : {}) };
+      }
+    }
     // Both live ACP events and cold replay enter here, before any transcript
     // buffer or surface sees the tool payload. Keep the provider's object intact.
     if (message.type === "toolCall" || message.type === "toolCallUpdate" ||
@@ -27742,6 +27768,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (session.turnToken && (message.type === "toolCall" || message.type === "toolCallUpdate"
       || message.type === "permissionRequest")) this.pendingTurnDiffCaptures.delete(session.turnToken);
     if (session.suppressContent && GrokSidebar.SUPPRESS_TYPES.has(message.type)) return;
+    // Keep the host observation in the replay buffer. Never date a loaded
+    // message with the time it happened to reach this process.
+    const buffered = !session.replaying && (message.type === "userMessage" || message.type === "agentEnd") && message.timestampMs === undefined
+      ? { ...message, timestampMs: Date.now() } : message;
     if (message.type === "clearMessages") {
       protectedToolFiles.delete(session);
       session.buffer = [];
@@ -27754,10 +27784,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     } else if ((message.type === "userMessage" && message.correctionId) || (message.type === "steerPreview" && message.remove)) {
       const index = session.buffer.findIndex(frame => frame.type === "steerPreview" && frame.correctionId === message.correctionId);
       if (message.type === "userMessage") {
-        if (index >= 0) session.buffer[index] = message;
-        else session.buffer.push(message);
+        if (index >= 0) session.buffer[index] = buffered;
+        else session.buffer.push(buffered);
       } else if (index >= 0) session.buffer.splice(index, 1);
-    } else if (!GrokSidebar.TRANSIENT_TYPES.has(message.type)) session.buffer.push(message);
+    } else if (!GrokSidebar.TRANSIENT_TYPES.has(message.type)) session.buffer.push(buffered);
     if (message.type === "agentStart" || message.type === "clearMessages") retireAlert(session);
     if (message.type === "runProgress" || message.type === "subagentUpdate" || message.type === "toolCallUpdate"
       || message.type === "backgroundCommands" || message.type === "toolCall") alertWorkChanged(session);
@@ -27906,10 +27936,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         if (id && session.client?.supportsTurnFork?.()) {
           const meta = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
           session.forkPoints.load(meta[id]?.forkReplyIds ?? []);
+          session.replayTimes = new Map(meta[id]?.replyTimes?.map(time => [time.id, time]));
         }
         this.emit(session, { type: "historyReplay", active: true });
       },
       onFinish: () => {
+        session.replayTimes = undefined;
         const cards = this.replayHelperCards?.get(session);
         this.replayHelperCards?.delete(session);
         for (const card of cards ?? []) this.emit(session, card.frame);
@@ -29126,7 +29158,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       if (id && !session.replaying) {
         void this.updateSessionMeta((current) => {
           if (!current[id]?.forkReplyIds?.length) return null;
-          return { ...current, [id]: { ...current[id], forkReplyIds: [] } };
+          return { ...current, [id]: { ...current[id], forkReplyIds: [], replyTimes: [] } };
         }).catch(() => this.host.appendLine("[fork] could not clear pre-compaction turn ends"));
       }
     }

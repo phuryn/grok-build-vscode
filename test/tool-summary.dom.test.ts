@@ -65,7 +65,7 @@ describe("tool-call rollup categorization (live, kind present)", () => {
     const { window, doc } = bootWebview();
     dispatch(window, tc({ toolCallId: "1", kind: "read", rawInput: { path: "/a.ts" } }));
     dispatch(window, tc({ toolCallId: "2", kind: "execute", rawInput: { command: "npm test" } }));
-    dispatch(window, tc({ toolCallId: "3", kind: "edit", rawInput: { path: "/a.ts", contents: "x" } }));
+    dispatch(window, tc({ toolCallId: "3", status: "completed", kind: "edit", rawInput: { path: "/a.ts", contents: "x" } }));
     close(window);
     expect(groupLabel(doc)).toBe("Explored 1 item, edited 1 file, ran 1 command");
   });
@@ -393,7 +393,7 @@ describe("real transcripts — Grok + Composer", () => {
   it("Composer: a grep + an edit was 'Ran 2 commands' → 'Explored 1 item, edited 1 file'", () => {
     const { window, doc } = bootWebview();
     dispatch(window, tc({ toolCallId: "1", kind: "search", title: "Write\\(|Edit\\(", rawInput: { pattern: "Write\\(|Edit\\(" } }));
-    dispatch(window, tc({ toolCallId: "2", kind: "edit", title: "Edit `/x/.env`", rawInput: { path: "/x/.env", contents: "" } }));
+    dispatch(window, tc({ toolCallId: "2", status: "completed", kind: "edit", title: "Edit `/x/.env`", rawInput: { path: "/x/.env", contents: "" } }));
     close(window);
     expect(groupLabel(doc)).toBe("Explored 1 item, edited 1 file");
   });

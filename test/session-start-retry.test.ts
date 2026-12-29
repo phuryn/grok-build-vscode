@@ -539,7 +539,7 @@ describe("startSession bounded spawn retry", () => {
     expect(resumed).not.toBe(first);
     expect(startErrors(sidebar)).toEqual([]);
     expect(session.buffer.slice(0, held.length)).toEqual(held);
-    expect(session.buffer).toContainEqual({ type: "userMessage", text: "Keep my failed message" });
+    expect(session.buffer).toContainEqual({ type: "userMessage", text: "Keep my failed message", timestampMs: expect.any(Number) });
     expect(session.userMessageCount).toBe(1);
     expect(session.hasHistory).toBe(true);
     expect(session.turnToken).toBeUndefined();

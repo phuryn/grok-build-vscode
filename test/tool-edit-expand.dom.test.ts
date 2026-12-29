@@ -23,7 +23,7 @@ describe("single-edit tool group stays expandable + reviewable (#30, #45)", () =
     const { window, posted, doc } = bootWebview();
 
     dispatch(window, { type: "toolCall", call: EDIT_CALL });
-    dispatch(window, { type: "toolCallUpdate", call: { toolCallId: "tc1", content: [DIFF] } });
+    dispatch(window, { type: "toolCallUpdate", call: { toolCallId: "tc1", status: "completed", content: [DIFF] } });
     dispatch(window, { type: "promptComplete", meta: {} }); // turn boundary → closeToolGroup
 
     const group = doc.querySelector(".tool-group");
@@ -259,9 +259,9 @@ describe("single-edit tool group stays expandable + reviewable (#30, #45)", () =
     // Two edits to the SAME file → "Edited 1 file", totals summed. grok's edit
     // tool_call carries the path in rawInput.file_path.
     dispatch(window, { type: "toolCall", call: { toolCallId: "e1", kind: "edit", title: "Edit a.ts", rawInput: { file_path: "a.ts" } } });
-    dispatch(window, { type: "toolCallUpdate", call: { toolCallId: "e1", content: [{ type: "diff", path: "a.ts", oldText: "1", newText: "1\n2" }] } });
+    dispatch(window, { type: "toolCallUpdate", call: { toolCallId: "e1", status: "completed", content: [{ type: "diff", path: "a.ts", oldText: "1", newText: "1\n2" }] } });
     dispatch(window, { type: "toolCall", call: { toolCallId: "e2", kind: "edit", title: "Edit a.ts", rawInput: { file_path: "a.ts" } } });
-    dispatch(window, { type: "toolCallUpdate", call: { toolCallId: "e2", content: [{ type: "diff", path: "a.ts", oldText: "x", newText: "y" }] } });
+    dispatch(window, { type: "toolCallUpdate", call: { toolCallId: "e2", status: "completed", content: [{ type: "diff", path: "a.ts", oldText: "x", newText: "y" }] } });
     dispatch(window, { type: "promptComplete", meta: {} });
 
     const label = doc.querySelector(".tool-group-label")!;
@@ -279,7 +279,7 @@ describe("single-edit tool group stays expandable + reviewable (#30, #45)", () =
 describe("edit totals paint mid-turn, before the batch closes (#45 follow-up)", () => {
   const edit = (window: any, id: string, file: string, oldText: string, newText: string) => {
     dispatch(window, { type: "toolCall", call: { toolCallId: id, kind: "edit", title: `Edit ${file}`, rawInput: { file_path: file } } });
-    dispatch(window, { type: "toolCallUpdate", call: { toolCallId: id, kind: "edit", title: `Edit \`${file}\``, content: [{ type: "diff", path: file, oldText, newText }] } });
+    dispatch(window, { type: "toolCallUpdate", call: { toolCallId: id, status: "completed", kind: "edit", title: `Edit \`${file}\``, content: [{ type: "diff", path: file, oldText, newText }] } });
   };
 
   it("shows totals on the IN-PROGRESS header and grows them per edit — no promptComplete", () => {
@@ -371,12 +371,12 @@ describe("the authoritative completed diff corrects the optimistic echo (#45 fol
   it("an identical repaint is still a no-op (buffer replay stays idempotent)", () => {
     const { window, doc } = bootWebview();
     dispatch(window, { type: "toolCall", call: EDIT_CALL });
-    dispatch(window, { type: "toolCallUpdate", call: { toolCallId: "tc1", content: [DIFF] } });
+    dispatch(window, { type: "toolCallUpdate", call: { toolCallId: "tc1", status: "completed", content: [DIFF] } });
     const item = doc.querySelector(".tool-item")!;
     click(window, item); // user opens the diff
     expect((doc.querySelector(".tool-item-details") as HTMLElement).hidden).toBe(false);
 
-    dispatch(window, { type: "toolCallUpdate", call: { toolCallId: "tc1", content: [DIFF] } }); // replay
+    dispatch(window, { type: "toolCallUpdate", call: { toolCallId: "tc1", status: "completed", content: [DIFF] } }); // replay
     expect(item.querySelectorAll(".diff-stat")).toHaveLength(1);
     expect(item.querySelectorAll(".tool-item-details")).toHaveLength(1);
     expect((doc.querySelector(".tool-item-details") as HTMLElement).hidden).toBe(false); // stays open

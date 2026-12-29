@@ -536,7 +536,7 @@ describe("VS Code conversation editor", () => {
       expect(panel.webview.postMessage).toHaveBeenLastCalledWith(message);
       expect(sidebarPost).toHaveBeenLastCalledWith({ ...message, suppressTurnSound: true });
       expect(controller.sendRemoteSession).toHaveBeenLastCalledWith(sidebar, message);
-      expect(sidebar.buffer.at(-1)).toEqual(message);
+      expect(sidebar.buffer.at(-1)).toEqual(message.type === "agentEnd" ? { ...message, timestampMs: expect.any(Number) } : message);
 
       controller.setLastEditorChat(undefined);
       controller.emit(sidebar, message);
@@ -848,8 +848,8 @@ describe("VS Code conversation editor", () => {
     controller.emit(first, end);
     expect(panels[0].webview.postMessage).toHaveBeenCalledWith(end);
     expect(panels[1].webview.postMessage).not.toHaveBeenCalledWith(end);
-    expect(first.buffer).toContainEqual(end);
-    expect(second.buffer).not.toContainEqual(end);
+    expect(first.buffer).toContainEqual({ ...end, timestampMs: expect.any(Number) });
+    expect(second.buffer).not.toContainEqual(expect.objectContaining(end));
     const preference = { type: "showTurnDuration", value: true };
     controller.post(preference);
     for (const panel of panels) expect(panel.webview.postMessage).toHaveBeenCalledWith(preference);

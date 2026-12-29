@@ -121,6 +121,34 @@ function sidebarFor(provider: "claude" | "codex") {
 }
 
 describe("the picker remembers effort per model", () => {
+  it("announces Terra Low after a new chat switches off the CLI default, but keeps a reopened chat at X-high", async () => {
+    const { sidebar, values } = sidebarFor("codex");
+    values["grok.defaultEffortByModel"] = { codex: { terra: "low" } };
+    const client = new AcpClient({ cliPath: "unused", cwd: "/", backend: new CodexBackend(),
+      effort: sidebar.defaultEffortForProvider("codex", "terra"), log: () => {} });
+    const announced: (string | undefined)[] = [];
+    client.on("modelChanged", () => announced.push(client.currentReasoningEffort));
+    const request = vi.fn(async (method: string, params: any) => {
+      if (method === "session/set_config_option") return { configOptions: [
+        { id: "model", currentValue: params.configId === "model" ? params.value : "terra" },
+        { id: "reasoning_effort", currentValue: params.configId === "model" ? "xhigh" : params.value },
+      ] };
+      return { sessionId: "chat", models: {
+        currentModelId: method === "session/load" ? "terra[xhigh]" : "sol[xhigh]",
+        availableModels: ["sol[low]", "sol[xhigh]", "terra[low]", "terra[xhigh]"].map(modelId => ({ modelId, name: modelId })),
+      } };
+    });
+    Object.assign(client, { request, refreshCommands: vi.fn(), refreshContextSelection: vi.fn() });
+    await client.newSession("terra");
+    expect(client.currentReasoningEffort).toBe("low");
+    expect.soft(announced.at(-1)).toBe("low");
+    request.mockClear();
+    await client.loadSession("old", "sol");
+    expect(client.currentModelId).toBe("terra");
+    expect(client.currentReasoningEffort).toBe("xhigh");
+    expect(request.mock.calls.map(([method]) => method)).toEqual(["session/load"]);
+  });
+
   it("Opus High, Sonnet Low, back to Opus runs at High", async () => {
     const { sidebar, client, values } = sidebarFor("claude");
     await sidebar.switchModel("sonnet");

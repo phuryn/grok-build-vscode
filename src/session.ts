@@ -373,6 +373,7 @@ export class Session {
    * *any* load is in progress (`runExclusiveHistoryLoad`).
    */
   replaying = false;
+  replayTimes?: Map<string, import("./sessions").ReplyTime>;
 
   /**
    * Exclusive in-flight history load (`replayLoadedHistory`). A second load on

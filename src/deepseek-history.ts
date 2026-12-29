@@ -227,10 +227,10 @@ export function parseDeepSeekHistory(text: string, id: string, cwd: string): Dee
     const start = () => {
       if (!started) { frames.push({ type: "agentStart" }); started = true; }
     };
-    const end = (completed: boolean) => {
+    const end = (completed: boolean, timestampMs?: number) => {
       if (started) {
         const frame: Extract<HostMsg, { type: "agentEnd" }> = {
-          type: "agentEnd", ...(completed && replyId ? { forkPoint: replyId } : {}),
+          type: "agentEnd", timestampMs, ...(completed && replyId ? { forkPoint: replyId } : {}),
         };
         frames.push(frame);
         if (completed && launches.size) completedLaunchTurns.push({ frame, children: launches });
@@ -260,7 +260,7 @@ export function parseDeepSeekHistory(text: string, id: string, cwd: string): Dee
           break;
         case "turn/end":
           if (turn === undefined || data.turn !== turn || !object(data.reason) || typeof data.reason.kind !== "string") return;
-          end(data.reason.kind === "completed");
+          end(data.reason.kind === "completed", event.time);
           break;
         case "user/message": {
           if (!message(data, "user") || !validSurface(event.surfaceOp)) return;

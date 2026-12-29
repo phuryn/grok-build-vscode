@@ -16696,21 +16696,27 @@
       : path.startsWith(prefix);
   }
 
-  function recordTurnEdit(turn, toolCallId, path, added, removed, openDiff, oldText, newText) {
+  function recordTurnEdit(item) {
+    const turn = item._turn || state.turn;
+    const { toolCallId, status } = item._call;
     if (!toolCallId) return;
+    if (status !== "completed") {
+      if (turn.edits.delete(toolCallId)) refreshTurnDiffSummaryUi(turn);
+      return;
+    }
+    const { added, removed, diff } = item._diffStat;
     turn.edits.set(toolCallId, {
       kind: "edit",
       // The tool row this edit came from. A remote cannot open a native diff
       // (openDiff is host-local in remote-policy.ts), so its only way to show
       // one is to expand the row that already has it.
       toolCallId,
-      path: path || "",
-      added: typeof added === "number" ? added : 0,
-      removed: typeof removed === "number" ? removed : 0,
-      openDiff: openDiff || null,
+      path: diff.path || "",
+      added, removed,
+      openDiff: openDiffMessage(diff),
       // Block-level strings for multi-edit chaining (first.old → last.new).
-      oldText: typeof oldText === "string" ? oldText : undefined,
-      newText: typeof newText === "string" ? newText : undefined,
+      oldText: diff.oldText,
+      newText: diff.newText,
     });
     refreshTurnDiffSummaryUi(turn);
   }
@@ -17388,18 +17394,23 @@
     // so two edits to one file must read "Edited 1 file", not 2). Pathless edits
     // stay distinct via a synthetic key.
     const editFiles = new Set();
+    let proposed = false;
     for (const c of calls) {
       const cat = categorize(c);
       const backgroundStatus = backgroundCommands.get(c.toolCallId)?.status;
       if (backgroundStatus === "running") runningCommand = true;
       if (backgroundStatus === "failed" && !failedIds.has(c.toolCallId)) failed[cat] = (failed[cat] || 0) + 1;
-      if (cat === "edit") editFiles.add(toolFilePath(c) || "__anon" + editFiles.size);
+      if (cat === "edit") {
+        if (c.status === "completed") editFiles.add(toolFilePath(c) || "__anon" + editFiles.size);
+        else proposed = true;
+      }
       else n[cat]++;
     }
     n.edit = editFiles.size;
     const parts = [];
     if (n.explore) parts.push(`explored ${formatCount(n.explore)} item${n.explore === 1 ? "" : "s"}` + failureCount("explore"));
     if (n.edit) parts.push(`edited ${formatCount(n.edit)} file${n.edit === 1 ? "" : "s"}` + failureCount("edit"));
+    else if (proposed) parts.push(l10n("proposed edits") + failureCount("edit"));
     if (n.delete) parts.push(`deleted ${formatCount(n.delete)} file${n.delete === 1 ? "" : "s"}` + failureCount("delete"));
     if (n.generate) parts.push(`generated ${formatCount(n.generate)} item${n.generate === 1 ? "" : "s"}` + failureCount("generate"));
     if (n.web) parts.push("searched web" + failureCount("web"));
@@ -18564,6 +18575,14 @@ ${fullText}`
     if (groupCalls && Array.isArray(groupCalls._calls)) {
       const idx = groupCalls._calls.findIndex((c) => c && c.toolCallId === id);
       if (idx >= 0) groupCalls._calls[idx] = merged;
+      // Approval closes the group before a status-only result can arrive.
+      if (update.status && (item._diffStat || categorize(merged) === "edit")) {
+        if (item._diffStat) {
+          recordTurnEdit(item);
+          recomputeGroupDiffTotals(item);
+        }
+        if (!groupCalls.classList.contains("in-progress")) showToolGroupSummary(groupCalls);
+      }
     }
     const labelEl = item.querySelector(".tool-item-label, .tool-label");
     if (labelEl) applyToolLabel(labelEl, merged, !item.classList.contains("workflow-tool-marker"));
@@ -18934,22 +18953,13 @@ ${fullText}`
       }
       blocks.push({ diff, hunks });
     }
-    item._diffStat = { added, removed, path: diffs[0] && diffs[0].path };
+    item._diffStat = { added, removed, diff: diffs[0] };
 
     // Turn-level summary: same counts as the row, keyed by toolCallId so an
     // echo→completed repaint replaces rather than double-counts. Block-level
     // old/new text enable chained multi-edit net recompute (first→last).
     // openDiff uses the first block (matches the row's "open diff →").
-    const d0 = diffs[0];
-    recordTurnEdit(
-      item._turn || state.turn, toolCallId,
-      d0 && d0.path,
-      added,
-      removed,
-      d0 ? openDiffMessage(d0) : null,
-      d0 ? d0.oldText : undefined,
-      d0 ? d0.newText : undefined,
-    );
+    recordTurnEdit(item);
     const diffPath = diffs[0] && diffs[0].path;
     if (diffPath && item._call && !toolFilePath(item._call)) {
       item._call.rawInput = { ...(item._call.rawInput || {}), path: diffPath };
@@ -19047,10 +19057,10 @@ ${fullText}`
     let anon = 0;
     for (const row of group.querySelectorAll(".tool-item")) {
       const s = row._diffStat;
-      if (!s) continue;
+      if (!s || row._call.status !== "completed") continue;
       t.added += s.added;
       t.removed += s.removed;
-      t.files.add(s.path || "__anon" + anon++);
+      t.files.add(s.diff.path || "__anon" + anon++);
     }
     group._diffTotals = t;
     paintGroupDiffTotals(group);
@@ -22149,6 +22159,7 @@ ${fullText}`
       globalThis.GrokChatSecrets?.parseOutcome(text));
     const body = addMessage("user", internal ? text : "", undefined,
       { timestampMs, steer, forkBefore: steer ? undefined : forkBefore });
+    state.turn.promptTime = !steer && body.closest(".msg")?.querySelector(".msg-timestamp");
     if (internal) return;
     const displayRaw = steer ? stripInterjectionEnvelope(text) : text;
     // The replayed prompt carries the <vscode-context> envelope we sent; strip it
@@ -22493,6 +22504,13 @@ ${fullText}`
 
   function turnAwaitsAnswer() {
     return !!liveTranscriptQueryAll(".card.permission:not(.resolved), .card.question:not(.resolved), .card.plan:not(.resolved):not(.plan-history)")[0];
+  }
+
+  function explainWaitingSteer() {
+    for (const badge of liveTranscriptQueryAll(".card:not(.resolved):not(.plan-history) .card-attention")) {
+      badge.setAttribute("role", "status");
+      badge.textContent = l10n("{0} will read your message after you answer.", agentName(true));
+    }
   }
 
   // Only work owned by this turn can take its working row's place.
@@ -23147,6 +23165,7 @@ ${fullText}`
     const what = document.createElement("span");
     what.className = "perm-resolved-what";
     what.textContent = title || "";
+    if (el._fullPermissionTitle) what.title = el._fullPermissionTitle;
     line.appendChild(what);
     el.appendChild(line);
   }
@@ -23610,6 +23629,12 @@ ${fullText}`
     if (pending.size) scrollToBottom();
   }
 
+  function approvalPath(path) {
+    const root = activeSessionName()?.cwd || activeSessionRecord()?.cwd || state.activeRepoCwd || state.cwd;
+    if (!root || !/^(?:[a-z]:[\\/]|\/|\\\\)/i.test(path) || path.split(/[\\/]/).includes("..")) return path;
+    return workspaceRelPath(path, root) || path;
+  }
+
   function addPermissionCard(req) {
     clearWelcome();
     hideGrokking();
@@ -23634,6 +23659,12 @@ ${fullText}`
       cardTitle = isCommandCard ? call.title || "Run command" : toolLabel(call, { full: true });
     }
     if (helperConsent) cardTitle = l10n("Let {0} use your other agents as helpers?", helperConsent.lead);
+    const originalTitle = cardTitle;
+    if (!isCommandCard && !helperConsent) {
+      const path = pathFromToolTitle({ title: cardTitle }) || cardTitle;
+      const shown = approvalPath(path);
+      if (shown !== path) cardTitle = cardTitle.replace(path, () => shown);
+    }
     const el = document.createElement("div");
     el.className = "card permission";
     // Tag the card so a buffered `permissionResolved` (replayed when this session
@@ -23646,6 +23677,10 @@ ${fullText}`
     // categorize()'s "command" bucket without being one.
     appendCommandPreview(el, cardTitle, "card-title command-card-title",
       isCommandCard ? state.commandLanguage : undefined, PERMISSION_COMMAND_PREVIEW_LINES, undefined, isCommandCard, isCommandCard);
+    if (cardTitle !== originalTitle) {
+      el._fullPermissionTitle = originalTitle;
+      el.querySelector(".card-title").title = originalTitle;
+    }
     if (call.protectedFile) workflowText(el, "card-subtitle", l10n("Environment file contents are hidden."));
     if (helperConsent) {
       workflowText(el, "card-subtitle", l10n("They make changes in their own copy of {0} and won't ask you about each step. {1} checks the result before anything reaches your files.", helperConsent.project, helperConsent.lead));
@@ -23670,7 +23705,8 @@ ${fullText}`
       subtitle.className = "card-subtitle";
       const oldLines = (diff.oldText || "").split("\n").length;
       const newLines = (diff.newText || "").split("\n").length;
-      subtitle.textContent = `${diff.path} — ${formatCount(oldLines)} → ${formatCount(newLines)} lines`;
+      subtitle.title = diff.path;
+      subtitle.textContent = `${approvalPath(diff.path)} — ${formatCount(oldLines)} → ${formatCount(newLines)} lines`;
       el.appendChild(subtitle);
 
       const openDiff = () => {
@@ -29750,7 +29786,7 @@ ${fullText}`
           if (!bubble.dataset.steerSettled) state.interjectionCount += 1;
         } else {
           beginPrompt(msg.steer);
-          const prompt = addMessage("user", wire, msg.chips || [], { steer: msg.steer, forkBefore: msg.forkBefore });
+          const prompt = addMessage("user", wire, msg.chips || [], { steer: msg.steer, forkBefore: msg.forkBefore, timestampMs: msg.timestampMs });
           bubble = prompt.closest(".msg");
           if (!prompt.classList.contains("agent-message-turn")) forceScrollToBottom(); // the person's own send (#16)
         }
@@ -29759,6 +29795,7 @@ ${fullText}`
           bubble.dataset.steerSettled = "1";
         }
         if (msg.steerUncertain) showUncertainSteer(bubble, wire);
+        else if (msg.steer) explainWaitingSteer();
         if (msg.stopAndSend === true) {
           const note = document.createElement("div");
           note.className = "queued-reason";
@@ -29810,6 +29847,14 @@ ${fullText}`
         appendAgent(msg.text, msg.agentMessageId);
         if (state.activeAgentEl && !state.suppressReplayTurn) {
           const actions = state.turnAgentActionsEl;
+          if (state.replaying && Number.isFinite(msg.timestampMs)) {
+            const ts = actions?.querySelector(".msg-timestamp");
+            if (ts) ts.textContent = formatTime(msg.timestampMs);
+            const prompt = state.turn.promptTime;
+            if (prompt && !prompt.textContent && Number.isFinite(msg.promptTimestampMs)) {
+              prompt.textContent = formatTime(msg.promptTimestampMs);
+            }
+          }
           const button = actions?.querySelector(".msg-fork-btn");
           if (button && button.dataset.messageId !== msg.messageId) button.remove();
           if (msg.forkPoint) addForkAction(actions, msg.forkPoint);
@@ -30504,7 +30549,7 @@ ${fullText}`
         }
         finishTurn();
         if (msg.forkPoint) addForkAction(state.turnAgentActionsEl, msg.forkPoint);
-        revealTurnFooter({ end: msg });
+        revealTurnFooter({ end: msg, timestampMs: msg.timestampMs });
         markLiveTurnFeedback();
         state.busy = false;
         updateSendButton();

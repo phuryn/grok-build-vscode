@@ -11,10 +11,10 @@ const diff = (path: string, oldText: string, newText: string) => ({
   newText,
 });
 
-function editUpdate(toolCallId: string, path: string, oldText: string, newText: string) {
+function editUpdate(toolCallId: string, path: string, oldText: string, newText: string, status = "completed") {
   return {
     type: "toolCallUpdate" as const,
-    call: { toolCallId, content: [diff(path, oldText, newText)] },
+    call: { toolCallId, status, content: [diff(path, oldText, newText)] },
   };
 }
 
@@ -356,7 +356,7 @@ describe("turn-level file change summary", () => {
     dispatch(window, { type: "agentStart" });
     dispatch(window, editCall("w1", "note.txt", "Write note.txt"));
     // Echo for overwrite: oldText empty → pure adds
-    dispatch(window, editUpdate("w1", "note.txt", "", "new\nline"));
+    dispatch(window, editUpdate("w1", "note.txt", "", "new\nline", "in_progress"));
     // Authoritative completed: real prior content
     dispatch(window, {
       type: "toolCallUpdate",

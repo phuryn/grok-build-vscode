@@ -70,6 +70,8 @@ export interface SessionListEntry {
   addableCwd?: string;
 }
 
+export interface ReplyTime { id: string; end: number; sent?: number; promptHash?: string }
+
 export interface SessionMetaOverride {
   /** Host-only, minted once for a linked conversation. Never put its id on the alert wire. */
   remoteAlert?: { ref: string; deviceId: string; cwd: string };
@@ -91,6 +93,8 @@ export interface SessionMetaOverride {
   continuedIn?: { id: string; title: string };
   /** Settled reply IDs observed live, matched by ID on adapter replay. */
   forkReplyIds?: string[];
+  /** Observed turn times keyed by the adapter's settled reply ID. */
+  replyTimes?: ReplyTime[];
   deepseekHarness?: "default" | "minimal";
   /** A prompt was sent through this host, including routine runs and failed turns. */
   deepseekPrompted?: boolean;

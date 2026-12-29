@@ -989,13 +989,13 @@ export type HostMsg =
   /** `steer` marks a mid-turn interjection (#52). It paints a user bubble but is
    *  NOT a prompt and gets no rewind point, so the bubble must not consume a
    *  rewind index — see refreshUserRewindButtons. */
-  | { type: "userMessage"; text: string; chips?: FileChip[]; steer?: boolean; submissionId?: string; contributionIds?: string[]; forkBefore?: string; vibeMessageId?: string;
+  | { type: "userMessage"; text: string; timestampMs?: number; chips?: FileChip[]; steer?: boolean; submissionId?: string; contributionIds?: string[]; forkBefore?: string; vibeMessageId?: string;
       correctionId?: string; steerUncertain?: true; stopAndSend?: true }
   | ({ type: "steerPreview"; correctionId: string } & ({ text: string; chips: FileChip[]; contributionIds?: string[]; remove?: never } | { remove: true }))
   | { type: "agentStart" }
   | { type: "thoughtChunk"; text: string }
   /** agentMessageId groups prose chunks independently of the fork-point messageId. */
-  | { type: "messageChunk"; text: string; agentMessageId?: string; messageId?: string; forkPoint?: string }
+  | { type: "messageChunk"; text: string; agentMessageId?: string; messageId?: string; forkPoint?: string; timestampMs?: number; promptTimestampMs?: number }
   | { type: "forkPointsCleared" }
   | { type: "media"; media: string; src?: string; url?: string; mimeType?: string; path?: string; fullId?: string; toolCallId?: string }
   | {
@@ -1060,7 +1060,7 @@ export type HostMsg =
   | { type: "agentReset" }
   // suppressTurnSound is only attached when delivering a live outcome to the other local view.
   | { type: "agentError"; text: string; suppressTurnSound?: true }
-  | { type: "agentEnd"; meta?: PromptResultMeta; forkPoint?: string; durationMs?: number; stopped?: boolean; suppressTurnSound?: true; deepseekSubagentsSettled?: true; vibeSubagentsSettled?: true; stopAndSendConfirmed?: true }
+  | { type: "agentEnd"; meta?: PromptResultMeta; timestampMs?: number; forkPoint?: string; durationMs?: number; stopped?: boolean; suppressTurnSound?: true; deepseekSubagentsSettled?: true; vibeSubagentsSettled?: true; stopAndSendConfirmed?: true }
   | { type: "exit"; code: number | null }
   | { type: "setBusy"; value: boolean; locked?: boolean }
   | { type: "backgroundCommands"; commands: BackgroundCommand[] }

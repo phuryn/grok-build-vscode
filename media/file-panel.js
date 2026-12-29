@@ -2074,7 +2074,8 @@
 
     function renderDirectory(container, result, parentRelPath, listings) {
       container.textContent = "";
-      if (!result.entries || !result.entries.length) {
+      const entries = result.entries?.filter(entry => entry.name !== ".git");
+      if (!entries?.length) {
         appendStatus(container, "Empty folder");
         // An empty folder is exactly where somebody suspects the panel is
         // wrong, so the cure is offered where the doubt is rather than up in
@@ -2088,7 +2089,7 @@
         container.appendChild(actions);
         return;
       }
-      for (const entry of result.entries) container.appendChild(makeTreeNode(entry, parentRelPath, listings));
+      for (const entry of entries) container.appendChild(makeTreeNode(entry, parentRelPath, listings));
       // Below the rows, not instead of them: appendStatus clears its host, so
       // this used to throw away every entry of a folder big enough to be cut.
       if (result.truncated) container.appendChild(statusLine("Folder truncated — more entries exist."));

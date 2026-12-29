@@ -959,8 +959,12 @@ export class AcpClient extends EventEmitter {
     // locally without this RPC left the UI showing a level Claude/Codex
     // were not running.
     if (this.opts.effort && this.provider !== "grok") {
+      const announced = this.currentReasoningEffort;
       try {
         await this.setReasoningEffort(this.opts.effort);
+        // A startup model switch can report the CLI default. The separate
+        // effort write is silent, so correct the picker with the accepted level.
+        if (announced !== this.currentReasoningEffort) this.emit("modelChanged", this.currentModelId);
       } catch (err) {
         this.opts.log(`[acp] Failed to set reasoning effort to ${this.opts.effort}: ${(err as Error).message}.`);
       }
@@ -1053,7 +1057,10 @@ export class AcpClient extends EventEmitter {
     this.emit("session", { sessionId, ...(res ?? {}) });
     if (this.backend.sessionOwnedConfig && this.lastContextWindow !== undefined) this.emit("contextUsage", this.lastContextUsed, this.lastContextWindow);
     this.emit("sessionLoaded", { sessionId });
-    if (!this.backend.sessionOwnedConfig && modelId && modelId !== this.currentModelId) {
+    // Codex returns the conversation's own model and effort together. Applying
+    // the project's new-chat model here can also replace that effort.
+    const restoredCodexModel = this.provider === "codex" && res?.models?.currentModelId;
+    if (!this.backend.sessionOwnedConfig && !restoredCodexModel && modelId && modelId !== this.currentModelId) {
       try {
         await this.setModel(modelId);
       } catch (err) {

@@ -673,6 +673,14 @@ describe("shared file-panel component", () => {
       .toBe("draft typed during refresh");
   });
 
+  it.each(["dir", "file"])("omits .git (%s) but keeps neighbouring dotfiles", async kind => {
+    const h = harness({ list: async () => ({ ok: true, entries: [".git", ".github", ".gitignore"].map(name =>
+      ({ name, relPath: name, kind: name === ".git" ? kind : name === ".github" ? "dir" : "file" })) }) });
+    h.panel.setOpen(true);
+    await settle();
+    expect([...h.document.querySelectorAll(".gfp-tree .gfp-name")].map(el => el.textContent)).toEqual([".github", ".gitignore"]);
+  });
+
   it("renders the cached tree when returning to a previous scope", async () => {
     const h = harness({
       list: async (scopeId) => ({

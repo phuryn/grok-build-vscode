@@ -85,6 +85,22 @@ describe("claude warm-up and the needs-login flag (#146)", () => {
     expect(sidebar.providerNeedsLogin.claude).toBe(false);
   });
 
+  it("loads the second agent's picker after Connect without changing the open chat", async () => {
+    const sidebar = makeSidebar();
+    const session = { provider: "codex", client: {}, hasHistory: false };
+    Object.assign(sidebar, {
+      reportActivation: vi.fn(), retargetNeedsProviderSessions: async () => new Set(),
+      usableProviders: () => ["codex", "claude"], pendingPromptHandoff: () => false,
+      sessionHasConversation: () => false, scheduleAdapterHistoryRefresh: vi.fn(),
+      postSessionModels: vi.fn(), postSessionsList: vi.fn(), sessionCwd: () => "/demo",
+      emit: vi.fn(), startSession: vi.fn(), state: { get: (_key: string, fallback: unknown) => fallback },
+    });
+    await sidebar.adoptSessionsForConnectedProvider("claude", session);
+    expect(warmClaudeModelCache).toHaveBeenCalledTimes(1);
+    expect(sidebar.startSession).not.toHaveBeenCalled();
+    expect(session.provider).toBe("codex");
+  });
+
   it("offers the workspace as somewhere to retry", async () => {
     // Without this the scratch-dir refusal has nowhere to fall back to, which
     // is the half of #146 that `Internal error` cycles hit.

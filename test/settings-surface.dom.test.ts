@@ -4114,7 +4114,7 @@ describe("Expand diff card across settings surfaces", () => {
     const h = bootWebview({ remote: true });
     seedChat(h);
     dispatch(h.window, { type: "agentStart" });
-    dispatch(h.window, { type: "toolCall", call: { toolCallId: "diff-pref", kind: "edit", title: "Edit a.ts", content: [
+    dispatch(h.window, { type: "toolCall", call: { toolCallId: "diff-pref", kind: "edit", status: "completed", title: "Edit a.ts", content: [
       { type: "diff", path: "a.ts", oldText: "a", newText: "b" },
     ] } });
     dispatch(h.window, { type: "agentEnd" });

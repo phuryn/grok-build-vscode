@@ -7,6 +7,13 @@
 - On desktop, press Enter as soon as you can type. Your message waits for the chat to open. If it can’t open, the text goes back in the box.
 - Command output no longer shows a terminal's colour codes as text.
 - The desktop app can use the Codex process for your chat to list past conversations, saving memory at startup.
+- Send a message while an approval, question or plan review is open and the card tells you when the agent will read it. The request stays open.
+- Chats keep message times when you switch away and back. After a restart, you’ll see times we can match to the original messages.
+- New Codex chats use the effort you picked for that model. Reopened chats keep their own setting.
+- Only completed edits count towards changed files and lines. You can still preview an edit before deciding.
+- Claude’s models load after you connect, without having to pick Claude first.
+- Approval cards shorten paths inside the chat folder. Hover for the full path. Paths outside the folder stay in full.
+- The file tree skips `.git` and keeps files such as `.gitignore`.
 
 ## 5.4.1 — 2026-12-29
 
