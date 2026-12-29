@@ -77,7 +77,7 @@ export interface SessionMetaOverride {
   remoteAlert?: { ref: string; deviceId: string; cwd: string };
   codexAskApproval?: boolean;
   /** Codex persists the selected model only when it runs a turn. */
-  pendingCodexModel?: string;
+  pendingCodexModel?: string | { modelId: string; effort?: string };
   /** Agent that owns the session. Existing records omit it and therefore mean Grok. */
   provider?: AcpProvider;
   /** Provider-reported cwd for stores that are not laid out under the Grok home. */

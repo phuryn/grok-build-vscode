@@ -139,7 +139,15 @@ vi.mock("../src/acp", async (importOriginal) => {
       startControl.disposes += 1;
     }
     async deleteSession(): Promise<void> {}
-    async setModel(id: string) { this.currentModelId = id; }
+    currentReasoningEffort?: string;
+    currentModelSupportsEffort() { return this.provider === "codex"; }
+    async setReasoningEffort(level: string) { this.currentReasoningEffort = level; return true; }
+    async setModel(id: string, effort?: string) {
+      if (id === "retired") throw new Error("Unknown model");
+      if (id === "refused") return;
+      this.currentModelId = id;
+      this.currentReasoningEffort = effort;
+    }
     async setMode(mode: string): Promise<void> {
       startControl.setModes.push(`${this.provider}:${mode}`);
       if (this.provider === "agy" && this.pickerModes) {
@@ -759,6 +767,55 @@ describe("startSession bounded spawn retry", () => {
     delete sidebar.providerDefaultForProject;
     return sidebar;
   }
+
+  it.each(["retired", "refused"])("keeps the loaded Codex chat when its saved pick is %s", async pick => {
+    const sidebar = codexSidebar();
+    const session = sidebar.focused;
+    await sidebar.state.update("grok.sessionMeta", { chat: { provider: "codex", pendingCodexModel: pick } });
+    await sidebar.startSession("chat", session);
+    expect(session.client?.currentModelId).toBe("fake-model");
+    expect(sidebar.state.get("grok.sessionMeta").chat.pendingCodexModel).toBeUndefined();
+    expect(sidebar.posted.findLast((m: HostMsg) => m.type === "session")).toMatchObject({ currentModelId: "fake-model" });
+    sidebar.host.canSwitchWorkspaceFolder = true;
+    sidebar.settleDesktopLaunch(session);
+    expect(sidebar.posted.at(-1)).toEqual({ type: "desktopLaunchSettled", sessionId: null });
+    // Reloading the page under this live client is a different launch.
+    sidebar.settleDesktopLaunch(session);
+    expect(sidebar.posted.at(-1)).toMatchObject({ type: "desktopLaunchSettled", sessionId: "chat" });
+    await sidebar.startSession("chat", session, "replace");
+    expect(session.client?.currentModelId).toBe("fake-model");
+    expect(sidebar.host.appendLine.mock.calls.filter(([line]: string[]) => line.includes(pick) && line.includes("fake-model"))).toHaveLength(1);
+  });
+
+  it("applies the pending Codex choice to the replacement of an unsent continuation", async () => {
+    const sidebar = codexSidebar();
+    const session = sidebar.focused;
+    await sidebar.state.update("grok.sessionMeta", { chat: { provider: "codex", promptHandoff: "From Grok" } });
+    await sidebar.startSession("chat", session);
+    await sidebar.switchModel("chosen", session);
+    startControl.loadFailuresRemaining = 1;
+    await sidebar.startSession("chat", session, "replace");
+    expect(session.activeSessionId).toBe("new-session");
+    expect(session.client?.currentModelId).toBe("chosen");
+    expect(sidebar.state.get("grok.sessionMeta")["new-session"].promptHandoff).toBe("From Grok");
+  });
+
+  it.each(["chosen", "fake-model"])("restores this chat's effort on %s after another chat changes the default", async model => {
+    const sidebar = codexSidebar();
+    const session = sidebar.focused;
+    await sidebar.startSession("chat", session);
+    if (model === "fake-model") await sidebar.switchModel("intermediate", session);
+    await sidebar.switchModel(model, session);
+    await sidebar.applyEffort("high", session, "local");
+    expect(session.client.currentReasoningEffort).toBe("high");
+    await sidebar.startSession("other", session, "replace");
+    if (model === "fake-model") await sidebar.switchModel("intermediate", session);
+    await sidebar.switchModel(model, session);
+    await sidebar.applyEffort("low", session, "local");
+    expect(sidebar.rememberedEffortForModel("codex", model)).toBe("low");
+    await sidebar.startSession("chat", session, "replace");
+    expect(session.client.currentReasoningEffort).toBe("high");
+  });
 
   it("reapplies only this Codex chat's unsent pick after restarting the client", async () => {
     const sidebar = codexSidebar();

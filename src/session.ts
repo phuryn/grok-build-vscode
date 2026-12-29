@@ -171,6 +171,8 @@ export class Session {
    * prefix only, never another tab's or a later selection's files. */
   readonly staging = new Map<object | string, Promise<FileChip[]>[]>();
   codexModeChange?: Promise<boolean>;
+  /** A rejected pick requires a fresh Enter on the model that actually opened. */
+  codexPickFailedGen?: number;
   /** Provider is fixed once the first user turn enters history. */
   provider: AcpProvider = "grok";
   /** Opened by a routine run: its agent, model and effort never become the

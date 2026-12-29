@@ -18,6 +18,29 @@ function respond(window: any, request: any, over: any = {}) {
 }
 
 describe("one merged per-file turn diff inline in the card", () => {
+  it.each([false, true])("opens each path from a single multi-file call (remote %s)", remote => {
+    const { window, doc, posted } = bootWebview({ remote });
+    start(window, "turn");
+    const paths = ["src/a.ts", "test/b.ts"];
+    dispatch(window, { type: "toolCall", call: {
+      toolCallId: "patch", status: "completed", kind: "edit", title: "Editing files",
+      content: paths.map(path => ({ type: "diff", path, oldText: "old", newText: "new" })),
+    } });
+    dispatch(window, { type: "agentEnd" });
+    for (const [index, path] of paths.entries()) {
+      const row = rows(doc)[index];
+      click(window, row);
+      expect(posted.at(-1)).toMatchObject({ type: "turnFileDiff", path, turnId: "turn" });
+      respond(window, posted.at(-1));
+      const link = row.nextElementSibling!.querySelector(".preview-link");
+      if (remote) expect(link).toBeNull();
+      else {
+        click(window, link!);
+        expect(posted.at(-1)).toMatchObject({ type: "turnFileOpenDiff", path, turnId: "turn" });
+      }
+    }
+  });
+
   it.each([{}, { remote: true }, { vscode: true }])("renders both sites together without revealing a tool row (%j)", opts => {
     const { window, doc, posted } = bootWebview(opts);
     start(window, "turn-one");

@@ -359,6 +359,8 @@ try {
   // A fresh profile's first empty chat asks how AFK Pilot will be used, in the
   // advice slot. Check both steps, then choose Done.
   const setupCard = page.locator("#chat-setup");
+  // The card follows the first host state, which a busy PC can deliver late.
+  await setupCard.waitFor({ state: "visible", timeout: 10000 }).catch(() => {});
   const next = setupCard.getByRole("button", { name: "Next" });
   const setup = await page.evaluate(() => {
     const el = document.getElementById("chat-setup");

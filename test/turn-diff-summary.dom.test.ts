@@ -1,7 +1,7 @@
 // Turn-level "Changed N files" summary: path-deduped +/− across every edit in
 // the open agent turn, live as diffs land and pinned at turn end. Reuses the
 // same per-file tool diff on every surface, with independent card expansion.
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { bootWebview, dispatch, click } from "./webview-harness";
 
 const diff = (path: string, oldText: string, newText: string) => ({
@@ -32,6 +32,65 @@ function rowByPath(doc: Document, re: RegExp) {
 }
 
 describe("turn-level file change summary", () => {
+  it.each([false, true])("splits a patch by path and replaces the whole call (replay %s)", replay => {
+    const { window, doc, posted } = bootWebview({ remote: replay });
+    const toolCallId = "patch";
+    const content = [diff("a.ts", "old", "new"), diff("b.ts", "", "two\nlines"), diff("a.ts", "x", "y")];
+    if (replay) dispatch(window, { type: "historyReplay", active: true });
+    dispatch(window, { type: "agentStart" });
+    const call = editCall(toolCallId, "a.ts").call;
+    dispatch(window, { type: "toolCall", call: replay ? { ...call, status: "completed", content } : call });
+    if (!replay) dispatch(window, { type: "toolCallUpdate", call: { toolCallId, status: "completed", content } });
+    dispatch(window, { type: "agentEnd" });
+    if (replay) dispatch(window, { type: "historyReplay", active: false });
+    const rows = () => [...doc.querySelectorAll(".turn-diff-file")].map(row =>
+      [".turn-diff-file-path", ".diff-stat-add", ".diff-stat-del"].map(s => row.querySelector(s)?.textContent));
+    expect(rows()).toEqual([["a.ts", "+2", "−2"], ["b.ts", "+2", "−0"]]);
+    const item = doc.querySelector(".tool-item-diff")!.parentElement!;
+    expect(item.querySelector(".diff-stat-add")!.textContent).toBe("+4");
+    expect(doc.querySelector(".tool-group-label")?.textContent).toContain("Edited 2 files");
+    const revealSecond = vi.spyOn(item.querySelectorAll(".tool-diff-region")[1], "scrollIntoView");
+    click(window, rowByPath(doc, /b\.ts/)!);
+    expect(item.classList.contains("expanded")).toBe(true);
+    expect(revealSecond).toHaveBeenCalledOnce();
+    if (!replay) {
+      for (const link of item.querySelectorAll(".preview-link")) click(window, link as HTMLElement);
+      expect(posted.filter(m => m.type === "openDiff").map(m => m.path)).toEqual(["a.ts", "b.ts", "a.ts"]);
+    }
+    dispatch(window, editUpdate(toolCallId, "b.ts", "", "one"));
+    expect(rows()).toEqual([["b.ts", "+1", "−0"]]);
+    expect(doc.querySelector(".tool-group-label")?.textContent).toContain("Edited 1 file");
+    dispatch(window, { type: "toolCallUpdate", call: { toolCallId, status: "failed" } });
+    expect(rows()).toEqual([]);
+  });
+
+  it("removes the last file when a patch is explicitly replaced with an empty list", () => {
+    const { window, doc } = bootWebview();
+    dispatch(window, { type: "agentStart" });
+    dispatch(window, editCall("patch", "a.ts"));
+    dispatch(window, editUpdate("patch", "a.ts", "old", "new"));
+    dispatch(window, { type: "agentEnd" });
+    expect(rowByPath(doc, /a\.ts/)).toBeTruthy();
+    dispatch(window, { type: "toolCallUpdate", call: { toolCallId: "patch", content: [], status: "completed" } });
+    expect(doc.querySelector(".turn-diff-summary")).toBeNull();
+    expect(doc.querySelector(".tool-group-diff-totals")).toBeNull();
+  });
+
+  it.each([
+    { kind: "delete", title: "Delete old.ts", rawInput: { path: "old.ts" } },
+    { kind: "execute", title: "Shell", rawInput: { command: "rm old.ts" } },
+  ])("keeps a $kind deletion and edits from one call together until failure", mutation => {
+    const { window, doc } = bootWebview();
+    dispatch(window, { type: "agentStart" });
+    dispatch(window, { type: "toolCall", call: { toolCallId: "mixed", ...mutation,
+      status: "completed", content: [diff("new.ts", "", "one")] } });
+    dispatch(window, { type: "agentEnd" });
+    expect(rowByPath(doc, /old\.ts/)?.classList.contains("is-deleted")).toBe(true);
+    expect(rowByPath(doc, /new\.ts/)?.querySelector(".diff-stat-add")?.textContent).toBe("+1");
+    dispatch(window, { type: "toolCallUpdate", call: { toolCallId: "mixed", status: "failed" } });
+    expect(doc.querySelector(".turn-diff-summary")).toBeNull();
+  });
+
   it("lists every edited file with path-deduped totals and reveals its diff", () => {
     const { window, doc, posted } = bootWebview();
 

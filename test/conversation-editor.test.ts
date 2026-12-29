@@ -941,6 +941,42 @@ describe("VS Code conversation editor", () => {
 });
 
 describe("desktop Projects routing", () => {
+  it("parks an inline append that reaches the host after the rail changed the unready pane", async () => {
+    const { controller, panels } = desktop();
+    controller.context.workspaceState = editorWorkspaceState();
+    await controller.openDesktopConversationBeside("one", "/repo");
+    const pane = panels[0];
+    controller.appendDesktopDraft("first", pane.webview);
+    await controller.openDesktopConversationFromRail("two", "/repo");
+    controller.appendDesktopDraft("second", pane.webview);
+    pane.receive({ type: "ready" });
+    expect(pane.webview.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "restoreComposer" }));
+    await controller.openDesktopConversationFromRail("one", "/repo");
+    expect(pane.webview.postMessage).toHaveBeenCalledWith(expect.objectContaining({
+      type: "restoreComposer", text: "first\n\nsecond",
+    }));
+  });
+
+  it.each([false, true])("cancels the launch hold on the first binding after a rail switch (back to A %s)", async back => {
+    const { controller, panels } = desktop();
+    controller.context.workspaceState = editorWorkspaceState();
+    await controller.openDesktopConversationBeside("one", "/repo");
+    const pane = panels[0];
+    controller.appendDesktopDraft("only for A", pane.webview);
+    await controller.openDesktopConversationFromRail("two", "/repo");
+    if (back) await controller.openDesktopConversationFromRail("one", "/repo");
+    pane.receive({ type: "ready" });
+    expect(pane.webview.postMessage).toHaveBeenCalledWith(expect.objectContaining({
+      type: "editorChatBinding", sessionId: back ? "one" : "two", switchDraft: true,
+    }));
+    if (!back) {
+      expect(pane.webview.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "restoreComposer" }));
+      await controller.openDesktopConversationFromRail("one", "/repo");
+    }
+    expect(pane.webview.postMessage.mock.calls.map(([m]) => m).filter((m: any) => m.type === "restoreComposer"))
+      .toEqual([expect.objectContaining({ text: "only for A" })]);
+  });
+
   it("appends pre-script Enter to the same main and pane drafts before ready", async () => {
     const { controller, panels } = desktop();
     const stored = editorWorkspaceState();
