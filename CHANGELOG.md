@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 5.5.0 — 2026-12-29
+
+**Long desktop chats stay light, and you can press Enter as soon as the app opens.**
 
 ### Changed
 
