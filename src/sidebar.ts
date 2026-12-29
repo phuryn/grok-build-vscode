@@ -32068,6 +32068,7 @@ ${desktopChat ? `  <script nonce="${nonce}">
       const row = document.createElement("div");
       row.className = "msg user queued";
       row.setAttribute("role", "status");
+      row.style.marginBottom = "8px";
       const bubble = document.createElement("div");
       bubble.className = "msg-bubble";
       const tag = document.createElement("div");
