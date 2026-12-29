@@ -1716,6 +1716,7 @@
         if (!dragging) return;
         dragging = false;
         rootEl.classList.remove("gfp-resizing");
+        if (desktop) doc.body.classList.remove("desk-ft-resizing");
         try { resizer.releasePointerCapture(event.pointerId); } catch (_) { /* noop */ }
       };
       resizer.addEventListener("pointerdown", (event) => {
@@ -1724,6 +1725,7 @@
         startX = layoutPx(event.clientX);
         startWidth = layoutPx(rootEl.getBoundingClientRect().width);
         rootEl.classList.add("gfp-resizing");
+        if (desktop) doc.body.classList.add("desk-ft-resizing");
         try { resizer.setPointerCapture(event.pointerId); } catch (_) { if (desktop) stop(event); }
         event.preventDefault();
       });
@@ -4648,6 +4650,7 @@
 
     function destroy() {
       destroyed = true;
+      if (mount.desktopResize) doc.body.classList.remove("desk-ft-resizing");
       cancelOperations();
       syncChangesPolling();
       doc.body.classList.add("changes-unavailable");

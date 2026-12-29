@@ -2980,7 +2980,7 @@ body.thinking-hidden .msg.thinking { display: none; }
    descriptionForeground (today's static color); only the passing band lifts to
    full foreground. Falls back to the plain static label under
    prefers-reduced-motion. */
-.grokking-label,
+:where(.grokking) > .grokking-label,
 .thinking-indicator-label {
   background: linear-gradient(90deg,
     var(--vscode-descriptionForeground) 30%,

@@ -22,6 +22,7 @@ import * as path from "node:path";
 import { buildQaFixture } from "./qa-fixture.mjs";
 import { assertPinnedAfterZoomedExpandedTurn, hostMsg } from "./desk-stick-to-bottom.mjs";
 import { assertPromptNavigation, assertOriginalImageCopy } from "./desk-prompt-navigation.mjs";
+import { assertStreamRendering } from "./desk-streaming.mjs";
 
 const root = process.cwd();
 const OUT = process.env.SCREENS_DIR || ".screens";
@@ -1395,6 +1396,9 @@ try {
   await hostMsg(page, { type: "truncateMessages", surviving: 3 });
   await waitRows(["Question 3", "Answer 3. The report is ready."]);
   log("message actions: five turns, mouse rest and hover in both themes, keyboard focus, duration and truncation");
+
+  await assertStreamRendering(page);
+  log("history reflow, find, streaming selection, prompt jump, math and diagram rendering");
 
   // The desktop app must have written a log somebody can actually retrieve.
   //

@@ -1835,6 +1835,23 @@ the steady-state fix.
   moves through the strip from its arrow buttons or the keyboard. In VS Code,
   path-backed thumbnails open in an editor tab. Remote inlining carries the
   tool ID and existing full-image handle through its file-size limit.
+- **Streaming and transcript layout.** The desktop fade wrapper and the messages
+  scrollport both have a zero flex basis. This keeps the scrolling width stable
+  when the last reply grows, including above a long transcript of tools and
+  restored turns. A file-panel drag sets `desk-ft-resizing` on the body so
+  changing a reply does not invalidate a universal cursor rule. Mounted
+  messages keep their natural size and remain available to find and selection.
+  `flushAgent` reparses the accumulated Markdown once per scheduled paint.
+  `renderReplyMarkdown` keeps equal leading nodes and extends matching text
+  in place. A closing delimiter can change earlier formatting, so the first
+  changed node and everything after it come from the new parse. Continued
+  text leaves the working row alone when it already follows the active bubble.
+  The moving highlight stays on the opening and thinking indicators.
+- **Local rendering libraries.** In VS Code and desktop, `getHtml` supplies
+  the two bundled URLs on the `chat.js` script. The first formula or diagram
+  loads its own renderer with that script's nonce. Source remains readable
+  during loading and on failure. The phone page still provides both globals
+  before `chat.js` and needs no loader configuration.
 - **Math renders via vendored MathJax (SVG), extracted before HTML-escaping.** Grok
   answers with TeX (inline `\(…\)`, display `\[…\]`, `\begin{pmatrix}` matrices).
   The pure `splitMath` pulls math spans out *before* the markdown pass escapes
@@ -1864,9 +1881,8 @@ the steady-state fix.
   the fence into a `.mermaid-block` placeholder (carrying the source as a readable
   fallback code block) and `renderMermaidIn` in `chat.js` swaps in the SVG
   afterward via vendored [Mermaid](https://mermaid.js.org) (`media/mermaid/`, a
-  self-contained ~3.3 MB IIFE, no network). The streaming agent bubble rebuilds
-  its DOM every animation frame, so two source-keyed module caches make that
-  flicker-free: `mermaidSvgCache` re-applies a rendered SVG synchronously on a
+  self-contained ~3.3 MB IIFE, no network). Streaming can recreate the placeholder
+  when a reply changes. `mermaidSvgCache` re-applies a rendered SVG synchronously on a
   cache hit, and `mermaidInFlight` stops a diagram being laid out repeatedly before
   its first render resolves. Themed to VS Code dark/light; `securityLevel:"strict"`;
   malformed/half-streamed diagrams keep the readable source. No CSP change (the lib
