@@ -5,6 +5,7 @@
 ### Fixed
 
 - On desktop, press Enter as soon as you can type. Your message waits for the chat to open. If it can’t open, the text goes back in the box.
+- Command output no longer shows a terminal's colour codes as text.
 - The desktop app can use the Codex process for your chat to list past conversations, saving memory at startup.
 
 ## 5.4.1 — 2026-12-29

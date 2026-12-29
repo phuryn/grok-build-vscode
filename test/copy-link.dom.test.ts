@@ -38,14 +38,14 @@ function copyLinkItem(doc: Document): HTMLButtonElement | undefined {
 }
 
 describe("Copy Link on the chat context menu", () => {
-  it("copies both Vite addresses without the terminal's colour or weight changes", () => {
+  it("shows Vite's output without colour codes and copies both addresses", () => {
     const { window, doc } = bootWebview();
     const copied = mockClipboard(window);
     const output = "\x1b[36mhttp://localhost:\x1b[1m5173\x1b[22m/\x1b[39m\n" +
       "Network: \x1b[36mhttp://192.168.1.23:\x1b[1m5173\x1b[22m/\x1b[39m";
     dispatch(window, { type: "commandOutput", command: "vite --host", output, exitCode: 0 });
     const pre = doc.querySelector(".cmd-out pre")!;
-    expect(pre.textContent).toBe(output);
+    expect(pre.textContent).toBe("http://localhost:5173/\nNetwork: http://192.168.1.23:5173/");
     const links = [...pre.querySelectorAll("a")];
     const urls = ["http://localhost:5173/", "http://192.168.1.23:5173/"];
     expect(links.map(a => a.getAttribute("href"))).toEqual(urls);
@@ -73,7 +73,7 @@ describe("Copy Link on the chat context menu", () => {
     expect(details.hidden).toBe(false);
     expect(details.querySelector(".tool-cmd a")).toBeNull();
     const pre = details.querySelector(".tool-cmd-output")!;
-    expect(pre.textContent).toBe(output);
+    expect(pre.textContent).toBe(`Sign in at ${url}.\r\n`);
     const link = pre.querySelector("a")!;
     expect(link.textContent).toBe(url);
     click(window, link);

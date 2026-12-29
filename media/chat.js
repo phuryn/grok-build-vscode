@@ -18220,7 +18220,10 @@
   // Bound DOM work on URL-heavy logs. The rest remains one verbatim text node.
   const MAX_TOOL_OUTPUT_LINKS = 128;
 
-  function renderToolOutput(container, text) {
+  function renderToolOutput(container, raw) {
+    // Colour codes are for a terminal. The last one can still be arriving.
+    // Other controls stay: they change what the words around them mean.
+    const text = raw.replace(/(?:\x1b\[|\x9b)[\d;:]*(?:m|$)/g, "");
     // Reuse the unchanged prefix of a live snapshot so selection, focus and
     // a long press on a link survive subsequent writes. Only a URL still at
     // the end of an append-only stream can grow under the pointer.
@@ -18250,25 +18253,11 @@
       }
     }
 
-    // Only SGR changes presentation without changing the address. Map visible
-    // character positions back to the original text in a single forward pass.
-    const sgr = /(?:\x1b\[|\x9b)[\d;:]*m/g;
-    const visible = text.replace(sgr, "");
-    const codes = text.matchAll(sgr);
-    let code = codes.next().value, skipped = 0;
-    function sourceIndex(i) {
-      while (code && code.index <= i + skipped) {
-        skipped += code[0].length;
-        code = codes.next().value;
-      }
-      return i + skipped;
-    }
-
     // Match whole tokens. If output is clipped, escaped or contains other
     // controls, never turn just its plausible-looking prefix into a link.
     const addresses = /(^|[^\w+./\\:-])(https?:\/\/[^\s<>"'`“”‘’]+)/gi;
     let offset = 0, links = 0;
-    lines: for (const line of visible.matchAll(/[^\n]+/g)) {
+    lines: for (const line of text.matchAll(/[^\n]+/g)) {
       // Direction overrides anywhere on this line can reorder its labels.
       if (!line[0].includes("://") || /\p{Bidi_Control}/u.test(line[0])) continue;
       for (const match of line[0].matchAll(addresses)) {
@@ -18276,12 +18265,10 @@
         if (/[\\…\x00-\x1f\x7f-\x9f]/.test(token)) continue;
         const { url } = splitUrlTrailing(token, false);
         try { new URL(url); } catch { continue; }
-        const index = line.index + match.index + prefix.length;
-        const start = sourceIndex(index);
-        const end = sourceIndex(index + url.length - 1) + 1;
+        const start = line.index + match.index + prefix.length;
         write(text.slice(offset, start));
-        write(text.slice(start, end), url);
-        offset = end;
+        write(url, url);
+        offset = start + url.length;
         if (++links === MAX_TOOL_OUTPUT_LINKS) break lines;
       }
     }
@@ -18307,7 +18294,7 @@
     if (toolOutput) renderToolOutput(pre, fullText);
     else pre.textContent = fullText;
     pre.style.setProperty("--command-preview-lines", String(maxLines));
-    pre.title = fullText;
+    pre.title = toolOutput ? pre.textContent : fullText;
     container.appendChild(pre);
     let viewAll = null;
     let scrollCaption = null;

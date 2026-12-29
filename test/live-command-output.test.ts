@@ -132,6 +132,18 @@ describe("live command OUT in the renderer", () => {
     expect(doc.querySelector(".cmd-live-pre a")?.getAttribute("href")).toBe("https://other.test/");
   });
 
+  it("leaves out colour codes, one still arriving included", () => {
+    const { window, doc } = bootWebview({ remote: true });
+    const live = (seq: number, output: string) => dispatch(window, { type: "liveCommandOutput", toolCallId: "cmd", seq, output });
+    dispatch(window, { type: "toolCall", call });
+    click(window, doc.querySelector(".tool-group-header")!);
+    live(1, "\x1b[32mok\x1b[");
+    const pre = doc.querySelector<HTMLElement>(".cmd-live-pre")!;
+    expect(pre.textContent).toBe("ok");
+    live(2, "\x1b[32mok\x1b[39m a[1m] \x1b[2Kend");
+    expect(pre.textContent).toBe("ok a[1m] \x1b[2Kend");
+  });
+
   it("keeps live links and selected text in place as the output grows", () => {
     const { window, doc } = bootWebview({ remote: true });
     const live = (seq: number, output: string) => dispatch(window, { type: "liveCommandOutput", toolCallId: "cmd", seq, output });
