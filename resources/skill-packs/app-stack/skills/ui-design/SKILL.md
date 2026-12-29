@@ -1,6 +1,6 @@
 ---
 name: ui-design
-description: "Mandatory for any product's screens, a builder's too, and any mock, prototype or artifact that shows them: its design system, colour, type, components; judging the look."
+description: "Mandatory for any product's screens, a builder's too, any mock, prototype or artifact that shows them, and any change to a product's copy (a screen, landing, pricing or guide page), even one sentence: its design system, colour, type, components, wording; judging the look."
 ---
 
 # UI design
@@ -13,6 +13,8 @@ description: "Mandatory for any product's screens, a builder's too, and any mock
 2. **Apply the method to every kit and every screen.** Read `references/method.md`. A mock, prototype or artifact of a screen is high fidelity too: read the method; where the product has a kit, load its CSS and compose it rather than imitate it (a new product's artifact keeps its values in tokens, and the design stage builds the kit); and check a screenshot against the method before the owner sees it. A page that reports the work's status, such as `flight-deck`'s owner page, or only collects the owner's decisions about the work needs to be readable, not designed; a proposal that also collects picks is not one. It gets no visual pass and no restyle unless the owner asks, though the Artifacts tool's own guide asks for a designed page. A product screen shown in it keeps its check. A product departs from a rule only by the owner's decision, recorded in its kit README with the reason.
 3. **Keep the product's kit in three files and compose every screen from it.** Put them wherever the product keeps design, often a `design/` folder: `tokens.css`, every raw value (colour, type, space, radius, duration); `kit.css`, the primitives, built from tokens only; and the kit README, the product's own design document: its direction, palette, type, layout and button roles, each with its reason, and every departure from the method. With no provided design system, start the kit at the design stage, before the first app screen (an artifact before it keeps its values in tokens); maintain it and extend its primitives for each later need so buttons, fields and dialogs remain one set. Screens compose the kit; a screen never invents a style.
 4. **Take collection suggestions only through the kit's tokens or primitives.** Record them in the kit README; read `references/collections.md`. Where a collection disagrees with the method, the method wins.
+
+**A change to words alone takes the copy rules, not the kit or the visual pass.** Read § Before any screen, what `references/method.md` says to cut on each kind of page, and `references/screens.md` on what a screen may claim. Look at the changed text where it renders. Legal text goes through the `legal-pages` skill.
 
 **Every screen builder loads this skill from the installed `app-stack` pack.** Keep no product copy. A copy freezes the method at its copied version, and Claude Code loads it twice beside the pack. Builders need to be able to load the rule to read it.
 
@@ -37,9 +39,9 @@ description: "Mandatory for any product's screens, a builder's too, and any mock
 
 **Run the screenshot critique and scored audit for new or materially changed journeys and kit changes.** Run the rendered pass as part of those checks. Repeat the full visual checks before releasing those changes and whenever the owner asks. Fix P0 and P1 findings. Open `references/review.md` when the full checks are due.
 
-**Give new landing, pricing, onboarding or teaching screens to a newcomer before the owner sees them.** A rewritten instruction on an existing onboarding or teaching screen counts as new. A plan or a mock counts too, since wrong copy costs least to fix there; so does a stage preview with reviews and tests deferred. Run it for new or materially changed journeys too, as their own phase-close step after the visual checks. Apply the `newcomer-check` skill (the `product` pack). Without it, give a fresh session only the ordered screenshots, every credential in them masked or revoked first, with a persona and the job they came to do, and ask what each screen is for and what they would press. Fix findings above Low before the owner looks or the review series starts.
+**Give new landing, pricing, onboarding or teaching screens to a newcomer before the owner sees them.** A rewritten instruction on an existing onboarding or teaching screen counts as new. A plan or a mock counts too, since wrong copy costs least to fix there; so does a stage preview with reviews and tests deferred. Run it for new or materially changed journeys too, as their own phase-close step after the visual checks. A tool only its owner uses needs no newcomer. Apply the `newcomer-check` skill (the `product` pack). Without it, give a fresh session only the ordered screenshots, every credential in them masked or revoked first, with a persona and the job they came to do, and ask what each screen is for and what they would press. Fix findings above Low before the owner looks or the review series starts.
 
-**Offer the owner a look as soon as a phase's screens run and its tests pass.** Apply `release-gate` § The owner's preview and keep building while the owner decides whether to look.
+**Show running screens once their tests pass.** Apply `release-gate` § The owner's preview for the agreed test site update. Keep building while the owner decides whether to look.
 
 ## Which collection leads, stage by stage
 
@@ -93,3 +95,4 @@ Screens answer mapped jobs, use token values, pass their rendered checks and hav
 | `references/screens.md` | what a screen may claim; what to verify visually | changing what a screen says; before a release |
 | `references/review.md` | phase visual checks and the owner's look review | changed journeys, a release's visual checks or the owner judging the look |
 | `scripts/color.py` | OKLCH lightness, chroma and hue, and WCAG contrast (standard library only) | any question about a colour: measure it, don't describe it |
+| `scripts/text_sizes.js` | the text sizes a screen renders, and those less than 1 px apart | the rendered check of a main screen |

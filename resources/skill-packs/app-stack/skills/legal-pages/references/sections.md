@@ -6,7 +6,7 @@
 
 **Fill every placeholder from the inventory or the owner's facts.** Under rule 2, trace data and its uses to the schema, browser storage, calls and settings in the deployment the notice covers. Use the owner's facts from § What the owner does by hand for the legal entity, working contact details, applicable law and courts, and other facts that code cannot establish. Have the owner or counsel confirm legal bases, safeguards and terms. Under rule 4, test the published pages for leftover placeholder delimiters and compare their provider list with the code.
 
-**Have the owner or counsel approve the completed pages before publication.** This library was written for operators established in the EU or UK. Elsewhere, have the owner's counsel adapt it. The library is not legal advice. Approval is owner task 7. These sections were generalised on 2026-12-08 from two live products' pages, a live Q&A product and a remote-control product.
+**Have the owner or counsel approve the completed pages before publication.** This library was written for operators established in the EU or UK. Elsewhere, have the owner's counsel adapt it. The library is not legal advice. Approval is owner task 7.
 
 ## Privacy policy
 

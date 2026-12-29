@@ -93,6 +93,7 @@ import time
 from pathlib import Path
 
 import deck_check
+import slow_start
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -561,6 +562,8 @@ def main() -> None:
         waiting = deck_check.problem(args.deck)
         if waiting:
             die(waiting)
+    if not args.dry_run:
+        slow_start.warn(TAG)
 
     env = dict(os.environ)
     if mode == "review":

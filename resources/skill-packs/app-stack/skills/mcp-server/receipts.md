@@ -58,3 +58,7 @@ Each rule heading quotes `SKILL.md` or a reference, with the case that taught it
 ## Try a corrected ZIP first after a package rejection.
 
 - `2026-10-19`, OpenAI support called a rejected plugin that could not be updated a known issue, with a new plugin as the fallback.
+
+## A listed server creates a missing workspace on the first authorized call.
+
+- `2026-12-13`, an e-signature product listed in Claude's directory: a review round of its connect guide, not a user, found that such a sign-up got a Clerk organization, no workspace and a `403` on its first call.

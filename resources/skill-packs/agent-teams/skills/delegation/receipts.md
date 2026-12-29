@@ -39,6 +39,7 @@ Each rule heading quotes `SKILL.md` or a reference, followed by the case that ta
 ## The brief is the delegate's entire reality.
 
 - `2026-10-23`: the owner changed the identity provider's organization settings mid-build.
+- `2026-11-01`, an evals product: a builder working from a brief written before three review rounds repeated three mistakes those rounds had fixed.
 
 ## A feature that guesses from real-world input starts from evidence.
 
@@ -113,9 +114,14 @@ Each rule heading quotes `SKILL.md` or a reference, followed by the case that ta
 
 - `2026-10-23`, a monitoring product: a handoff listed the identity provider's OAuth settings as owner settings; they were applied through its backend API with the instance's secret key and re-read, and the migrations and edge rollout in two other handoffs' owner commands were run by the coordinator.
 
+## Use the brief template and request its handoff.
+
+- `2026-10-23`, a monitoring product: one handoff's spec correction (the payment provider's events API names no endpoint and no first-failure time) was carried out the next day. Another's release follow-through, "this check code changed: redeploy the probes", was done that night. A third reported an icon bug it could not reproduce as a blocker rather than a fix, and the coordinator's own run with the original bytes did not reproduce it either.
+
 ## A builder's objection that is a product decision goes to the owner.
 
 - `2026-11-01`, an evals product: a builder found that the brief's sample above a spending cap contradicted the brief's own overshoot bound; it was right, and which to keep was the owner's call.
+- `2026-11-01`, an evals product: a builder's objection, that two of its brief's rules contradicted each other, was a product decision with no section to go in.
 
 ## When you take a handoff over, put a dated status line at its top.
 
@@ -138,6 +144,7 @@ Each rule heading quotes `SKILL.md` or a reference, followed by the case that ta
 ## Confirm the build model and the review model with the user.
 
 - `2026-11-18`, the owner: "there are two choices. Model for building. Model for reviewing. My preference and suggestion for both is newest available sol high or xhigh. Confirm with the user." And: "then user preference goes to user files."
+- `2026-12-29`, the owner moved builds and reviews from GPT-6.2 Sol to GPT-6.3 Astra after a private benchmark: ten real builds and ten real reviews from four products, builds marked by both Opus and Astra. In builds, Astra at `high` scored 81.4 and Sol at `xhigh` 79.8, a gap that can be chance; it left 2.0 serious bugs a build against 2.45. In reviews Astra was 6.6 points ahead (95% range 2.0 to 11.3). Its list price was four times Sol's, but on a ChatGPT subscription the same build took 1.7 times the weekly usage.
 
 ## Keep product decisions, operational changes and stage-completion judgement with the session agent.
 
@@ -162,6 +169,7 @@ Each rule heading quotes `SKILL.md` or a reference, followed by the case that ta
 ## A test-running build runs without a sandbox, bounded by its instructions.
 
 - `2026-11-14`, the owner chose builder-run tests with instructions as the boundary, rather than an enforced sandbox. Observed on macOS, Codex CLI 0.166.0 and Playwright 1.64.1: `workspace-write` denied Chromium's `mach-register` and DNS failed; `danger-full-access` started the browser and the network answered. Earlier sandboxed builders had handed test failures back to the session agent instead of fixing their own tests.
+- `2026-12-16`, a fix round on Windows mapped a drive and made a junction inside a worktree to isolate test projects, then removed both. A junction inside a worktree is what a worktree removal deleted through before Git for Windows 2.54.0.
 
 ## Name `$app-stack:ui-design` in a build that adds or changes screens.
 
@@ -349,6 +357,10 @@ Each rule heading quotes `SKILL.md` or a reference, followed by the case that ta
 
 - `2026-12-22`, the owner's decision, on the author's public bug-fixing benchmark (105 bugs, means of three runs). Opus 5.6 fixed 64.3 on `max` for $216.14 in 439 minutes, and 58 on `xhigh` for $34.95 in 48. Fable 5.2 fixed 58 for $139.65 against 49 for $61.01; Sonnet 5.6, 49 for $37.41 against 44 for $16.75. Until then both wrappers sent `max` on every Claude review.
 
+## Compare effort levels on your own work before paying for the highest.
+
+- `2026-12-28`, the author's private benchmark of ten real builds: GPT-6.3 Astra scored 79.2, 81.4 and 79.7 at `medium`, `high` and `xhigh`, for $3.76, $6.38 and $9.11 a build at list price. `high` beat `medium` on nine of ten tasks. Claude Opus 5.6 scored 79.0, 83.0 and 79.8. GPT-6.2 Sol was best at `xhigh`, which cost about the same as its `high`.
+
 ## Before raising a cheaper model's effort, price the stronger model at low.
 
 - `2026-12-22`, on the same benchmark, means of three runs: Opus 5.6 on `low` fixed 51.3 bugs for $17.95; Sonnet 5.6 on `xhigh` fixed 44 for $16.75. Opus's `low`, `medium` and `high` scored within two points of each other, and Sonnet's `xhigh` scored 44 against 43.7 on `high`.
@@ -357,3 +369,15 @@ Each rule heading quotes `SKILL.md` or a reference, followed by the case that ta
 
 - `2026-08-22`, measured: Agent-tool spawns inherited parent effort at every tier.
 - `2026-10-24`, read in Claude Code's changelog: 2.1.310 added an Agent-tool `effort` field.
+
+## Give builders network access for development tests by default.
+
+- `2026-12-03`, in a sandboxed Gemini build for an e-signature product, the session agent installed dependencies, applied migrations, ran suites and relayed failures. The owner later approved development access.
+
+## Check each candidate builder's remaining quota against the phase estimate.
+
+- `2026-12-03`, a builder for an e-signature product had 15% left. At roughly one percentage point every seven minutes, that suggested about 100 minutes against a phase estimated at 3–8 hours. The coordinator switched builders after the first stage.
+
+## A test-running build runs without the sandbox, bounded by its brief.
+
+- `2026-12-04`, the owner chose test-running builds over offline Gemini builds, after a sandboxed build's suites ran through the session agent.

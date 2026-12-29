@@ -26,7 +26,7 @@ When a named reviewer cannot meet the isolation bar in `SKILL.md`, use the produ
 
 Pick `--reviewer codex`, `claude` or `grok` as needed, and pass the confirmed review model with `--model`. This file covers each CLI's flags, Windows setup and the event checks.
 
-**An installed reviewer can still be out of usage.** Exit 3 prints the same round with the next installed reviewer, or the `--subject-only` route if none is installed. Use the repository's qualifying fallback and its model, or use the printed fallback without asking. Before a Claude round, unset an exported `ANTHROPIC_API_KEY` unless the owner chose to pay per token: it replaces the subscription. A fresh session of the builder's family can run when no other family can. Record the reviewer and reason (`SKILL.md` § Reviewer selection and isolation).
+**An installed reviewer can still be out of usage.** Exit 3 prints the same round with the next installed reviewer, or the `--subject-only` route if none is installed. Use the repository's qualifying fallback and its model, or use the printed fallback without asking. In a round of two families, skip a printed reviewer whose family already takes part. Before a Claude round, unset an exported `ANTHROPIC_API_KEY` unless the owner chose to pay per token: it replaces the subscription. A fresh session of the builder's family can run when no other family can. Record the reviewer and reason (`SKILL.md` § Reviewer selection and isolation).
 
 **A tool your platform gives you for starting agents can run the round, if it meets the bar.** Write the prompt with `--subject-only` and hand it over whole. The tool must guarantee, by itself and not by asking in the prompt:
 
@@ -52,7 +52,7 @@ A reviewer unable to use its tools, such as Grok without `--always-approve`, can
 
 Use `subject-scope.md` to split an oversized subject.
 
-**A reviewer stopped by a safety filter has not finished the round.** Record the failure and treat partial output as unusable review evidence. If the task is authorized defensive code review, clarify the read-only source inspection scope and start a fresh round. Keep the safety controls in place and stop if that review is blocked. (`2026-12-03`, OpenAI's cybersecurity filter stopped a Codex `gpt-6.2-sol` round that tried to test request logging for an e-signature product. The run exited nonzero with partial output.)
+**A reviewer stopped by a safety filter has not finished the round.** Record the failure and treat partial output as unusable review evidence. If the task is authorized defensive code review, clarify the read-only source inspection scope and start a fresh round. Keep the safety controls in place and stop if that review is blocked. (Observed `2026-12-03`: OpenAI's cybersecurity filter stopped a Codex `gpt-6.2-sol` round that tried to test request logging, and the run exited nonzero with partial output.)
 
 ## Manual runs
 

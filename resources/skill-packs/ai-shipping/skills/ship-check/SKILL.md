@@ -93,7 +93,7 @@ python <skill dir>/scripts/review.py --brief <scratch>/brief.md --cwd <repo> --s
 
 **Define the subject mechanically, not in prose.** Use the baseline the current-checkout check confirmed before Step 1: from here on, `<last release>` is the commit recorded there, never a branch name a fetch can move. Run `git log --oneline <last release>..HEAD` and `git status --porcelain -uall` to include every change, committed or not. Before any release, use the whole history. Keep the checkout still during the round. A promotion while the pass runs is not seen; when one happens, run the pass again.
 
-**Take the last release from what production serves.** Use what the release doc, a tag or the production branch says production serves. On `release-gate`'s branches, that is `origin/<product>-prod`. Never use a branch that only deploys development, nor, before go-live, the product branch the host deploys (`release-gate`). Where nothing says, ask the owner. Never infer that nothing is live from a missing tag.
+**Take the last release from what production serves.** Use what the release doc, a tag or the production branch says production serves. On `release-gate`'s branches, that is `origin/<product>-prod`. Never use a development-only branch or, before go-live, the product branch behind the test site (`release-gate`). Where nothing says, ask the owner. Never infer that nothing is live from a missing tag.
 
 **Use `<last release>..HEAD`, or `HEAD` before any release.** The first release ships the whole history. For `HEAD`, the wrapper writes each commit's author and message, every file HEAD holds and every line its history removed.
 

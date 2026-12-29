@@ -8,9 +8,11 @@ For the host choice itself, apply the `app-lifecycle` skill's hosting comparison
 
 ## The site
 
-- **Connected through the GitHub integration on the production branch** named in the release doc.
-- **Per-branch values are deploy contexts, and every plan has them; scopes are another feature.** A variable can hold a different value for production, deploy previews, branch deploys or one named branch on any plan; limiting a variable to *Builds*, *Functions*, *Runtime* or *Post processing* is the scopes feature, Pro and Enterprise only (Netlify's docs, read 2026-10-25). So giving the product branch development's values never needs a paid plan. The simpler shape is still two sites, each building only its own branch, with deploy previews and branch deploys off; Netlify was seen ignoring `skip_prs` and `allowed_branches` when a site was created through its API, so set them right after creation and read them back. (`2026-10-23`, a monitoring product created both its sites that way.)
-- **Build settings live in `netlify.toml`, not the dashboard** — command `npm run build`, publish `.next`, the Node major the app runs on — so a fresh site cannot come up unconfigured.
+- **Turn off automatic builds from the product branch by default.** Use the site's build settings and read the setting back. Update the test site on demand. At go-live, create production's own site and connect its GitHub integration to the production branch named in the release doc and verify production pushes still deploy.
+- **A new project may start private, so choose its visibility on purpose.** Teams created since 28 July 2026 on the credit-based Free, Personal and Pro plans get private projects by default (Netlify's docs, read `2026-12-29`; on `2026-12-28` a new site answered 401 with Netlify's login page). On Free and Personal only the team's owner can open one, signed in to Netlify, a phone included. A tester, your own hosted check, an outside request to `/health` and webhooks from Clerk or Stripe all get the login page. Making the test site public is part of the owner's yes to its first public address; until then it stays private. The setting is Project configuration → General → Visitor access, or `netlify api updateSite` with `sso_login` set to `false` (seen working `2026-12-28`). Then open the site signed out.
+- **Don't set a site up with `netlify env:import`.** It replaces each variable the file names in every deploy context, so on a shared site it wipes the product branch's development values and the next test build writes to production. It also prints every value and stores secrets unmarked (CLI source and a run, `2026-12-28`). Set each variable by itself, a secret marked secret from the start (`environments`, `references/variables.md`), then read back each one's contexts by name.
+- **Per-branch values are deploy contexts, and every plan has them; scopes are another feature.** A variable can hold a different value for production, deploy previews, branch deploys or one named branch on any plan; limiting a variable to *Builds*, *Functions*, *Runtime* or *Post processing* is the scopes feature, Pro and Enterprise only (Netlify's docs, read 2026-10-25). So giving the product branch development's values never needs a paid plan. The simpler shape is still two sites, each building only its own branch, with deploy previews and branch deploys off; Netlify was seen ignoring `skip_prs` and `allowed_branches` when a site was created through its API (observed `2026-10-23`), so set them right after creation and read them back.
+- **Keep the build recipe in `netlify.toml`, out of the dashboard** — command `npm run build`, publish `.next`, the Node major the app runs on — so a fresh site cannot come up unconfigured.
 - **`@netlify/plugin-nextjs` is the adapter** that turns the build into functions and edge functions. **Whether to pin it is a release decision**, recorded in the backlog: unpinned, every rebuild may re-derive the edge chain, and a control you did not touch can change behaviour with no diff to show for it (`SKILL.md § Verify`).
 - **Declare the Next.js adapter explicitly for a site linked through the API.** Put this block beside the build settings in `netlify.toml`.
 
@@ -19,27 +21,22 @@ For the host choice itself, apply the `app-lifecycle` skill's hosting comparison
   package = "@netlify/plugin-nextjs"
   ```
 
-  Confirm in the deploy log that the Next.js handler deployed. Run `GET /` against that deploy and check for the expected app response before calling it green. Netlify documents automatic setup for new Next.js sites (read on `2026-12-04`). [Next.js on Netlify](https://docs.netlify.com/build/frameworks/framework-setup-guides/nextjs/overview/)
+  Confirm in the deploy log that the Next.js handler deployed. Run `GET /` against that deploy and check for the expected app response before calling it green. The host's 404 can mean a missing Next.js handler even on a ready deploy (observed `2026-12-03`). Netlify documents automatic setup for new Next.js sites (read on `2026-12-04`). [Next.js on Netlify](https://docs.netlify.com/build/frameworks/framework-setup-guides/nextjs/overview/)
 
-  (`2026-12-03`, an API-linked site for an e-signature product reported ready without a Next.js handler. `GET /` returned the host's 404. The explicit adapter declaration fixed the deploy.)
-- **Netlify does not read `.env`.** Every variable in the variables doc has to be set in the site's own environment, and `NEXT_PUBLIC_*` values are needed **at build time**, because they are compiled into the browser bundle (`environments`, `references/variables.md`).
+- **Netlify does not read `.env`.** Every variable the deployed app reads at build or run time has to be set in the site's own environment, never an operator value (a provider token, a database connection string for migrations) or a test variable, and `NEXT_PUBLIC_*` values are needed **at build time**, because they are compiled into the browser bundle (`environments`, `references/variables.md`).
 - **The build is not gated on hosted CI** (`go-live.md § Guards and hosted CI`).
 
 ## Functions and database regions
 
 **Choose the functions and database regions together.** Put them in the same region where residency and plan eligibility allow it. If they differ, plan a move for whichever resource can meet those constraints. Time one app-to-database round trip from the deployed app. Record both regions, the measurement and its date in the environments doc.
 
-Netlify lists Ohio as the default Functions region for new sites and custom regions on Pro and Enterprise (read on `2026-12-04`). For adapter-generated Next.js functions, use the site's region setting. Credit-based Pro starts at $20/month (pricing read on `2026-12-04`). [Functions configuration](https://docs.netlify.com/build/functions/configuration/#region) · [Netlify pricing](https://www.netlify.com/pricing/)
-
-(`2026-12-03`, an e-signature product's database was in Oregon and its functions ran in Ohio. First byte took 1.6–1.9 seconds. The measurement did not isolate the effect of the regions. A region change on the Starter plan returned `422`.)
+Netlify lists Ohio as the default Functions region for new sites and custom regions on Pro and Enterprise (read on `2026-12-04`). A region change on Starter returned `422` (observed `2026-12-03`). For adapter-generated Next.js functions, use the site's region setting. Credit-based Pro starts at $20/month (pricing read on `2026-12-04`). [Functions configuration](https://docs.netlify.com/build/functions/configuration/#region) · [Netlify pricing](https://www.netlify.com/pricing/)
 
 ## File transfers
 
-**Send large uploads directly from the browser to private storage.** Authorize a signed upload for one object. Have the server verify ownership, size and file contents before finalizing the record. For downloads, stream under the host's response cap when the route supports it. Use a short-lived signed download URL if the route cannot stream or the file exceeds its cap. Apply the `supabase-production` skill's private storage rules on Supabase. Set the input cap during upload design and leave headroom for anything that grows the output. Check the largest accepted file on hosted development (`preview.md` § Hosted development check).
+**Send large uploads directly from the browser to private storage.** Authorize a signed upload for one object. Have the server verify ownership, size and file contents before finalizing the record. For downloads, stream under the host's response cap when the route supports it. Use a short-lived signed download URL if the route cannot stream or the file exceeds its cap. Apply the `supabase-production` skill's private storage rules on Supabase. Set the input cap during upload design and leave headroom for anything that grows the output. Check the largest accepted file on the test site (`preview.md` § Hosted development check).
 
 Netlify documents 6 MB for each buffered request and response, and 20 MB for a streamed response (read on `2026-12-04`). A binary request uses Base64 and effectively has about 4.5 MB. The same overhead applies to a buffered binary response that uses Base64. [Functions payload limits](https://docs.netlify.com/build/functions/configuration/#default-values) · [Netlify's Functions guide](https://www.netlify.com/knowledge-base/how-to-add-a-backend-api-endpoint-with-netlify-functions/)
-
-(`2026-12-03`, publishing an e-signature product exposed a design that buffered files up to 25 MB. Its hosted check passed with a 17.9 MB PDF after the download redirect was fixed.)
 
 ## How Netlify's edge works
 
@@ -73,7 +70,7 @@ export const config: Config = {
 As recorded on 2026-09-18:
 
 - **The platform enforces the limit before the function runs.** A refused request gets a `429` and never reaches Next, **with no `Retry-After` header**.
-- **Enforcement lags by up to ten seconds**, so a smoke sees the first `429` a little past the number rather than at it. (`2026-09-14`, a live Q&A product's first smoke: the first `429` arrived at request 78 for a limit of 60, and at 620 for 600 — the lag, not a wrong number.)
+- **Enforcement lags by up to ten seconds**, so a smoke sees the first `429` a little past the number rather than at it (measured `2026-09-14`: request 78 for a limit of 60, 620 for 600).
 - `action: "rewrite"` sends refused requests to a path instead of a status.
 - **Rules are validated in the deploy's post-processing step, and each valid one is listed in the deploy log. An invalid rule is logged, not failed** — read the log after touching them.
 - Rules per site: two code-based rules on Free, Starter and Personal, five on Pro and Enterprise, one hundred with High-Performance Edge, where rules can also be made in the UI. Know which plan the site is on before adding a third rule.
@@ -86,8 +83,6 @@ The action never ran, so the browser's awaited call **rejects** with Next's *"An
 - **An `error.tsx` boundary** catches whatever still throws.
 - **A unit test**: a resolved call passes through, a rejected one becomes the message.
 - **The structured retry delay comes only from the per-actor budget inside the action** — the edge sends none. HTTP routes answer `429` + `Retry-After` from that same budget.
-
-(`2026-09-14`, a live Q&A product's edge-rule stage.)
 
 ### Why two rules, and why `POST`
 
@@ -105,8 +100,6 @@ A **member surface** and a **public surface** get separate rules because the pub
 
 **Read the Netlify-set client IP wherever the app uses it.** On Netlify, use only `x-nf-client-connection-ip` for audit records, signing evidence and per-IP limits. On a host that supports an app-authorized proxy, trust a forwarded header only if that proxy overwrites it and requests cannot bypass the proxy to reach the app.
 
-(`2026-12-03`, a static audit of an e-signature product found that its signing evidence recorded the leftmost `X-Forwarded-For` value. The defect had survived independent review rounds.)
-
 #### App-side per-IP limits
 
 The edge rules are the flood limit. When a product also needs a per-IP budget in its own code — an anonymous action with no token to key on — use the trusted client IP above. While Cloudflare is DNS-only, `X-Forwarded-For`, `X-Real-IP`, `CF-Connecting-IP` and every other forwarded header are whatever the caller sent.
@@ -115,11 +108,9 @@ The edge rules are the flood limit. When a product also needs a per-IP budget in
 - Fall back to loopback only when the app URL is local; **refuse a deployed request with no usable address** rather than giving it a shared bucket.
 - **Store a daily keyed hash, never the address** — a leaked database holds ids and hashes, not identities.
 
-(`2026-10-01`, a live Q&A product's anonymous start limits.)
-
 ### Work deferred with Next's `after()` relies on the runtime supplying `waitUntil`
 
-`@netlify/plugin-nextjs` documents it as supported; as of 2026-10-07 a live Q&A product had not yet seen it work on a deploy, so **treat it as unverified**. If it is lost, the response is unaffected and only the deferred writes go missing — so a post-deploy smoke checks for the row its own call wrote. `after()` also throws outside a request scope (a unit test calling a handler directly), so catch that and count the work as unscheduled rather than failing the response. (`2026-10-07`, a usage log.)
+`@netlify/plugin-nextjs` documents it as supported; not yet seen working on a deploy (as of 2026-10-07), so **treat it as unverified**. If it is lost, the response is unaffected and only the deferred writes go missing — so a post-deploy smoke checks for the row its own call wrote. `after()` also throws outside a request scope (a unit test calling a handler directly), so catch that and count the work as unscheduled rather than failing the response.
 
 ### Verifying it
 
@@ -130,11 +121,11 @@ The edge rules are the flood limit. When a product also needs a per-IP budget in
 - checks that the other surface is still open — two rules, not one;
 - runs **last**, because it refuses your own address for a minute.
 
-**Re-run it after every deploy, not only the one that added the rules**: across deploys of byte-identical configuration the same rule has been seen to enforce, stop enforcing and enforce again. (`2026-09-17` and `2026-09-18`, a live Q&A product: identical edge configuration enforced, stopped enforcing, then enforced again, with no diff to explain it; the likeliest cause is the unpinned adapter.)
+**Re-run it after every deploy, not only the one that added the rules**, because enforcement can change across deploys of byte-identical configuration (observed `2026-09-17` and `2026-09-18`, likely the unpinned adapter).
 
 ### A redirect target with no query string of its own inherits the original one
 
-On Netlify, a redirect written to drop a query parameter — a vendor's credential, a malformed code — arrives carrying it again, and loops. **Give every such target a nonempty query of its own, and pin that in a unit test**; the local gate has no Netlify edge to reproduce it. (`2026-09-22`, measured on a live Q&A product's production: a fresh third-party install looped through ten `307`s until the target carried its own marker.)
+On Netlify, a redirect written to drop a query parameter — a vendor's credential, a malformed code — arrives carrying it again, and loops (observed `2026-09-22` in production). **Give every such target a nonempty query of its own, and pin that in a unit test** (for example, add a marker to stop repeated `307`s); the local gate has no Netlify edge to reproduce it.
 
 ## Cloudflare — DNS only
 

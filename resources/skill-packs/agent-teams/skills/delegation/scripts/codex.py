@@ -104,6 +104,7 @@ import time
 from pathlib import Path
 
 import deck_check
+import slow_start
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -496,6 +497,7 @@ def main() -> None:
         if waiting:
             sys.exit(f"[codex.py] {waiting}")
 
+    slow_start.warn("[codex.py]")
     codex_bin = find_codex_bin()
     if args.session:
         # The marker's model and sandbox apply only when the marker names this session.

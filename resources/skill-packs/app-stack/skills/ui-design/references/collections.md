@@ -149,7 +149,7 @@ It needs Python 3 (standard library only), and the search makes no network calls
 
 **What it is.** This checklist distils Taste's last [app-screen chapter at `939b564`](https://github.com/Leonxlnx/taste-skill/blob/939b564/skills/taste-skill/references/app-screens.md) (`2026-10-31`, MIT), drawn from 23 measured product screens. Taste 2.5.0 removed the chapter and the old draw, assets, lint, inspect and scenes pipeline (read `2026-11-05`). Since 2.6.0 it covers working web dashboards again, in a short section of its `SKILL.md` and a library of 20 dashboard directions, with no rules for tables, forms or settings (read `2026-12-25`).
 
-**This checklist leads on screens people work in:** dashboards, admin, tables and lists, settings. Run it here; it needs no Taste install or scripts. With a kit in place, the kit is the style. (`2026-11-03`, an evals product: this distillation had kept the restraint and dropped the counterweights; its owner called the result "like a database".)
+**This checklist leads on screens people work in:** dashboards, admin, tables and lists, settings. Run it here; it needs no Taste install or scripts. With a kit in place, the kit is the style.
 
 **Take** (the preserved app chapter unless named):
 - **Quiet is the starting point, not the goal.** Show the product's people, objects, numbers and the one thing to do next.
@@ -243,7 +243,7 @@ It needs Python 3 (standard library only), and the search makes no network calls
 - **Its files and tokens.** Do not copy a second token vocabulary or working files into the product; take a useful choice into its kit.
 - **The old chapter's truncation** (§7.4: ellipsis on one line, IDs cut to about 8 characters). The method refuses it.
 - **The old run's bans labelled taste, not evidence** ("Why these, honestly"): violet and indigo, monospace, hairlines, index numbers. The method has its own rules for mono and numbering; the rest is the product's call.
-- **"A border or a shadow, never both."** That's taste. The owner approved a faint resting shadow under bordered panels for a monitoring product (`2026-10-22`), as Supabase does.
+- **"A border or a shadow, never both."** That's taste. A bordered panel can have a faint resting shadow, as in Supabase.
 - **"Toggle on is green or near-black."** On a product whose job is to report health, green is a state, so a toggle is never green there (the method: action and state never share a colour).
 
 **Get it.** For app screens, use the checklist above and its pinned source; a fresh install no longer supplies that chapter. For company websites, or a direction for a new dashboard, follow [Taste's current README](https://github.com/Leonxlnx/taste-skill) (read `2026-12-25`).

@@ -2,7 +2,7 @@
 
 ## CLI uploads and local scheduled jobs
 
-**A host that deploys by CLI upload deploys the working tree, not a commit.** Treat the upload as the push: close the review round first (or clear it under the wording exception in `SKILL.md`) and upload a clean worktree of the reviewed commit. Name the target: `railway up --ci -p <project> -e <environment> -s <service>`. Bare `railway up` in an unlinked folder offers to create a project.
+**A host that deploys by CLI upload deploys the working tree, not a commit.** Upload a clean worktree of the exact commit. For an early test site update, apply `preview.md` § Early owner preview. Otherwise treat the upload as a deploying push and clear the commit first through review or the wording exception in `SKILL.md`. Name the target: `railway up --ci -p <project> -e <environment> -s <service>`. Bare `railway up` in an unlinked folder offers to create a project.
 
 **Local scheduled jobs run a released copy that changes only at release.** A job pointed at the working tree runs each edit on its next tick. The released copy includes local code the job imports. Check the job's target during promotion (`checklist.md` § 4).
 
@@ -20,8 +20,8 @@ Choose probes from the diff, since an untouched page's content-hashed assets can
 ## Database schema and runtimes outside the push
 
 - **Then prove code and schema agree.** A ledger read before promotion cannot show that deployed code met deployed schema. Request an unguessable id that cannot exist through a public route. Require **404** with the product's own not-found to show a database round trip. Use one request, no account and no write, on every entry point reading through the same function. Record any other answer as a failed probe. Find its cause from the body's error code, rather than status, before any production write (checklist § 4).
-- **A push deploys one runtime; every other keeps its last bundle.** Check workers, edge hosts and worker boxes after every push and promotion. Compare each build identity with the tree and redeploy runtimes that are behind. **Decide which are behind from each bundle's inputs.** Compare a bundler's metafile with the diff since that runtime's last deploy. Folder changes cannot establish this; bundles include whatever their entries import.
-- **A push can leave the host's own settings as they were.** Railway kept a service's old start command after a push changed its config file, until that file's plan was applied (observed `2026-12-05`). After a push that changes a host's settings file, read each changed setting back from the host.
+- **An app deploy leaves other runtimes on their last bundle.** Check workers, edge hosts and worker boxes after every deploy and promotion. Compare each build identity with the tree and redeploy runtimes that are behind. **Decide which are behind from each bundle's inputs.** Compare a bundler's metafile with the diff since that runtime's last deploy. Folder changes cannot establish this; bundles include whatever their entries import.
+- **A push can leave the host's own settings as they were.** Railway kept a service's old start command after a push changed its config file, until that file's plan was applied (observed `2026-12-05`). After deploying a change to a host's settings file, read each changed setting back from the host.
 
 ## Authenticated canaries and installed clients
 

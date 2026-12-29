@@ -4,7 +4,7 @@ When the next phase builds during review, separate the checkouts. For a serial r
 
 **Run the closing series beside the next phase in its own checkout.** An optional advisory stage round uses the same isolation and clears nothing. Their safe overlap depends on the checkout, not the commit.
 
-**Commit means "reviewed from here". Push means "this round is closed".** Local history is working state. A deploying branch receives only the state a closing series or the wording exception in `SKILL.md` cleared. Advisory stage rounds clear nothing. Before hosting, a phase can remain local. A production push remains a release and requires the owner's go.
+**A deploying push closes the round.** The review starts from a fixed commit. Saving code on a non-deploying branch or updating the test site under `release-gate` § The owner's preview clears nothing. A deploying branch receives only the state a closing series or the wording exception in `SKILL.md` cleared. Advisory stage rounds clear nothing. Before hosting, a phase can remain local. A production push remains a release and requires the owner's go.
 
     # 1. tests green on your own run, then freeze the subject
     git add -A && git commit -F -          # the snapshot the round reviews
@@ -21,7 +21,7 @@ When the next phase builds during review, separate the checkouts. For a serial r
          --brief "$S/review-NNN-brief.md" --cwd ../<repo>-review-<phase> --subject "<range>" ...
 
     # 4. when a round closes with no INTRODUCED finding above Low and no High or Critical
-    #    of any age, push the snapshot THAT round reviewed — never the branch tip, which may hold the next phase's commits.
+    #    of any age, a deploying push takes the snapshot THAT round reviewed — never the branch tip, which may hold the next phase's commits.
     #    If a fix followed the last full gate run, the full gate passes on that snapshot first, in a
     #    checkout of it when the main tree has moved on.
     #    A round that found anything the bar names is fixed, re-tested, re-snapshotted and reviewed again;
@@ -30,6 +30,7 @@ When the next phase builds during review, separate the checkouts. For a serial r
     #    refuses an empty one, which would turn the push into a delete. The first push goes
     #    only where the owner named (§ When)
     SNAP=$(git -C ../<repo>-review-<phase> rev-parse --verify HEAD)
+    #    Only for a deploying push, after any required release go
     git push --no-follow-tags origin "${SNAP:?}:refs/heads/<branch>"
     #    (if you linked node_modules into the worktree, delete that link first; on Windows,
     #    remove worktrees with Git 2.54.0 or later; see below)

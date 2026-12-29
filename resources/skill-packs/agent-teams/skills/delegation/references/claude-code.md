@@ -6,7 +6,7 @@
 
 **Bring Claude in early, brief the goal and argue decisions through.** Give it the facts, the draft, the uncertainty, binding constraints and proof. Leave the means to its judgement and challenge it over several turns. Bring the owner one result or a clear deadlock, question of intent or missing fact. See § Peer discussion in `SKILL.md` for examples and convergence.
 
-**A delegated diff is unreviewed code, and the session that wrote it never clears it.** Read it, and check the disk and its test evidence (`SKILL.md` § When it comes back). Apply `release-gate` § Stage and phase close for the checks and fresh review before a deployment.
+**A delegated diff is unreviewed code, and the session that wrote it never clears it.** Read it, and check the disk and its test evidence (`SKILL.md` § When it comes back). Apply `release-gate` § Stage and phase close for the checks and fresh review before a deployment, and its § The owner's preview for a tested early look on the test site.
 
 **Keep product decisions, operational changes and final judgement with you.** Decide what the product should do, accept or reject review findings, perform final verification and judge whether a stage is done. Keep operational changes, including development deploys, applied migrations, pushes, provider settings and secrets, plus production credentials. The builder runs development suites within the brief's boundaries, one runner per shared dataset. It makes each operational step one command and names it for you to run. See § What never delegates in `SKILL.md`.
 

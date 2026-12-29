@@ -1,6 +1,6 @@
 # propose: receipts
 
-Each heading is a rule from `SKILL.md`, with the case that taught it.
+Each heading is a rule from `SKILL.md` or its references, with the case that taught it.
 
 ## Before researching a new idea, ask up to three questions about what only the owner knows.
 
@@ -92,3 +92,7 @@ Each heading is a rule from `SKILL.md`, with the case that taught it.
 ## After the owner accepts, copy who it is for and why into the brief.
 
 - `2026-12-27`, an e-signature product: its brief first pointed to the published proposal and a data file for segments and value proposition. Weeks later the brief held only the release's scope, the pointer was gone, and no file in the repository said who the product was for beyond one line. The owner: "This shouldn't live just in the artifact. For a startup we may not know best market segment yet / beachhead and those are all assumptions."
+
+## Estimate work in agent-builder hours from measured turns on comparable work.
+
+- `2026-12-03`, an e-signature product's first phase took about 2.5 hours of builder turns against 18 to 28 hours estimated.

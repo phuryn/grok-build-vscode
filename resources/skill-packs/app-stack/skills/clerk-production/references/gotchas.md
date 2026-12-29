@@ -1,6 +1,6 @@
 # Clerk gotchas
 
-Read these before touching Clerk. Each one failed silently, or looked like a different problem, the first time. Each is dated, because Clerk changes without notice. When one stops being true, correct the line rather than adding a new one beside it.
+Read these before touching Clerk. They can fail silently or look like a different problem. What was observed is dated, because Clerk changes without notice. When one stops being true, correct the line rather than adding a new one beside it.
 
 ## Contents
 
@@ -29,31 +29,27 @@ Read these before touching Clerk. Each one failed silently, or looked like a dif
 
 ## A Clerk *task* runs before the app does
 
-With `force_organization_selection` on, a new member who still needs an organization meets Clerk's `choose-organization` screen first. Until it is finished, the session is **pending**, which `auth()` treats as signed out by default, so a protected route sends the member back to sign-in.
+With `force_organization_selection` on, a new member who still needs an organization meets Clerk's `choose-organization` screen first. Until it is finished, the session is **pending**, which `auth()` treats as signed out by default, so a protected route sends the member back to sign-in (observed `2026-08-31`).
 
 - Finishing the task is an onboarding step in front of the app.
 - A headless sign-in needs an account already past it (`authenticated-mile.md`).
 - Read the instance's settings rather than assuming a feature is off because the app does not use it.
 
-(`2026-08-31`, the authenticated journey stalled behind the task.)
-
 ## Test mode is a dashboard toggle, and the whole authenticated suite hangs off it
 
-`+clerk_test` addresses take `TEST_VERIFICATION_CODE` only while the instance has Test mode **on**. With it off, Clerk mails a real code instead, and every sign-in stalls at `/sign-in/factor-one` with "Incorrect code" (`form_code_incorrect` from `attempt_first_factor`). Nothing hints that a *setting* is the cause.
+`+clerk_test` addresses take `TEST_VERIFICATION_CODE` only while the instance has Test mode **on**. With it off, Clerk mails a real code instead, and every sign-in stalls at `/sign-in/factor-one` with "Incorrect code" (`form_code_incorrect` from `attempt_first_factor`). Nothing hints that a *setting* is the cause (observed `2026-09-03`).
 
 - The user is fine (verified, unlocked), and the keys are fine.
 - `clerkSetup()` still returns a testing token. That token is bot protection, not Test mode, so forcing it onto the requests changes nothing.
 - **Rule this in first** when the authenticated suite goes red at sign-in while the public suite stays green.
 
-(`2026-09-03`, running the app after a key rotation.)
-
 ## A development instance occasionally refuses a Server Action, silently
 
-One authenticated mutation `POST` came back `200` with `x-clerk-auth-status: signed-out` and `x-clerk-auth-reason: dev-browser-missing`, three seconds after sign-in.
+An authenticated mutation `POST` can return `200` with `x-clerk-auth-status: signed-out` and `x-clerk-auth-reason: dev-browser-missing` (observed `2026-09-17`).
 
-- It carried `__clerk_db_jwt` and `__session` cookies byte-identical to the requests Clerk accepted 200 ms before and 140 ms after it.
+- It can carry `__clerk_db_jwt` and `__session` cookies byte-identical to the requests Clerk accepts immediately before and after it.
 - `@clerk/backend` reaches that branch only when the dev-browser cookie is *absent*. So the inputs and the verdict disagree, and nothing in `proxy.ts` (a bare `clerkMiddleware` with no route matching) is party to it.
-- **Rule the harness out first:** an action before the identity provider's client script loads also answers signed out; wait after **every navigation** to prevent that cause (`test-harness`, `references/rules-from-bugs.md`). It does not explain the refusal above, three seconds after sign-in with byte-identical cookies. (`2026-11-07`, a live Q&A product: its backlog recorded such refusals in three of six gates, mechanism unknown, while its harness waited only for the URL.)
+- **Rule the harness out first:** an action before the identity provider's client script loads also answers signed out; wait after **every navigation** to prevent that cause, since waiting for the URL alone is insufficient (`test-harness`, `references/rules-from-bugs.md`). That cause does not explain a refusal three seconds after sign-in with byte-identical cookies.
 
 **What makes it expensive is the aftermath, not the refusal.**
 
@@ -65,24 +61,20 @@ The write never happened, the screen says nothing, the server log says nothing, 
 
 **Rule it in whenever an authenticated action appears to have done nothing.** Have the authenticated harness record any signed-out Server Action response and throw it in `afterEach`. That names the cause but does not prevent it.
 
-(`2026-09-17`, one gate run; the same test passed in the runs before and after it.)
-
 ## Clerk's visible wording is not in your tree
 
 Clerk's English labels load from its CDN at runtime, and `node_modules` holds only localization keys. So the wording is not part of your contract.
 
-- A vendor release can reword a button. Every `getByText` naming it then fails against a working product, with nothing in `git log` or `npm ls` to explain it.
+- A vendor release can reword a button (*Manage organization* became *Manage*, observed `2026-09-20`). Every `getByText` naming it then fails against a working product, with nothing in `git log` or `npm ls` to explain it.
 - Locate Clerk's controls by their element-key class (`.cl-<elementKey>`), the same keys `appearance` targets.
-
-(`2026-09-20`, *Manage organization* became *Manage*, and six authenticated specs timed out at once.)
 
 ## Below its breakpoint the organization profile hides its navigation instead of unmounting it
 
-The section buttons stay in the DOM, hidden behind a menu button (`cl-navbarMobileMenuButton`); a lookup by name resolves and then waits for visibility until the timeout. Opening the menu renders a second copy of every button: open it first and scope the lookup to visible elements. (A live Q&A product, two gate runs, observed `2026-09-20`; the Clerk version was not recorded.)
+The section buttons stay in the DOM, hidden behind a menu button (`cl-navbarMobileMenuButton`); a lookup by name resolves and then waits for visibility until the timeout. **Opening the menu renders a second copy of every button: open it first and scope the lookup to visible elements.** (Observed `2026-09-20`; the Clerk version was not recorded.)
 
 ## Clerk v7 deleted `<SignedIn>` and `<SignedOut>`
 
-They throw *"not available in @clerk/nextjs Core 3"* at render, and a page built from them 500s with only a digest in the browser.
+They throw *"not available in @clerk/nextjs Core 3"* at render (observed `2026-09-03`), and a page built from them 500s with only a digest in the browser.
 
 - **Branch on the server instead:** `auth()` (or the product's `currentCaller()`) and a redirect. The decision belongs where the data is, on a member route, never on `/`.
 - `<Show>` in a public page brings the session wait back (`sessions-and-front-door.md`).
@@ -90,11 +82,9 @@ They throw *"not available in @clerk/nextjs Core 3"* at render, and a page built
 
 Clerk's own skills still describe the deleted pair, for Core 2 projects.
 
-(`2026-09-03`, building organizations and plans.)
-
 ## `<ClerkProvider dynamic>` reads the session into every page it wraps
 
-It is the documented way to make auth state available during server rendering, and Clerk's setup skill shows it. On the root layout it puts a session lookup before a signed-in visitor's first byte; without a session cookie `auth()` is local, so a signed-out visitor gains nothing measurable from removing it (measured `2026-11-07`, `sessions-and-front-door.md`). **The provider takes the CSP `nonce` and nothing else.**
+It is the documented way to make auth state available during server rendering, and Clerk's setup skill shows it. On the root layout it puts a session lookup before a signed-in visitor's first byte; without a session cookie `auth()` is local, so a signed-out visitor should not be promised a speed gain (observed `2026-11-07`, `sessions-and-front-door.md`). **The provider takes the CSP `nonce` and nothing else.**
 
 ## The server's sign-in redirect does not read the provider's `signInUrl`
 
@@ -118,53 +108,47 @@ Otherwise a member signs in and lands on the marketing page.
 
 ## The secret key fits in the publishable variable
 
-Nothing in Clerk or Next refuses it.
+Nothing in Clerk or Next refuses it (observed `2026-10-10`).
 
 - An `sk_…` in `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` is inlined into every client chunk at build and served by `next dev`.
 - A check on the first request is too late, because static chunks are served without it.
 - The env schema run from `next.config.ts` refuses it at build.
 - If a build or a dev server ever ran with the secret in the public variable, rotate it.
 
-The full entry, and how to derive a development publishable key, is `csp-and-variables.md § Variables`. (`2026-10-10`.)
+The full entry, and how to derive a development publishable key, is `csp-and-variables.md § Variables`.
 
 ## A surface that skips `ClerkProvider` is crossed only by full loads, both ways
 
-Leaving Clerk out of the layout for a heavy public surface is a real saving on phones: the proxy marks the path, and the root layout skips the provider there. But the root layout does not re-render on a client-side navigation. So a same-tab `<Link>` from that surface to anything that needs Clerk (sign-in, a pricing table, the console) arrives with the provider-less layout and fails, and nothing goes red. A client-side link the other way, from a page with Clerk into the surface, carries the provider and its script in with it.
+Leaving Clerk out of the layout for a heavy public surface is a real saving on phones: the proxy marks the path, and the root layout skips the provider there. But the root layout does not re-render on a client-side navigation. So a same-tab `<Link>` from that surface to anything that needs Clerk (sign-in, a pricing table, the console) arrives with the provider-less layout and fails, and nothing goes red (observed `2026-09-25`). A client-side link the other way, from a page with Clerk into the surface, carries the provider and its script in with it.
 
-- Make every link across the boundary, in either direction, a full navigation or a new tab.
+- **Make every link across the boundary, in either direction, a full navigation or a new tab.**
 - Pin it with a unit test that fails on any client-side link crossing it.
 - Never put a Clerk component on a screen there.
 
-(`2026-09-25`, a live Q&A product took about 238 KB of script off its audience pages this way. The broken links were found by the independent review round, not by a failing test. `2026-12-08`, the same product: a review round found a new footer's link entering the surface client-side from a page with Clerk, as the landing's demo button had done for months.)
-
 ## Clerk's menus open behind a modal `<dialog>`
 
-Clerk portals its menus (the organization switcher's, the user button's) to `<body>`. Inside a dialog opened with `showModal()`, which sits in the top layer and makes the rest of the page inert, those menus open behind it: unseen and untouchable, with nothing in the console. Wrap the dialog's contents in `<UNSAFE_PortalProvider getContainer={() => dialogRef.current}>` so they portal into it, and let the dialog scroll an inner box so a menu wider than it is not clipped. (`2026-10-24`, a monitoring product's owner on a phone: the switcher in the mobile drawer never appeared.)
+Clerk portals its menus (the organization switcher's, the user button's) to `<body>`. Inside a dialog opened with `showModal()`, which sits in the top layer and makes the rest of the page inert, those menus open behind it: unseen and untouchable, with nothing in the console (observed `2026-10-24`). **Wrap the dialog's contents in `<UNSAFE_PortalProvider getContainer={() => dialogRef.current}>` so they portal into it, and let the dialog scroll an inner box so a menu wider than it is not clipped.**
 
 ## A design token named like one of Clerk's variables loops
 
-Clerk's components define their own CSS custom properties. Pass `appearance.variables.colorPrimary: "var(--accent)"` while Clerk also defines `--accent`, and the value refers to itself: the primary button turned transparent. Alias the kit's token through a name of the product's own (`--clerk-primary: var(--accent)`) and pass that. (`2026-10-22`.)
+Clerk's components define their own CSS custom properties. Pass `appearance.variables.colorPrimary: "var(--accent)"` while Clerk also defines `--accent`, and the value refers to itself: the primary button can turn transparent. Alias the kit's token through a name of the product's own (`--clerk-primary: var(--accent)`) and pass that. (`2026-10-22`.)
 
 ## Clerk fades the border colour it is given, and leaves dark logos black
 
 Clerk paints its resting borders and input rings from `colorBorder` (`colorNeutral` when that is unset) at 7 to 11 % of its strength (read in clerk-js 5.128.3 on `2026-11-21`). It expects a full-strength colour, which is what its own themes pass: `colorNeutral: "white"` in the dark theme, the foreground in the shadcn one (read in `@clerk/themes` 2.4.57 the same day). A kit's edge or hairline token is already faint, so Clerk fades it a second time.
 
-- Pass the kit's text colour as `colorBorder`, never an edge or hairline token.
+- **Pass the kit's text colour as `colorBorder`, never an edge or hairline token.**
 - No variable brings a resting edge to 3:1: at full strength an input's is about 1.3:1 on a white card and 1.4:1 on Clerk's dark one (computed from those fractions). Where the kit holds control edges to 3:1 (WCAG 2.2 SC 1.4.11), reaching it means overriding Clerk's own styles; confirm any override by the computed edge on the rendered page, at rest and in focus.
 - Measure each edge on the rendered sign-in page, in each mode the product has, against the card it sits on.
 - Clerk serves the GitHub and X logos as dark images (read at `img.clerk.com` on `2026-11-21`). Some of its themes invert GitHub, Apple, Vercel and OKX Wallet through `providerIcon__<provider>`, none of them X (read in `@clerk/themes` 2.4.57 the same day). Invert each logo that still renders dark the same way, in dark mode only.
-
-(`2026-11-21`, three live products had passed their kit's edge or hairline token. On their production sign-in pages the social buttons and the email field measured 1.02 to 1.11:1 against the card, and on one the field showed no box at all.)
 
 ## Clerk's social buttons change form with the number of providers
 
 With one or two social providers enabled, Clerk draws full-width block buttons (`socialButtonsBlockButton`). From three on, it draws a row of icon buttons (`socialButtonsIconButton`), and a returning visitor's last-used provider stays a block above that row, so one form can show both (observed `2026-11-30`). The form is set by `appearance.layout.socialButtonsVariant`; left at its default, Clerk picks it from the count. So a provider switched on in the dashboard changes the live sign-in page with no deploy.
 
-- Style both elements: an override for `socialButtonsBlockButton` alone leaves the icon buttons with Clerk's faint ring.
+- **Style both elements: an override for `socialButtonsBlockButton` alone leaves the icon buttons with Clerk's faint ring.**
 - Hold both with a test: render the sign-in with `socialButtonsVariant` forced to `blockButton` and then to `iconButton`, and assert that the forced form rendered and that the computed edge of each of its buttons meets the kit's floor against the card, in each mode the product has.
 - After any provider change in the dashboard, measure the live page again.
-
-(`2026-11-30`, a remote-control product's overrides styled only the block buttons. When its owner enabled a third provider, the icon buttons kept only Clerk's faint ring; the fix gave them the same outlined edge, measured at 3.67:1 in both themes.)
 
 ## The plan's tab must match the workspace model
 
@@ -186,7 +170,7 @@ The full entry: `organizations-and-billing.md § Billing`. (`2026-09-03`, the da
 
 ## A subscription read carries only a plan's visible features
 
-With the gated features hidden from the pricing table, `getOrganizationBillingSubscription` showed a paid workspace none of them, so every API-token call read as Free while the browser showed the paid plan. A caller with no session takes its slugs from the organization plan list by plan id, and keeps a canceled item until its `periodEnd`. (`2026-10-23`, a monitoring product's test-card drill; `organizations-and-billing.md § In code`.)
+With the gated features hidden from the pricing table, `getOrganizationBillingSubscription` can omit them on a paid workspace, so every API-token call can read as Free while the browser shows the paid plan. A caller with no session takes its slugs from the organization plan list by plan id, and keeps a canceled item until its `periodEnd`. (`2026-10-23`, observed; `organizations-and-billing.md § In code`.)
 
 ## Personal-data webhooks, and Clerk's own deletion paths
 
@@ -194,11 +178,11 @@ When the personal-data trigger fires (before the first paying customer, or the f
 
 ## Production keys work only on the domains the instance is configured for
 
-A production instance's keys refuse sign-in on a host the instance isn't configured for. A production site that also answers on the host's default subdomain (`*.netlify.app`) serves its pages there, but nobody can sign in. When production sign-in fails, check in this order: the host is one of the domains the instance is configured for (its domain list in the Clerk dashboard); Clerk's DNS records still verify; the social-login credentials have not changed. (`2026-10-24`, a monitoring product's cutover to production keys.)
+A production instance's keys refuse sign-in on a host the instance isn't configured for (observed `2026-10-24`). A production site that also answers on the host's default subdomain (`*.netlify.app`) serves its pages there, but nobody can sign in. When production sign-in fails, check in this order: the host is one of the domains the instance is configured for (its domain list in the Clerk dashboard); Clerk's DNS records still verify; the social-login credentials have not changed.
 
 ## Sign-in can be down while every page answers 200
 
-The production instance signs in through records on your own domain (`clerk.`, `accounts.`, `clkmail.` and two `clk*._domainkey.` CNAMEs). When they stop resolving, or are proxied in a DNS move, sign-in, sign-up and every OAuth grant fail, while `/health` and every page still answer `200`. Keep them DNS-only, and give the external monitor a check on the sign-in host as well as `/health`. (`2026-10-23`, a live Q&A product's production outage: its Clerk records stopped resolving behind pages that all answered 200.)
+The production instance signs in through records on your own domain (`clerk.`, `accounts.`, `clkmail.` and two `clk*._domainkey.` CNAMEs). When they stop resolving, or are proxied in a DNS move, sign-in, sign-up and every OAuth grant fail, while `/health` and every page still answer `200` (observed `2026-10-23`). **Keep them DNS-only, and give the external monitor a check on the sign-in host as well as `/health`.**
 
 ## The production instance's DNS and legal consent
 

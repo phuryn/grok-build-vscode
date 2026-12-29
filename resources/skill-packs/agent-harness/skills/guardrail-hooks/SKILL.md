@@ -5,7 +5,7 @@ description: "An agent keeps breaking a rule ('it did it again', 'make this impo
 
 # Guardrail hooks — rules held by code
 
-**Make rules that depend on memory at decisive moments into code paths.** Prose loses that contest to everything else the agent has read. Apply the `agent-instructions` skill for the principle, evidence and test question in its prose-vs-code reference. This skill covers choosing the code path, writing a hook without noise, and two hooks to adapt.
+**Make rules that depend on memory at decisive moments into code paths.** Prose loses that contest to everything else the agent has read. Apply the `agent-instructions` skill for the principle and test question in its prose-vs-code reference; its `receipts.md` holds the evidence. This skill covers choosing the code path, writing a hook without noise, and two hooks to adapt.
 
 ## Pick the smallest code path that holds the rule
 

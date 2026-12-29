@@ -6,37 +6,36 @@
 
 ## The owner's look review
 
-When the owner judges what is built — "okay but not stunning", a product they admire, a question about borders, buttons or colour — or before a release's visual pass. **A design review produces decisions, not opinions.**
+When the owner judges what is built — a general impression, a product they admire, a question about borders, buttons or colour — or before a release's visual pass. **A design review produces decisions, not opinions.**
 - Every claim is measured.
 - Every recommendation the owner sees comes with a before/after built from the product's real tokens.
 - Every change is sorted into one of two kinds:
   - **a fix:** an inconsistency, or a breach of the method or the product's kit. Fixes get built;
   - **the owner's call:** taste, or a change to a written rule. These wait for the owner.
 
-That split is what let an owner answer seven questions in one message rather than in a conversation per adjective (`2026-10-22`).
-
-**Put more than a few changed screens on one page, each before beside its after.** Let the owner switch between phone and desktop, and between light and dark where the product has both. Build it from the pictures the checks took, capture the ones it still lacks from the last version and from this build, and offer it as soon as the changes are on development, before the owner has to ask. (`2026-12-26`, an agent product: 22 fixes reached the owner as contact sheets too tall to judge, then as three pictures of 13 of them at phone size. The page took about 15 minutes once the owner asked for it. The same day an e-signature product's owner approved a set of fixes from such a page.)
+**Put more than a few changed screens on one page, each before beside its after.** Let the owner switch between phone and desktop, and between light and dark where the product has both. Build it from the pictures the checks took, capture the ones it still lacks from the last version and from this build, and offer it as soon as the changes are on development, before the owner has to ask.
 
 ## First: does every builder load the method?
 
 Check that **every agent that builds the product's screens loads the method from `app-stack` installed in it** (`SKILL.md § Where the method lives`), never from a link. An older copy inside the product (`.claude/skills/design/` or `ui-design/`, or the method pasted into its design README) is stale: what it says that the pack doesn't is sorted as `SKILL.md § Where the method lives` says, and the copy is deleted.
 
-A monitoring product's design README said the method "applies unchanged" and pointed at it in another repository, which no agent working in the product ever opened. The method already said "Cancel is always the secondary", and the product still shipped borderless Cancels in five places (`2026-10-22`). A rule another product already paid for costs the full price again when this one only points at it.
+A rule another product already paid for costs the full price again when this one only points at it.
 
 ## The procedure
 
 1. **Answer the owner's questions first, in their words.** Quote each one. Give a verdict in one sentence, the evidence, and the change as `file:line` before → after. Everything else in the review comes after those answers.
 2. **Capture every main screen.** That means light and dark, at 1440 and at 390 wide, in the healthy state and in a problem state, plus close-ups of the components in question.
    - Data-dependent states come from the product's real components on a temporary local route with fake data.
-   - **Never write to shared test accounts or the owner's workspaces** to stage a screenshot. A reviewer that seeded monitors into the test gate's account failed a gate run mid-review (`2026-10-22`).
+   - **Never write to shared test accounts or the owner's workspaces** to stage a screenshot. Staged data can break a concurrent test run.
 3. **Measure, don't describe.**
    - Sample pixels from the owner's reference screenshots.
+   - Run `scripts/text_sizes.js` on every main screen, in the browser's console or through Playwright. It counts the text sizes the screen renders and names those less than 1 px apart.
    - Run `scripts/color.py` on every colour in question, for OKLCH hue, chroma and lightness and WCAG contrast.
    - When the product the owner admires (the reference) is open source, read its theme and component source for the exact recipe. Supabase's UI is: `packages/ui/build/css/themes/light.css`, its card and radio-group components.
    - The session that presents the review recomputes the headline numbers itself, whoever wrote the report.
-4. **Count the colours of a healthy day.** List the most saturated things on the main screen when nothing is wrong, and what each one says. If the loudest colours say "press" and "beware", the product can't feel reassuring however good its parts are. This one count explained most of "okay but not stunning" in a dashboard whose healthy overview's loudest colours were its blue button, a lavender nav item, and amber and red icons on tiles counting zero.
-5. **Run every rule in `method.md`** against the screenshots and the code, and every check in `screens.md`. The ones past reviews caught:
-   - tints that drifted off the accent's hue;
+4. **Count the colours of a healthy day.** List the most saturated things on the main screen when nothing is wrong, and what each one says. If the loudest colours say "press" and "beware", the product can't feel reassuring however good its parts are. For example, check a blue button, a lavender nav item, and amber and red icons on tiles counting zero.
+5. **Run every rule in `method.md`** against the screenshots and the code, and every check in `screens.md`. Check for:
+   - tints that drift off the accent's hue;
    - the accent on the current nav item;
    - alarm icons at zero;
    - borderless Cancels;
@@ -52,7 +51,6 @@ A monitoring product's design README said the method "applies unchanged" and poi
 7. **Sort fixes from owner's calls.** The test: does the change contradict something written, or is it taste? If either, it's the owner's call. Give each one a recommendation (do it / try it / don't) and what it goes against, and ask for the answers in one message, by number.
 8. **Build the fixes, and hold each rule with a test** where one can be written: a source scan, as the colour-literal guard is, or a pinned pair in the token test. Write a rule for this product only into its kit README, and a general one as a change for this collection that names the file `SKILL.md § When something is learned` gives it (`method.md`, `screens.md` or `review.md`), each with its receipt; an edit to the installed pack is lost at its next update. A rule that only exists in a review report is gone by the next product.
 9. **Review the change independently**, like any other code. Presentation changes misstate state.
-   - A new green mark beside an existing all-clear headline showed for a monitor that hadn't been checked yet. Two more rounds each found another sentence on that screen disagreeing with it (`2026-10-22`).
    - When a change touches one sentence about state, the brief asks for an audit of **every** sentence on that screen about the same state.
 10. **Record every owner decision, including a no, with its reason**: in the product's decision log, and, when it is a preference rather than a product choice, in the kit README or the owner's user-level agent instructions (`SKILL.md § The owner's standing preferences`). A rejected recommendation without its reason comes back in the next review.
 

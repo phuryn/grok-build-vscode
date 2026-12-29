@@ -1,6 +1,6 @@
 # Rebuilding from nothing
 
-A runbook for recreating every resource both environments run on, starting from empty accounts: what to make, in what order, the command that makes it, and what each step needs. It is owed once the product runs more than its host builds (a Worker, a box, a database login per component, hand-made DNS), because from then on nobody can rebuild it from memory. Writing it is also the cheapest way to find what the repository cannot reproduce. (`2026-10-24`, a monitoring product wrote its runbook after production went live, and found that the creation of production's boxes and their SSH host keys came from a script outside the repository.)
+A runbook for recreating every resource both environments run on, starting from empty accounts: what to make, in what order, the command that makes it, and what each step needs. It is owed once the product runs more than its host builds (a Worker, a box, a database login per component, hand-made DNS), because from then on nobody can rebuild it from memory. Writing it is also the cheapest way to find what the repository cannot reproduce.
 
 The runbook **routes to the product's other runbooks rather than repeating them**: the migrations procedure, each runtime's deploy runbook, the identity provider's setup. What exists today, with names and ids, is the inventory in the environments doc (`environments-and-branches.md § Recording the verified mapping`); where each secret's copies live is the variables doc (`variables.md § Where every copy lives`).
 

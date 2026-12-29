@@ -77,7 +77,7 @@ The layout is the Agent SDK variant's, on purpose: a directory runs under either
 
 **History** is sent as the conversation it was: `conversation()` drops empty turns and any assistant turn before the first user turn (the API requires the conversation to open with the user), then appends the prompt. The Agent SDK variant flattened it into a "Previous conversation" preamble; turns are what the model is trained on.
 
-**One model call, not an agent.** A feature that asks the model once and acts on a structured answer (pick a brand colour from candidates code found, propose checks for an endpoint) needs no wrapper and no tool loop. It keeps the rules of the Messages API reference that fit one call: the model pinned; a live run, outside the gate, before the model, the prompt or the schema changes, with its time and tokens recorded; a per-actor cost ceiling; and code that checks every answer before anyone sees it. Caching is the rule that does not carry over. A run here reads its own cache on every request after the first, but calls minutes apart pay the 1.25x write for a five-minute entry nobody reads: leave it off (`2026-10-22`, a monitoring product: about 1,200 tokens in and $0.00016 a call on Haiku 5.5, where a cache hit would have saved under a hundredth of a cent).
+**One model call, not an agent.** A feature that asks the model once and acts on a structured answer (pick a brand colour from candidates code found, propose checks for an endpoint) needs no wrapper and no tool loop. It keeps the rules of the Messages API reference that fit one call: the model pinned; a live run, outside the gate, before the model, the prompt or the schema changes, with its time and tokens recorded; a per-actor cost ceiling; and code that checks every answer before anyone sees it. Caching is the rule that does not carry over. A run here reads its own cache on every request after the first, but calls minutes apart pay the 1.25x write for a five-minute entry nobody reads: leave it off (measured `2026-10-22`: about 1,200 tokens in and $0.00016 a call on Haiku 5.5, where a cache hit would have saved under a hundredth of a cent).
 
 ---
 
@@ -239,7 +239,7 @@ while (true) {
 | MCP (`@modelcontextprotocol/server-everything`, stdio via `npx`) | only the two allowed tools exposed; the model called `echo` and reported it: 7.5 s, of which ~4 s starting the server |
 | A tool that only attaches a link, called after the model wrote its reply (Haiku 5.5, a support agent, 18 conversations) | asked again, the model wrote the reply a second time in 2 of 9 conversations, then 1 of 18, and added a line about the link in 3 more. An `AGENTS.md` line saying every response's text is shown and never to repeat it: 5 of 18. The tool's result saying the same: 5 of 18. With `closingTools`: 0 of 18, every link still attached, and one request fewer per turn |
 
-**A product moved from the Agent SDK variant** (2026-10-24, a support product: a lead agent consulting two specialist agents through tools, every agent on Haiku 5.5, nine fixed conversations through the real harness with Stripe faked). Every expected tool path taken, the same refusals and the same Confirm proposal.
+**A product moved from the Agent SDK variant** (measured `2026-10-24`: a lead agent consulting two specialist agents through tools, every agent on Haiku 5.5, nine fixed conversations through the real harness with Stripe faked). Every expected tool path taken, the same refusals and the same Confirm proposal.
 
 | | Agent SDK | Claude API tool runner |
 |---|---|---|

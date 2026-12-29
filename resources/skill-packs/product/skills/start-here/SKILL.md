@@ -59,7 +59,7 @@ $product:start-here we have a bug in sign-in      Codex, plugin installed
 
 | Work | Route |
 |---|---|
-| A product's screens, or a mock of one | apply `ui-design` |
+| A product's screens or their copy, or a mock of one | apply `ui-design` |
 | New or rewritten landing, pricing, onboarding or teaching screens or copy, a plan or mock included; on an onboarding or teaching step, one instruction too | apply `newcomer-check` before the owner sees it |
 | A deploy-triggering push or release | apply `release-gate` |
 | A review loop | apply `independent-review` |
@@ -95,6 +95,8 @@ $product:start-here we have a bug in sign-in      Codex, plugin installed
 
 ### 3. Plan, for a complex change only
 
+**After proposal approval, the agent offers guided setup in its first plan message.** Say which accounts you have. Start now (recommended) or later. Screens on sample data continue either way.
+
 **Ask for a plan every time a change is complex.** The agent writes it; you review it without going deep. Use this prompt:
 
 ```
@@ -116,7 +118,7 @@ $product:start-here we have a bug in sign-in      Codex, plugin installed
 **One session coordinates; another builds when one is available.** No session reviews its own work. Tests and doc lines land with the change. Close stages on coordinator evidence. Before deploying pushes and at phase close, run the full gate, then § 5's review. Apply `release-gate` § Stage and phase close.
 By default, each stage ends with implemented end-to-end tests of the journeys it changed; the owner decides and records exceptions in the plan.
 
-**Let the agent walk you through accounts, keys and domains when needed.** Keys copied from a dashboard go where it asks, put there by you, never into chat. Rotate a key that touched chat.
+**Create your accounts and approve one service at a time.** The agent explains the cost and reach of each login, creates development resources and tests them. Hosting sign-up waits until the app goes online. Keep passwords, emailed codes and keys out of chat. Put dashboard keys where the agent asks and rotate any that touched chat.
 
 **Keep production's keys out of development and the agent's environment.** They come at go-live or later, only when the agent asks. Never put them where development runs read them, including the development checkout's `.env` files. Everything the agent starts inherits its environment.
 
@@ -132,17 +134,19 @@ Apply the `delegation`, `test-harness`, `code-review` and `independent-review` s
 
 ### 6. Click-through
 
-**Try visible phases after their checks; owner absence does not block coding.** The closing preview names the state shown after the phase checks and any closing deployment. Apply `ui-design` for the rendered check, with critique and audit for new or materially changed journeys or kit changes. For those journeys, apply the `newcomer-check` skill as its own step before review. Apply `release-gate` § Stage and phase close for the order.
+**Try the cleared version after checks when you have time.** The closing preview names the state shown after the phase checks and any closing deployment. Apply `ui-design` for the rendered check, with critique and audit for new or materially changed journeys or kit changes. For those journeys, apply the `newcomer-check` skill as its own step before review. Apply `release-gate` § Stage and phase close for the order.
 
-**The agent gives you a link and flows to try with expected results.** Each flow is an action and what should happen. Spend fifteen to twenty minutes for a mid-size app, every time. Feedback before review joins the phase before the series. Later feedback becomes stages of the phase in flight and is reviewed like any other change. The agent may start the next phase while your preview waits. Apply `release-gate` § The owner's preview.
+**The agent gives you a link and flows to try with expected results.** Each flow is an action and what should happen. Allow fifteen to twenty minutes per look for a mid-size app. Feedback before review joins the phase before the series. Later feedback becomes stages of the phase in flight and is reviewed like any other change. The agent may start the next phase while your preview waits. Apply `release-gate` § The owner's preview.
 
 **The agent recommends stopping to use the product once it does its key job.** It says what the remaining phases cost and which questions real use would settle, and you may decline in a word (`app-lifecycle`).
 
-**The agent offers you a look as soon as a phase's screens run and its tests pass.** You can also ask to see it early, for taste or whether it's the right thing. Once you say yes, the agent opens a development tunnel or makes a push that does not deploy, names the pending phase review and keeps working. A click-through catches matters of taste, movement and states visible only for a moment. Skip it when only code behind a screen changed.
+**Agree once to the test site and early previews.** When screens run and tests pass, the agent updates it without asking again. You get the version, changes since your last look, what to try and which review is pending. The site stays still while you test. You can ask for a look too. Localhost is free but can change as the agent works. The first public address and each tunnel need your yes.
+
+**You decide whether it's the right product.** A click-through catches taste, movement and fleeting states. Skip it when only code behind a screen changed. The agent handles what tests and screenshots can catch and fixes your feedback alongside review findings. Review and coding continue without you. Silence approves nothing.
 
 ### 7. Release
 
-**Release where the plan put a release, not after every phase.** The plan names its phases and releases (§ 3). Between releases, close each phase under § 5's review rules and offer visible phases for § 6's click-through.
+**Release where the plan put a release, not after every phase.** The plan names its phases and releases (§ 3). Between releases, close each phase under § 5's review rules and send visible phases for § 6's click-through.
 
 **Before release, the agent proposes optional checks for you to choose.** The release checks cover:
 

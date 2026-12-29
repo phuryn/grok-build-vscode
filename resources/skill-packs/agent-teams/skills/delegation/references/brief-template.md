@@ -4,11 +4,7 @@
 
 **Give builders network access for development tests by default.** Choose an authorized boundary using the selected CLI's reference. Keep file-only builds within their existing boundaries. The session agent retains operational changes and production credentials. When the CLI or chosen boundary blocks development access, the session agent runs every suite, returns failures to the builder and rechecks the fixes. Budget more time for that loop.
 
-(`2026-12-03`, in a sandboxed Gemini build for an e-signature product, the session agent installed dependencies, applied migrations, ran suites and relayed failures. The owner later approved development access.)
-
 **Check each candidate builder's remaining quota against the phase estimate.** Read the account's usage display or CLI report. Estimate available time from measured usage on similar work when possible. Mark missing quota or consumption data as unknown. Warn the owner if the quota will likely run short. Keep the planned builder if a rough estimate is the only reason to switch. Reassess after the first stage.
-
-(`2026-12-03`, a builder for an e-signature product had 15% left. At roughly one percentage point every seven minutes, that suggested about 100 minutes against a phase estimated at 3–8 hours. The coordinator switched builders after the first stage.)
 
 ## The brief
 
@@ -144,4 +140,3 @@ code handoff, not the stage done."
                                             delegate's text above stays as written>
 ```
 
-(`2026-10-23`, a monitoring product's builder handoffs: one's spec correction — the payment provider's events API names no endpoint and no first-failure time — was carried out the next day; another's release follow-through, "this check code changed: redeploy the probes", was done that night; a third reported an icon bug it could not reproduce as a blocker rather than a fix, and the coordinator's own run with the original bytes did not reproduce it either. `2026-11-01`, an evals product: a builder working from a brief written before three review rounds repeated three mistakes those rounds had fixed, and another's objection, that two of its brief's rules contradicted each other, was a product decision with no section to go in.)

@@ -26,7 +26,7 @@ Then **the reopened defaults**: name every default choice (`default-choices.md`)
 
 ## The individual shape, as proven
 
-Proven by a product on this stack (`2026-10-11`), without billing:
+On this stack, without billing:
 
 - The workspace row is keyed to the identity provider's user id and **created on first sight by an idempotent `ensure_workspace`**: the id's shape checked (`user_…` on Clerk), `insert … on conflict do nothing`, then a select.
 - It is called from **the one session seam**, which requires the provider's two reads of the caller (`auth()` and `currentUser()` on Clerk) to name the same user, and reads an email only when it is the verified primary one.

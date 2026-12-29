@@ -1,10 +1,11 @@
 # legal-pages: receipts
 
-Each heading is a rule from `SKILL.md`, with the case that taught it.
+Each heading is a rule from `SKILL.md` or a reference, with the case that taught it.
 
 ## Draft legal pages from what the code collects, stores and sends.
 
 - `Undated`: It was learned on a monitoring product and a live Q&A product, named here only by kind.
+- `2026-12-08`, an e-signature product's browser test found Clerk components writing `__clerk_environment`, `__clerk_protect_pid` and `__clerk_protect_st:*` in `localStorage`. Clerk doesn't state their purposes. The `protect` keys come with its sign-up protection.
 
 ## Every sentence matches what the code does today.
 
@@ -21,3 +22,7 @@ Each heading is a rule from `SKILL.md`, with the case that taught it.
 ## Confirm each provider's account, storage region and processing agreement.
 
 - `2026-12-07`, read in each provider's terms: Clerk's, Supabase's, Postmark's and Cloudflare's self-serve agreements took effect with the accepted terms; Railway's only once Railway executed its DocuSign form after the owner signed it.
+
+## Assemble each page from the sections that apply, in the order below.
+
+- `2026-12-08`, these sections were generalised from two live products' pages, a live Q&A product and a remote-control product.

@@ -63,7 +63,7 @@ description: "'Review our landing', 'is onboarding clear', 'would a stranger get
 | # | Screen | Persona | The reader's words | What they couldn't tell or got wrong | Severity | Confirmed real by | Fixed |
 |---|---|---|---|---|---|---|---|
 
-- **Triage by consequence**, as `independent-review` § Triage does. Fix findings above Low before the owner's look or the review series, and list the Lows. Then run a fresh reader for that persona on the changed screens.
+- **Triage by consequence**, as `independent-review` § Triage does. Fix findings above Low before the owner's look or the review series, and list the Lows. Write a fix to the words under the `ui-design` skill's copy rules, where it is installed. Then run a fresh reader for that persona on the changed screens.
 - **State a result as "N found, M confirmed", and say by whom.** The owner or a real user confirms; a scoring model's agreement is not confirmation. Give no share of all issues, since nobody knows the total.
 - **A fix that answers one objection for one reader proves only that.** It says nothing about how often the check finds such gaps.
 

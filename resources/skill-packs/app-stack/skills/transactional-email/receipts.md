@@ -1,6 +1,6 @@
 # transactional-email: receipts
 
-Each heading is a rule from `SKILL.md`, with the case that taught it.
+Each heading is a rule from `SKILL.md` or a reference, with the case that taught it.
 
 ## Apply these mechanics to any provider with an HTTP send API.
 
@@ -12,11 +12,11 @@ Each heading is a rule from `SKILL.md`, with the case that taught it.
 
 ## Ask only after the lease has run out.
 
-- `2026-10-22`, a monitoring product's drill against the real API: a message first appeared 4 to 10 seconds after acceptance, then answered found and not found by turns for a few seconds more. An earlier version of the drill asked as soon as the message first appeared, got "not found" on the next call, and sent a second copy.
+- `2026-10-22`, a monitoring product's drill against the real API to the discard address: a message first appeared 4 to 10 seconds after acceptance, then answered found and not found by turns for a few seconds more. An earlier version of the drill asked as soon as the message first appeared, got "not found" on the next call, and sent a second copy.
 
 ## There is no exactly-once. Name what remains.
 
-- `Undated`: Neither was seen in the product this came from, but its own notes say both can happen. The two cases were a provider accepting a request beyond the lease or idempotency key's lifetime, and a search not settled when asked.
+- `Undated`: The product's notes identified two possible failures that it had never seen, acceptance beyond the lease or idempotency key's lifetime and a search not settled when asked. Neither is impossible.
 
 ## Mail scanners open links.
 
@@ -58,3 +58,11 @@ Each heading is a rule from `SKILL.md`, with the case that taught it.
 ## A new provider account may be restricted.
 
 - `2026-10-22`, observed: Postmark refused mail to other domains with error 412 until the account was approved.
+
+## if the first ended `failed`, the follow-up never sends
+
+- `2026-10-23`, a monitoring product: a chat opening whose answer was lost was marked failed, and its recovery could then arrive alone; its review accepted that as Low, with skipping as the fix.
+
+## Share a provider server only when its account limit forces an owner-approved exception.
+
+- `2026-12-03`, an e-signature product's owner accepted a shared server to stay within the account's limit. The build replaced a Clerk key-prefix check that blocked live-mail tests on hosted development.

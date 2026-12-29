@@ -110,3 +110,8 @@ Each heading is a rule from `SKILL.md`, with the case that taught it.
 
 - `2026-08-16`, observed in native Windows auto mode on Claude Code 2.1.232 and 2.1.233: heredocs read as “expansion obfuscation” and prompted.
 - `2026-10-24`, observed on Claude Code 2.1.310: heredocs ran without stopping.
+
+## On a processor with fast and slow cores, check the power mode, then the priority.
+
+- `2026-12-27`, measured on one Windows 11 PC with six fast and four slow cores. On Balanced, at normal priority, six parallel loops took 17 to 57 seconds, with the slow cores full and the fast ones about 5% busy; on Best performance they took 4 to 7. On Balanced and below normal, twelve test files took 83 seconds against 27 at normal. On Best performance the priority made little difference.
+- `2026-12-27`, read in Microsoft's `TaskSettings.Priority` page: a task's default priority is 7, below normal; 4 to 6 are normal.

@@ -147,7 +147,7 @@ A new user signs up on a phone against production and lands where they should, i
 | `references/csp-and-variables.md` | the nonce CSP and static headers; every Clerk variable and the env schema's Clerk checks; what to record; the production instance | adding Clerk, a CSP or a third-party origin; adding or checking a Clerk key; going live |
 | `references/authenticated-mile.md` | Clerk's half of a real-session browser suite: Test mode, test accounts, the testing token, organizations in `globalSetup`, signing in through `<SignIn />`, the signed-out-action trap, locators | writing or debugging an authenticated end-to-end test |
 | `references/mcp-oauth.md` | issuer and client registration, scopes, audience, PKCE, per-instance read-back and verification | adding or changing member-authenticated MCP |
-| `references/gotchas.md` | every Clerk gotcha, each with its symptom and receipt | before touching Clerk; when sign-in or an authenticated action seems to do nothing |
+| `references/gotchas.md` | every Clerk gotcha, each with its symptom | before touching Clerk; when sign-in or an authenticated action seems to do nothing |
 
 ## When something is learned
 

@@ -61,7 +61,7 @@ Write the document when a milestone changes or a line stops being true, not on e
 
 **`answers/<id>`**: written by the page when the owner presses Save. It has the same id as its item and holds `{at, note, choice}` for a decision or `{at, note, done}` for a task. Until you delete it, the item shows the saved answer in its form with "Saved <time>". There is no other state: no "read", no "replied".
 
-**An answer outlives its item unless you delete both.** Deleting an item doesn't delete the answer saved under the same id, and orphaned answers pile up unseen (`2026-10-25`: 27 were found under items removed days earlier). Delete them in the same write.
+**An answer outlives its item unless you delete both.** Deleting an item doesn't delete the answer saved under the same id, and orphaned answers pile up unseen. Delete them in the same write.
 
 ## Publishing (where the Artifact tool exists)
 
@@ -80,8 +80,8 @@ Write the document when a milestone changes or a line stops being true, not on e
 1. Stop the initiative's scheduled check: its prompt names the old page.
 2. Consume its saved answers on the old page (§ The loop). Never copy an answer.
 3. Publish its own page, with its `status/<area>` as `status/current` and its open items.
-4. Put the new link in `STATUS.md` and in the check's prompt.
-5. Check the old page's answers once more, before deleting anything there. Consume each as before and make the same change on the new page: an answered item goes, and a gate or an undone task stays, with any condition added to its `what`. (`2026-12-26`: between the first check and the publish, an owner saved three answers, two on items already copied.) Then delete the initiative's items from the old page at once.
+4. Put the new link in `STATUS.md` and in the check's prompt. Keep the old link in RESUME until step 5 is done, so a session that takes over still reads the last answers there.
+5. Check the old page's answers once more, before deleting anything there. The owner can save answers between the first check and publication, even on items already copied. Consume each as before and make the same change on the new page: an answered item goes, and a gate or an undone task stays, with any condition added to its `what`. Then delete the initiative's items from the old page at once.
 6. Start the check again, and send the owner the link.
 
 Never republish the old page from this file: it stays as the record of what shipped. An `OWNER.md` that several initiatives share is split the same way; the initiative whose `STATUS.md` it sits beside goes last, because its new file takes that name.
@@ -103,7 +103,7 @@ If the answer raises a new question, delete the answered item and add a new one.
 
 **A saved answer closes a decision, a tick closes a task, and only a go typed in chat closes a gate.** So a note on a gate, or on a task saved with `done` false, leaves the item on the page. Record the note, answer it in chat and delete only the answer (pinned the same way). A condition they set goes into the gate's `what`, so the go is asked against it.
 
-**An answer in chat closes the item too**, and a gate only when it is the go. Record it the same way and delete the item. An item left open after the owner answered it elsewhere is the most common stale line (observed 2026-10-24).
+**An answer in chat closes the item too**, and a gate only when it is the go. Record it the same way and delete the item. An item left open after the owner answered it elsewhere goes stale.
 
 **When an item stops needing them**, delete it, and its answer if there is one: you found a way to do it yourself, it was overtaken, or they did it without saying.
 
@@ -120,7 +120,7 @@ chat. Do none of the work an answer creates. Never call the Artifact tool: no pa
 published or republished from here.
 ```
 
-**In Claude Code** (observed `2026-11-06`, Claude Code 2.1.319): a headless `claude -p` run has the Artifact tool, and ArtifactData and ArtifactComments as deferred tools it loads through ToolSearch. It read a page's answers with `--allowedTools ArtifactData`, but every database write, a delete included, was denied in the default and `dontAsk` permission modes, allowed or not: a write asks for an approval nobody can give in a headless run. In `auto` mode the write ran, and with `Skill` in `--tools` the run listed the installed skills, this one among them. The run that worked end to end, its prompt read from stdin:
+**In Claude Code** (observed `2026-11-06`, Claude Code 2.1.319): a headless `claude -p` run has the Artifact tool, and ArtifactData and ArtifactComments as deferred tools it loads through ToolSearch. With `--allowedTools ArtifactData` it can read a page's answers. The default and `dontAsk` permission modes deny every database write, a delete included, allowed or not. A write asks for an approval nobody can give in a headless run. In `auto` mode the write works. With `Skill` in `--tools` the run lists the installed skills, this one among them. This command works end to end with its prompt read from stdin.
 
 ```bash
 claude -p --permission-mode auto --permission-prompts none --strict-mcp-config --tools "Skill,ToolSearch,Artifact,ArtifactData,Read,Edit" --max-turns 30 --output-format json < <the prompt file> > <the output file STATUS.md names>

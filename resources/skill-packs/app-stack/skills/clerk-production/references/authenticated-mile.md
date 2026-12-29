@@ -52,7 +52,7 @@ The teardown deletes it again. A run starts from nothing and leaves nothing, and
 
 ## `globalSetup`, individual shape
 
-Proven once, `2026-10-11`, by a product on this stack. It is shorter:
+It is shorter:
 
 1. **Refuses to start** unless `TEST_ADMIN_EMAIL` carries `+clerk_test` and `TEST_VERIFICATION_CODE` and `CLERK_SECRET_KEY` are set.
 2. **Calls `clerkSetup()`** for the testing token.
@@ -62,13 +62,13 @@ There is no organization, no task to land past and no second-role membership.
 
 **It never creates the workspace row.** The app's session seam creates it on first sight, the path a real user takes.
 
-**The reset is not yet proven in this shape:** nothing the first product's suite asserted depended on rows an earlier run left. A suite whose assertions do depend on them deletes what the test account's workspace owns, in `globalSetup` and in the teardown, as above.
+**The reset is not yet proven in this shape.** A suite whose assertions depend on rows an earlier run left deletes what the test account's workspace owns, in `globalSetup` and in the teardown, as above.
 
 ## Signing in
 
 - **Sign in through Clerk's own `<SignIn />`, not `clerk.signIn()`.** Clerk's components *are* the sign-in surface, and this is the suite that has to notice when one stops working. Clerk's own testing guidance steers away from UI sign-in, for speed (read `2026-10-24`); here the component is the thing under test, so this rule wins.
-- **Wait for `prepare_first_factor` before filling the code, never for the input to appear.** Clerk's verification-code box renders while the code is still being sent. The field is the pixels; `prepare_first_factor` is the event. (`2026-08-31`, verification outran code preparation.)
-- **After every navigation, wait for Clerk to load before the first click** (`window.Clerk?.loaded === true`), as a person's first click does. Wrap the fixture's `page.goto` so no test can forget. The stored session token is long expired by the time a test opens a page, and Clerk's script replaces it once it loads; a Server Action sent before then answers signed-out. (`2026-10-24`, a monitoring product: a click 0.8 s after `goto` failed two runs of three under a parallel review's load.)
+- **Wait for `prepare_first_factor` before filling the code, never for the input to appear.** Clerk's verification-code box renders while the code is still being sent. The field is the pixels; `prepare_first_factor` is the event.
+- **After every navigation, wait for Clerk to load before the first click** (`window.Clerk?.loaded === true`), as a person's first click does. Wrap the fixture's `page.goto` so no test can forget. The stored session token is long expired by the time a test opens a page, and Clerk's script replaces it once it loads; a Server Action sent before then answers signed-out.
 - **Record any Server Action response carrying `x-clerk-auth-status: signed-out`, and throw it in `afterEach`.** That makes a development instance's silent refusal name itself (`gotchas.md`, the `dev-browser-missing` entry). It names the cause; it does not prevent it.
 - **What it asserts about the front door:**
   - signing in lands on the member home directly;
@@ -77,15 +77,14 @@ There is no organization, no task to land past and no second-role membership.
 
 ## Signing in for screen captures
 
-**A sign-in token gets a capture crawl into a development test account.** With that instance's secret key, call Clerk's Backend API `POST /v1/sign_in_tokens` with the test user's `user_id`, then open the app's sign-in URL with `?__clerk_ticket=<token>` in Playwright. Run it after `globalSetup`, with the testing token `clerkSetup()` fetched (bot protection refuses the headless browser without it), and as a test user `globalSetup` has already landed past `choose-organization` in the organization shape: a headless crawl cannot finish that task, so a session still pending means setup didn't run, and the crawl stops rather than capturing Clerk's screen. Wait for Clerk to load before capturing. The token is a credential: keep it out of the chat, the newcomer check's handoff and commits. This complements the testing token and test accounts above; the authenticated suite still exercises `<SignIn />`. (`2026-11-04`, observed on an evals product: this signed-in capture path enabled the first version of the newcomer check across every route and dialog.)
+**A sign-in token gets a capture crawl into a development test account.** With that instance's secret key, call Clerk's Backend API `POST /v1/sign_in_tokens` with the test user's `user_id`, then open the app's sign-in URL with `?__clerk_ticket=<token>` in Playwright. Run it after `globalSetup`, with the testing token `clerkSetup()` fetched (bot protection refuses the headless browser without it), and as a test user `globalSetup` has already landed past `choose-organization` in the organization shape: a headless crawl cannot finish that task, so a session still pending means setup didn't run, and the crawl stops rather than capturing Clerk's screen. Wait for Clerk to load before capturing. The token is a credential: keep it out of the chat, the newcomer check's handoff and commits. This complements the testing token and test accounts above; the authenticated suite still exercises `<SignIn />`.
 
 ## Locators
 
 - **Clerk's visible wording is not in your tree, so it is not part of the contract.** Its English labels load from Clerk's CDN at runtime, and `node_modules` holds only localization keys.
-  - A vendor release can reword a button. Every `getByText` naming it then fails against a working product, with nothing in `git log` or `npm ls` to explain it.
+  - A vendor release can reword a button (*Manage organization* became *Manage* on `2026-09-20`). Every `getByText` naming it then fails against a working product, with nothing in `git log` or `npm ls` to explain it.
   - Locate Clerk's controls by their element-key class (`.cl-<elementKey>`), the same keys `appearance` targets. The pricing table's cards, for example, are `.cl-pricingTableCard`.
-  - (`2026-09-20`, *Manage organization* became *Manage* and six authenticated specs timed out at once.)
-- **A vendor's element keys, state classes and painted surfaces are measured from the rendered DOM**, never inferred from types, docs or names. Locators account for live counts, actual tabs and readiness conditions. (`2026-09-17`, guessed Clerk locators, colour readings and a disappearing active pill each invented a different defect.)
+- **A vendor's element keys, state classes and painted surfaces are measured from the rendered DOM**, never inferred from types, docs or names. Locators account for live counts, actual tabs and readiness conditions.
 
 ## Rules that came from bugs
 
@@ -94,12 +93,10 @@ There is no organization, no task to land past and no second-role membership.
   - With membership required, a new account that still needs an organization meets the `choose-organization` task before the app. A task-pending session is signed out as far as `auth()` is concerned.
   - A person clicks through it in seconds; a headless sign-in cannot. That is why `globalSetup` lands the accounts past it.
   - **The symptom of a harness that did not:** a sign-in that succeeds, and a `waitForURL` that times out anyway.
-  - (`2026-08-31`, the authenticated journey stalled behind the task.)
 - **Rule out Test mode first when `e2e:auth` goes red at sign-in while the public suite stays green.**
   - With Test mode off, Clerk mails a real code, and every sign-in stalls at `/sign-in/factor-one` with "Incorrect code" (`form_code_incorrect` from `attempt_first_factor`). Nothing hints that a *setting* is the cause.
   - The user is fine (verified, unlocked) and the keys are fine.
   - `clerkSetup()` still returns a testing token. That token is bot protection, not test mode, so forcing it onto the requests changes nothing.
-  - (`2026-09-03`, running the app after a key rotation.)
 - **Run the authenticated suite and the visual suite one at a time.** They share one set of test accounts, and each resets what those accounts own, so one wipes the other's fixtures mid-run (`test-harness`).
 - **Never create a real charge.** Browser tests use development sessions and seed data directly. A paid tier is checked by hand once, with the test card (`organizations-and-billing.md § Billing`).
 

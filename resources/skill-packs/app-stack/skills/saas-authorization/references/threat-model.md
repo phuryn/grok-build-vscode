@@ -34,7 +34,6 @@ Read `Sec-Fetch-Site` first. Accept `same-origin` and refuse any other value. Co
   - `Origin: null` with `same-origin` passes;
   - `Origin: null` with `cross-site` is refused;
   - `Origin` decides alone only when `Sec-Fetch-Site` is absent.
-- (`2026-10-03`, every real sign-in through an embedded panel was refused on production. The unit test's clean `Origin` is why it passed.)
 
 ### One body-reading helper, with its own byte ceiling
 
@@ -49,8 +48,6 @@ A route handler reads its body through one helper that counts bytes while the bo
 - zod's limits apply only once the whole body is in memory.
 - `Content-Length` can be absent or understated.
 - The framework's limits are not this one. As documented on `2026-10-11`: Next caps Server Actions at 1 MB, and a body behind `proxy.ts` is buffered to 10 MB and then truncated, with only a server log line, never an error to the client.
-
-(`2026-10-11`, the first review round of a product on this stack.)
 
 ## Abuse and floods
 
@@ -72,7 +69,6 @@ A route handler reads its body through one helper that counts bytes while the bo
 - Every awaited action goes through one client helper (no `server-only`). It turns a rejection into the `{ error }` shape the screens already render, with a generic, honest message. The browser cannot read the status, so the message claims none.
 - Add an `error.tsx` boundary for whatever still throws.
 - A unit test: a resolved call passes through, and a rejected one becomes the message.
-- (`2026-09-14`, building the edge-rule stage.)
 
 ### On Netlify (as documented 2026-10)
 
@@ -101,7 +97,7 @@ A route handler reads its body through one helper that counts bytes while the bo
 - **Verify on the deploy, because nothing runs locally.** `next dev` has no edge.
   - The proof is the deploy log plus a smoke test against the URL. It trips the member rule with write-free `POST`s and checks that the health route and the other surface still answer.
   - The smoke runs **last**, because it refuses your own address for a minute.
-  - Re-run it after every deploy: across deploys of byte-identical configuration, the same rule has been seen to enforce, stop enforcing and enforce again (`2026-09-17` and `2026-09-18`).
+  - Re-run it after every deploy: enforcement can change even across deploys of byte-identical configuration (`2026-09-17` and `2026-09-18`).
   - The release procedure is `release-gate`.
 
 ## Client IP provenance
@@ -113,8 +109,6 @@ A route handler reads its body through one helper that counts bytes while the bo
 - Validate the address as an IP and normalise IPv4-mapped IPv6.
 - Use an app-side per-IP limit only for an anonymous action with no token to key on. For that limit, fall back to loopback only when the app URL is local. Refuse a deployed request with no usable address, rather than giving it a shared bucket.
 - For the limit, store a daily keyed hash, never the address.
-
-(`2026-10-01`, a live Q&A product's anonymous start limits. `2026-12-03`, a static audit found that an e-signature product's signing evidence attributed the request to a caller-controlled IP.)
 
 ## Cross-tenant access
 
@@ -149,12 +143,11 @@ Introducing a proxy is a hosting decision, not a configuration. Until it is made
   - Tokens are scoped and workspace-owned.
   - The pepper is a server secret you generate. Rotating it invalidates every token.
 - **Test token scope:** a token does only what its scope and its workspace allow.
-- **A secret shown once dies with the dialog that shows it**, so that dialog refuses accidental dismissal, including Escape inside a vendor's overlay. Its head's close button warns inline before an uncopied secret is lost, and a second press discards it (the `ui-design` skill's dialog primitive). (`2026-09-20`, a live Q&A product: one Escape inside Clerk's organization modal closed it and destroyed a shown-once token. `2026-11-03`, an evals product's owner could not find how to close such a dialog and chose a close button with a warning.)
+- **A secret shown once dies with the dialog that shows it**, so that dialog refuses accidental dismissal, including Escape inside a vendor's overlay. Its head's close button warns inline before an uncopied secret is lost, and a second press discards it (the `ui-design` skill's dialog primitive).
 - **An OAuth caller (an outside agent over MCP) gets the grant a new API token carries.** So admit it by the permission that mints such a token, checked through the three functions on every call (`mcp-server`). Offline JWT verification does not see a revoked grant until the token expires, so recheck workspace access on every request (`clerk-production § MCP OAuth`).
 - **A comment that states an invariant about a credential protects only the file it is written in.** For example: never parse, reflect or store X.
   - List every route that can receive that value, and check each one: the comment cannot.
   - A vendor may send a credential to more of your URLs than the one you registered as its callback.
-  - (`2026-09-22`, a live Q&A product's install route kept such an invariant. The page next to it broke the invariant on a fresh install, in production.)
 
 ## Leaked database
 
@@ -179,7 +172,7 @@ List every table that holds something a person wrote. The privacy page has to na
 
 - **Verify signatures** (Clerk signs through Svix), **handle replays idempotently**, and **process only events you own**.
 - **The PII trigger:** before the first paying customer or the first deletion request, consume the identity provider's deletion events (`user.deleted`, `organization.deleted` on Clerk). Delete or anonymize what the workspace owns. Until then, no webhook route exists and its secret stays empty.
-- **Until that handling exists, turn off the identity provider's own deletion paths**: an admin deleting the organization, a user deleting their own account. Either cuts the members off while the workspace's rows stay stored and its public pages stay up. (`2026-10-21` and `2026-10-24`, a monitoring product turned both off on each instance; on Clerk: `clerk-production § Webhooks and personal data`.)
+- **Until that handling exists, turn off the identity provider's own deletion paths** on each instance (on Clerk, `clerk-production § Webhooks and personal data`): an admin deleting the organization, a user deleting their own account. Either cuts the members off while the workspace's rows stay stored and its public pages stay up.
 - Exclude the webhook path from the member surface's edge rule (§ Abuse and floods).
 
 ## Scheduled work
@@ -187,7 +180,7 @@ List every table that holds something a person wrote. The privacy page has to na
 - **No public cron endpoint.** A cron service runs the job code directly and exits. A database-scheduled job runs as the role that scheduled it; its SQL is its only authorization when that role bypasses RLS (`supabase-production`, scheduled SQL).
 - **Each run is idempotent**, by one of two means. Test either the same way: runs twice, acts once.
   - **A run table**: a `job_runs` row with a unique key per run, for a job that acts once per period.
-  - **A receipt per unit of work**: each unit (an event × a channel × a recipient, say) a unique row, claimed under a lease (`for update skip locked`), acted on only while the claim is fresh, and marked done only while it is still yours. A pass may then run any number of times, overlap another, or be missed and caught up by the next. (`2026-10-23`, a monitoring product's alert sender, on a one-minute cron.)
+  - **A receipt per unit of work**: each unit (an event × a channel × a recipient, say) a unique row, claimed under a lease (`for update skip locked`), acted on only while the claim is fresh, and marked done only while it is still yours. A pass may then run any number of times, overlap another, or be missed and caught up by the next. For example, an alert sender can run on a one-minute cron.
   - Where the unit's work is a call outside your system that cannot itself be made idempotent (an email through a provider with no idempotency key), the receipt narrows a duplicate to the one call whose answer never came back; it does not remove it. Say so wherever the product promises delivery. The `transactional-email` skill carries the whole pattern for email.
 - A retention promise on a legal page is what makes a purge job necessary. Until the job exists, no page promises deletion.
 
@@ -196,11 +189,10 @@ List every table that holds something a person wrote. The privacy page has to na
 - **Never in the repo, a URL, a log line, or a client bundle.**
 - **`server-only` on every module that imports one**, so a client import fails the build.
 - **Only variables marked public (`NEXT_PUBLIC_*`) reach the browser.** The env schema refuses a secret-shaped value in a public variable at build time, not at boot, because the value is inlined into the bundle when the build runs.
-  - (`2026-10-10`, a product's `.env` held the Clerk secret key in the publishable variable; caught before anything was built with it.)
   - The Clerk specifics: `clerk-production § Variables`. The schema's contract: `environments`.
 - **A value you generate** (a cookie secret, a token pepper, a seal secret) **is generated when it is added**, written into `.env` and named in the summary. Nobody can look it up, so an empty placeholder is a boot failure with no instruction attached.
 - **A leaked key:** the planned-rotation order, done at once: the new value beside the old, every holder updated and redeployed, then the old revoked. If it is being used against you, revoke first and accept that every holder fails until it has the new value. Write it down in the product's environment log. The full order, and the keys it cannot rotate, are in the `environments` skill (§ Rotating).
-- **A planned rotation runs the other way round**, so nothing breaks: the new value made beside the old where the provider allows two, put into every holder and each one deployed, checked working, and only then the old value revoked. Every runtime that holds a copy is a holder, not only the app's host. The procedure, and the list of holders it needs, is the `environments` skill's. (`2026-10-24`, a monitoring product rotated its identity provider's production secret on the app's host while a separately deployed worker still held the old key. It still worked, so nothing failed: half done, and set to break the worker's email the moment the old key was deleted.)
+- **A planned rotation runs the other way round**, so nothing breaks: the new value made beside the old where the provider allows two, put into every holder and each one deployed, checked working, and only then the old value revoked. Every runtime that holds a copy is a holder, including a separately deployed worker, not only the app's host. The procedure, and the list of holders it needs, is the `environments` skill's.
 
 ## Calls to customer-supplied addresses
 
@@ -215,8 +207,6 @@ A product that fetches an address a customer typed (a webhook target, the base U
 - **Report a failure in the customer's terms**, never the raw network error, which maps your network for whoever asks.
 - **Test the refusals:** a name that resolves to `127.0.0.1`, a redirect to the metadata address, and a name that answers a public address on the first lookup and a private one on the second.
 
-(`2026-10-30`, an evals product: calls to customer-supplied base URLs were day-one work, and no skill covered them.)
-
 ## Customer secrets at rest
 
 A customer's credential the product holds to act for them (their model provider's API key, a webhook signing secret) is not the product's own secret (§ Secrets), and it lives in the database. So:
@@ -225,7 +215,7 @@ A customer's credential the product holds to act for them (their model provider'
 - **Bind the ciphertext to its row**, with the workspace and the secret's id as associated data, so a ciphertext copied into another row does not decrypt.
 - **Decrypt only in the code path that uses it**, on the server, just before the call; never into a response, a log line, an error or an analytics event.
 - **Never show it back after it is saved.** Show its last four characters and when it was set; replacing it is a new save.
-- **A runtime that only accepts the secret need not be able to read it.** Where the web app takes it and a worker uses it, the web app can seal it to the worker's public key, so a compromise of the web runtime yields no stored secret (`2026-10-31`, an evals product built it this way).
+- **A runtime that only accepts the secret need not be able to read it.** Where the web app takes it and a worker uses it, the web app can seal it to the worker's public key, so a compromise of the web runtime yields no stored secret.
 - **Deleting the workspace deletes them**, and rotating your key re-encrypts every row before the old key is retired.
 
 ## Embedded agents

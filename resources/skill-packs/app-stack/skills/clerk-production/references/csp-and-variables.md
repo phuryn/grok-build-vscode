@@ -32,8 +32,7 @@ Every app needs a CSP header (`saas-authorization § Untrusted text`). This is h
   - `strict: true` issues a per-request nonce with `'strict-dynamic'`.
   - Next's own scripts carry the nonce too, because the policy is also set on the request headers Next reads.
 - **Render every HTML route under the nonce policy dynamically per request.** In Next.js 16, static shell scripts cannot receive the nonce (read `2026-12-04`). This includes `/` when it is an App Router page (`sessions-and-front-door.md § The front door and the member home`). Keep `cacheComponents` off, as the `app-lifecycle` skill's scaffold step does; these rules have no Cache Components version yet. Check the `next build` route table: an HTML page under the policy shown `◐` (partially prerendered) or `○` (static) fails. [Next.js CSP guide](https://nextjs.org/docs/app/guides/content-security-policy)
-- **Run the CSP browser smoke against the production build when adding Clerk.** In that stage, serve the build with `next start`. Open sign-in and sign-up, assert that Clerk loads and fail on CSP refusals.
-  - (`2026-12-03`, an e-signature product: static shell scripts had no nonce, so Clerk never loaded. Only the production-build browser check caught it.)
+- **Run the CSP browser smoke against the production build when adding Clerk.** In that stage, serve the build with `next start`. Open sign-in and sign-up, assert that Clerk loads and fail on CSP refusals. Static scripts without a nonce can prevent Clerk from loading (observed `2026-12-03`).
 - **A third-party origin joins the directives only once its integration is wired.** For example, cookieless Microsoft Clarity adds `connect-src https://*.clarity.ms` and `img-src data: https://*.clarity.ms https://c.bing.com` once a project id is set.
 - **The static headers go in `next.config.ts` `headers()`, on `/:path*`:**
   - `X-Content-Type-Options: nosniff`;
@@ -42,11 +41,6 @@ Every app needs a CSP header (`saas-authorization § Untrusted text`). This is h
 - **A surface that must be framed gets its own policy and its own branch in the proxy**, never a hole in the general one.
 - **Serve a standalone static landing document with its own CSP.** Apply `product-analytics` § What binds for this setup outside Clerk middleware. Serve the same protections as static response headers and admit only the sources the document uses. Keep the nonce policy on Clerk's app pages.
 - **Prove the headers on raw responses** from `/` and from a page reached by an id. Check `frame-ancestors 'none'` and `referrer-policy: strict-origin` on both. On every response carrying Clerk's policy, check that `content-security-policy` contains `'nonce-` and that two requests get different nonces.
-
-Receipts:
-
-- `2026-09-15`, a production-readiness review found no CSP or `X-Frame-Options` header on a live Q&A product's production.
-- A later product on the same stack deferred its CSP, believing Clerk's scripts needed a nonce-aware policy someone would have to write. The middleware *is* that policy.
 
 **What the middleware costs:** it runs on `/` too when the landing page uses the shared App Router, so a browser with an expired session token gets a refresh or a handshake redirect before any page renders, even a page that reads no session. Only a page outside the middleware avoids that, and such a page loses the nonce policy (`gotchas.md`).
 
@@ -75,7 +69,6 @@ Receipts:
 - ClerkJS's *invalid publishable key* comes only after the bundle exists.
 - If only the secret is at hand, a development publishable key is `pk_test_` + base64 of `<frontend-api-host>$`. Confirm the instance from `https://<frontend-api-host>/v1/environment`.
 - **If a build or a dev server ever ran with the secret in the public variable, rotate it.**
-- (`2026-10-10`, a product's `.env` held the secret in both variables; caught before anything was built with it.)
 
 **MCP OAuth needs no new variable:** the publishable key gives the issuer, the secret key verifies tokens, and `APP_URL` gives the resource (`mcp-oauth.md`).
 
@@ -106,10 +99,10 @@ At go-live, as part of production resources kept separate from development (`rel
 - **its own keys**, none shared with development. **They work only on the domains the instance is configured for**: a production site that also answers on the host's default subdomain refuses sign-in there (`2026-10-24`);
 - **its DNS records** (`clerk.`, `accounts.`, `clkmail.` and two DKIM CNAMEs), DNS-only, with the sign-in host watched by the external monitor (`gotchas.md`);
 - **its own OAuth client for each social sign-in.** A development instance signs in with Google on Clerk's shared credentials; production needs a client in your own Google Cloud project, its id and secret entered in Clerk. To rotate its secret: make a new one in the client, paste it into Clerk, then delete the old (`2026-10-24`);
-- **Google's brand verification of that client, which reviews the home page and the privacy policy.** The home page sits on a domain verified in Search Console, is public, says what the app does and why it asks for the visitor's Google data, and names the app as the consent screen does. The policy sits on that domain, is linked from the home page and the consent screen at one URL, and says how the app accesses, uses, stores and shares Google user data (Google's verification requirements, read `2026-12-08`). A Limited Use disclosure is required with restricted scopes, and some APIs' sensitive ones; sign-in's scopes are neither. Submit once the finished home page and policy (`app-lifecycle`, stage 8, block C; `legal-pages`) are live on production's own domain. (`2026-12-08`, an e-signature product's placeholder home page and short policy were rejected: "behind a login page", no purpose explained, a name unlike the consent screen's, too little privacy content.)
+- **Google's brand verification of that client, which reviews the home page and the privacy policy.** The home page sits on a domain verified in Search Console, is public (not "behind a login page"), says what the app does and why it asks for the visitor's Google data, and names the app as the consent screen does. The policy sits on that domain, is linked from the home page and the consent screen at one URL, and says how the app accesses, uses, stores and shares Google user data (Google's verification requirements, read `2026-12-08`). A Limited Use disclosure is required with restricted scopes, and some APIs' sensitive ones; sign-in's scopes are neither. Submit once the finished home page and policy (`app-lifecycle`, stage 8, block C; `legal-pages`) are live on production's own domain.
 - ***Require express consent to legal documents*** on at sign-up, with the legal pages' URLs. The legal pages land before the first stranger is asked for anything, and every sentence on them is checked against what runs today;
 - **a real Stripe account connected to Clerk Billing**, when the product bills, in the dashboard. Its plans come from the same billing file, applied with `--instance prod` after a dry run and read back (`organizations-and-billing.md § Billing`);
 - **every other dashboard setting applied again and read back**: organizations and *Membership required*, roles and *Manage billing*, the deletion switches, the OAuth settings. **An instance cloned from development does not carry the settings that only the API sets**: production's OAuth settings came across with DCR, CIMD and the audience claim off and no default scopes (`2026-10-24`);
 - **generated secrets generated afresh**, never copied from development. Each dashboard change gets its screenshot.
 
-**Once a production branch exists, the product branch never builds with production's values.** On Netlify, either give its branch deploy context the development values (deploy contexts exist on every plan; the *scopes* Builds, Functions and the rest are Pro and Enterprise only, read `2026-10-25` in Netlify's environment-variable docs), or build it on a development site of its own, as a monitoring product did (`2026-10-23`). Otherwise it starts writing to production. The pattern is `environments`.
+**Once a production branch exists, the product branch never builds with production's values.** On Netlify, give its branch deploy context the development values or use a separate test site. Deploy contexts exist on every plan. The *scopes* Builds, Functions and the rest are Pro and Enterprise only (Netlify's environment-variable docs, read `2026-10-25`). A product branch build with production values starts writing to production. Apply `environments`.

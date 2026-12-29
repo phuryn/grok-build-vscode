@@ -29,15 +29,15 @@ What the product holds, how long it keeps it, how it would get it back, and what
   - the identity provider's users, organizations and settings, which your database holds only by id;
   - DNS records and dashboard-only settings, which have no export.
 
-  Anything whose only copy is one machine or one dashboard is a risk to rank, with its backlog row. (`2026-10-24`, a monitoring product's infrastructure pass found operator files, plain-text keys and DNS that existed nowhere but their one holder.)
-- **Schedule a separate same-region bucket copy before go-live when files are records.** Keep it outside the source project, so losing the project does not take the copy. For evidence that must remain immutable, use a destination bucket that supports object lock and enable it. In the isolated drill, restore the bytes the records reference from that copy. Open or download a restored file through its reference, or hash the retrieved bytes and compare with the original. (`2026-12-03`, an e-signature product kept its PDFs in one bucket and the database backup carried only their metadata.)
+  Anything whose only copy is one machine or one dashboard is a risk to rank, with its backlog row.
+- **Schedule a separate same-region bucket copy before go-live when files are records.** Keep it outside the source project, so losing the project does not take the copy. For evidence that must remain immutable, use a destination bucket that supports object lock and enable it. In the isolated drill, restore the bytes the records reference from that copy. Open or download a restored file through its reference, or hash the retrieved bytes and compare with the original.
 - **Once the product runs more than its host builds, keep a runbook for rebuilding from nothing** (`rebuild-from-nothing.md`).
 
 ## Incident basics
 
 **Where it hurts first:**
 
-- **`/health`** reports configuration and database status, and is what the uptime monitor probes; a public status page, where the owner chose one, is linked from the footer (`release-gate`, `references/go-live.md`). **Every other runtime needs its own outside check**, because the app's `/health` says nothing about a Worker or a box, and a dead-man switch runs outside the system it watches. (`2026-10-24`, a monitoring product's top-ranked risk: nothing outside watched production, and its watchdog read only its own probes.)
+- **`/health`** reports configuration and database status, and is what the uptime monitor probes; a public status page, where the owner chose one, is linked from the footer (`release-gate`, `references/go-live.md`). **Every other runtime needs its own outside check**, because the app's `/health` says nothing about a Worker or a box, and a dead-man switch runs outside the system it watches.
 - **Read database logs and advisors in the provider's dashboard.** A separate development project may use a read-only MCP connection for these diagnostics. For production or its development branch, use the dashboard (`supabase-production` § The choices).
 - **Error tracking** (Sentry, for example) is absent until it is wired; say so rather than implying it.
 - **A symptom table**, once there is more than one runtime: symptom · first look (a command or a console, read-only) · usual causes, one row per thing a person would notice. Write it while the causes are fresh, not during the incident.

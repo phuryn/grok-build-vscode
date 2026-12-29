@@ -72,6 +72,15 @@ Never `-m` with backticks · never text that came through PowerShell 5.1's `Get-
 
 **Stop a Windows background server by its process ID or listening port.** Stopping the task can end only its shell wrapper. Find the server process, stop it, and check that the port is free before reporting it stopped. A gate script that starts its own servers and browsers is stopped as a tree: it writes its Windows process ID when it starts (`cat /proc/$$/winpid` in Git Bash, where `$$` is a different number), and the stop is `taskkill /PID <pid> /T /F` from PowerShell, or with `MSYS_NO_PATHCONV=1` before it in Git Bash, which otherwise rewrites the switches as paths. Check that its port is free before the next run.
 
+## Commands crawl while the processor looks idle
+
+**On a processor with fast and slow cores, check the power mode, then the priority.** Windows 11 can keep an agent's commands on the slow cores while the fast ones sit idle. It looks like a slow disk or a hung test suite, and timeouts follow.
+
+1. **Set the power mode to Best performance.** The owner does it in Settings → System → Power, for plugged in. On Balanced, normal-priority work can still land on the slow cores.
+2. **Read your own priority: `(Get-Process -Id $PID).PriorityClass`.** A Windows scheduled task gives what it starts below-normal priority unless its settings say 4 to 6, and every command and terminal tab started from there inherits it. Give such a task priority 5, or set the session's own shell to `Normal`.
+
+Limit how many heavy jobs run at once instead of lowering their priority.
+
 ## Works here, breaks there
 
 **When you shell out to someone else's CLI, its version on the target machine is the contract.** Local tests and review can pass against tools different from the target's.

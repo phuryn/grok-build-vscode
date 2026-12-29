@@ -10,7 +10,7 @@
 - **Link the backlog when it is created, at stage 5 at the latest.** Read it before planning each phase and record deferred build, review and audit work there (`backlog.md`).
 - **The shape is declared here** and read by every stage (`product-shapes.md`).
 - **The data constraints are stated here and nowhere else**; other documents point here. Each is a sentence a migration can be checked against.
-- **Status is at most three lines** — the current stage, what is in production, what is waiting on whom — never the story of how it got there. Receipt: a live Q&A product's status section grew until it was most of the file every session reads, and had to be moved out at least four times in four days.
+- **Status is at most three lines** — the current stage, what is in production, what is waiting on whom — never the story of how it got there. A long status can crowd out the instructions every session reads.
 
 ## Skeleton — copy from here
 
@@ -58,4 +58,4 @@ Reopened defaults: <for every default choice this product changes — the choice
 
 ## A filled example, by kind
 
-For a live Q&A product, *What it is* read: a host opens a room and gets a join code; the audience opens the room's link on their phones, with no account, asks questions and upvotes; the host and moderators approve, hide, pin and mark answered; the room updates live; a projector view shows the top questions; when the room closes, the host gets the Q&A by email. Its shape: workspace model *organization*, billing *the provider's*, anonymous public *yes*, embedded agents *no*. Its users, one line each: solo educators and creators (the first customer, an organization of one); small teams running all-hands and community calls (moderators, a paid tier for higher limits); and the audience — anyone with a phone and a code, never signs up, never the customer, always the reason the product works.
+For a live Q&A product, *What it is*: a host opens a room and gets a join code; the audience opens the room's link on their phones, with no account, asks questions and upvotes; the host and moderators approve, hide, pin and mark answered; the room updates live; a projector view shows the top questions; when the room closes, the host gets the Q&A by email. Its shape: workspace model *organization*, billing *the provider's*, anonymous public *yes*, embedded agents *no*. Its users, one line each: solo educators and creators (the first customer, an organization of one); small teams running all-hands and community calls (moderators, a paid tier for higher limits); and the audience — anyone with a phone and a code, never signs up, never the customer, always the reason the product works.

@@ -1,6 +1,6 @@
 # independent-review: receipts
 
-Each heading is a rule from `SKILL.md`, with the case that taught it.
+Each heading is a rule from `SKILL.md` or a reference, with the case that taught it.
 
 ## A change confined to wording, labels or links may skip the round, with the owner's agreement.
 
@@ -25,6 +25,11 @@ Each heading is a rule from `SKILL.md`, with the case that taught it.
 - `2026-10-11`, owner: "No need to run review every tiny iteration."
 
 - `2026-11-16`, invoices in a live Q&A product: six stages took roughly one builder hour each. The first three used 301 critical-path minutes: build 137, full gates 110, fixes 30, setup and commits 24. Review rounds overlapped the next build and added zero wall time. The earlier stage-review case had roughly six-hour stages. Owner: "a phase is a larger piece of development … we implement something in steps, and after every step we add unit tests. We may also briefly review, but I wouldn’t run full code reviews with a separate session … Only once the entire phase is complete … do we run full tests and a full review on the diff."
+
+## A phase's first round uses two model families where two can run.
+
+- `2026-12-28`, the author's private benchmark: ten real code reviews from four products, three runs per setting, 45 serious bugs known (a bug no model found isn't counted). One GPT-6.3 Astra review at `high` found 52% of them, two found 57%, and one Astra plus one Claude Opus 5.6 review at `high` found 79%. Opus alone found 63%, twice 72%. Astra at `xhigh` found 56% alone, 80% beside Opus and 73% beside Gemini 4 Neon at `xhigh`. Follow-up rounds were not tested; one reviewer there is a judgement about cost.
+- `2026-12-29`, the owner chose it for the end of each phase: Astra at `xhigh` with one Opus review at `high`, then Astra at `high` for later rounds.
 
 ## Choose the split and cadence, and state them before building.
 
@@ -191,3 +196,7 @@ Each heading is a rule from `SKILL.md`, with the case that taught it.
 
 - `2026-11-19`, the same stage: its findings table had columns for introduced or older, severity and cause, and none for how often, so nobody asked for nine rounds. The frequency rule had reached this skill the day before; the coordinator's installed copy was ten days older.
 - `2026-11-19`, the same stage: one sign-in defect was rated Low in round 6 and Medium in round 9 by the same verifier. The product's release procedure already handed the reviewer a usage model ("one workspace from one phone or a few tabs; refresh is an acceptable cure for stale state"), and nobody applied it to the findings.
+
+## Point reviewers to documented product limits and reassess those the change worsens.
+
+- `2026-12-03`, rounds 2 and 3 on an e-signature product repeated accepted Lows. Round 4 pointed to the product's documented limits and reported no repeats.

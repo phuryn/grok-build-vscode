@@ -30,6 +30,7 @@ import uuid
 from pathlib import Path
 
 import deck_check
+import slow_start
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -1318,6 +1319,8 @@ def run_main(args):
         waiting = deck_check.problem(args.deck)
         if waiting:
             raise Failure(waiting)
+    if not args.dry_run:
+        slow_start.warn(TAG)
     if args.mcp and mode != "build":
         raise Failure("--mcp is available only in build")
     if args.no_sandbox and mode != "build":

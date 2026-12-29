@@ -1,6 +1,6 @@
 # newcomer-check: receipts
 
-Each heading is a rule from `SKILL.md`, with the case that taught it.
+Each heading is a rule from `SKILL.md` or its references, with the case that taught it.
 
 ## Check new copy before the owner sees it, while it is still a plan or a mock.
 
@@ -11,7 +11,7 @@ Each heading is a rule from `SKILL.md`, with the case that taught it.
 
 ## Check new or materially changed journeys at phase close
 
-- `2026-12-17`, an evals product skipped the walkthrough on two consecutive phases. One checklist omitted it and one coordinator read "visual checks" as the rendered look. It became a step of its own that day, and a skill of its own on `2026-12-27`, after a third miss: a section in another skill's reference file is met only by an agent already reading that file.
+- `2026-12-17`, an evals product skipped the walkthrough on two consecutive phases. The coordinator's checklist omitted it once, and once the coordinator read "visual checks" as the rendered look. It became a step of its own that day, and a skill of its own on `2026-12-27`, after a third miss: a section in another skill's reference file is met only by an agent already reading that file.
 
 ## Every reader is new to the product, so experience with it is never a persona trait.
 
@@ -50,3 +50,13 @@ Each heading is a rule from `SKILL.md`, with the case that taught it.
 ## State a result as "N found, M confirmed", and say by whom.
 
 - `2026-12-27`, the owner wanted a number that can be shown publicly, "how many are real or just number + real". The day's readings had been scored by the session that wrote the copy.
+
+## Run a blind reader.
+
+- `2026-11-04`, an evals product: a fresh `claude -p` session found no screen said how often each failure happened, a gap three review rounds missed.
+- `2026-12-17`, an evals product: on 22 screens, blind readers with a prediction per control found 23 to 26 problems above Low per run that nine review rounds missed. They took about 8 minutes with no false findings. Eight surfaced only through predictions, such as a header "?" opening the account menu and "Next trace" clearing the user's judgment. Median confidence was 95 for right predictions and 55 for wrong ones. No reader found the 9 problems above Low about the method's order, a step's purpose or its reason.
+- `2026-12-17`, an evals product: the owner found an idiom, an ambiguous "you" and unexplained terms on screens no blind reader had seen. Readers tried the ledger, whose-work and forward-prediction questions on the 11 rebuilt screens. They flagged terms used before they were taught and two steps that assumed a round or notes the reader hadn't seen. Both readers lost track when 100 questions became 228 test queries, 3 runs and 4 failure modes. The questions cost little and seem promising, but no comparison on the same screens measured their effect. The second-language trait has yet to catch an idiom a native persona missed.
+
+## The check tests understanding, not whether the text reads well.
+
+- `2026-12-22`, an evals product's public tutorial passed four blind readers; an outside expert said it read as AI-written, and 74 edits followed.

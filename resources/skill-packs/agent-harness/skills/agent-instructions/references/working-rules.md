@@ -1,6 +1,6 @@
 # Working rules — the discipline every app's instruction file carries
 
-Section 1 of an app repository's instruction file carries a short list of working rules: how the agent reads, reports, commits and comments. Each below has its reason and, where it came from an incident, its receipt. They were learned on SaaS repositories built with coding agents; they hold on any stack.
+Section 1 of an app repository's instruction file carries a short list of working rules: how the agent reads, reports, commits and comments. Each below has its reason and, where it came from an incident, its receipt in `receipts.md`. They were learned on SaaS repositories built with coding agents; they hold on any stack.
 
 ## Read the instruction file before the first plan
 
@@ -12,14 +12,13 @@ Plan, build, summarize once. Narration spends the owner's attention on progress 
 
 ## Apply defaults; record the owner's choices
 
-Use the defaults without a questionnaire; unavailable builder or other non-reviewer models or CLIs without a usable product fallback and irreversible or outward-facing actions are the points that need the owner, as `SKILL.md` § The working rules says. Reviewers always fall back as the `independent-review` skill requires. Record standing departures once in the entry file or user-level instructions, so another agent can find them. (Owner, `2026-11-05`: "Don't want to overcomplicate that.")
+Use the defaults without a questionnaire; unavailable builder or other non-reviewer models or CLIs without a usable product fallback and irreversible or outward-facing actions are the points that need the owner, as `SKILL.md` § The working rules says. Reviewers always fall back as the `independent-review` skill requires. Record standing departures once in the entry file or user-level instructions, so another agent can find them.
 
 ## Commit messages go through a heredoc
 
 `git commit -F -` with a heredoc, never `git commit -m "…"`.
 
-- **Reason:** commit messages in these repositories are full of backticked identifiers, and a backtick inside a `-m` argument is command substitution: the shell runs the word and replaces it with its output, which is usually nothing. The text is deleted **silently**, nothing warns you, and the message cannot be fixed after a push without a rewrite.
-- **Receipt:** a commit in a sibling repository landed reading *"Grok sends , so"*.
+- **Reason:** commit messages in these repositories are full of backticked identifiers, and a backtick inside a `-m` argument is command substitution: the shell runs the word and replaces it with its output, which is usually nothing. The text is deleted **silently**, nothing warns you, and the message cannot be fixed after a push without a rewrite. The result can read *"Grok sends , so"*.
 - **The same trap, elsewhere:** a file generated through a shell into an interpreter is rewritten the same way, as silently. Read the bytes it produced.
 
 ```bash
@@ -36,15 +35,11 @@ When a fix carves out a case, the comment must say why that case does not need t
 
 ## A comment stating an invariant protects only the file it is in
 
-A comment that states an invariant about a value — *never parse, reflect or store X* — protects only the file it is written in. List every route that can receive that value and check each one, because the comment cannot. A vendor may send a credential to more of your URLs than the one you registered as its callback. When one validates the parameter for its own meaning, **a rejection there is a dead end, not a validation success**: strip the parameter and carry on (a redirect also takes the credential out of the address bar, history and referrer). Keep not-found for a well-formed value that names nothing.
-
-- **Receipt:** `2026-09-22`, a live Q&A product's install route kept such an invariant while its home page parsed the meeting vendor's OAuth code as its own code, rejected it and answered not-found on every fresh install in production.
+A comment that states an invariant about a value — *never parse, reflect or store X* — protects only the file it is written in. List every route that can receive that value and check each one, because the comment cannot. A vendor may send a credential to more of your URLs than the one you registered as its callback. When one validates the parameter for its own meaning, **a rejection there is a dead end, not a validation success**: strip the parameter and carry on (a redirect also takes the credential out of the address bar, history and referrer). Keep not-found for a well-formed value that names nothing. For example, if the home page mistakes a meeting vendor's OAuth code for its own, every fresh install can end in not-found.
 
 ## When a flag's meaning widens, rename it to what it does
 
-A prop named for one reason (`busy`) becomes a sentence the next reader has to decode at the second call site. Name the behaviour (`undismissable`) and keep each call site's reason in a comment.
-
-- **Receipt:** `2026-09-20`, a live Q&A product's dialog took a second, unrelated reason to refuse dismissal (a secret shown once, which dies when the dialog closes).
+A prop named for one reason (`busy`) becomes a sentence the next reader has to decode at the second call site. Name the behaviour (`undismissable`) and keep each call site's reason in a comment. For example, a dialog may also refuse dismissal while showing a one-time secret that dies when the dialog closes.
 
 ## When the instruction file is silent, the skills' defaults apply; past them, decide and say so
 

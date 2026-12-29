@@ -89,7 +89,7 @@ The `saas-authorization` skill explains what each protects and why invariants li
 
 ## The rules most often missed
 
-Each of these rules has its receipt in the references. They are the ones that cost the most when skipped.
+Most of these rules have a receipt in `receipts.md`. They are the ones that cost the most when skipped.
 
 - **A fallback in a test is a bug in disguise.** "Try the new way, else the old way" passes exactly when the thing under test is absent. Assert the one true path.
 - **A pin must not pass against a dead branch.** A substring assertion is satisfied by `if (false && …)`. Assert the whole conditional and watch it fail under that mutation.

@@ -23,7 +23,7 @@ Give generated docs as context for code questions, not review subject; prose can
 
 ## Known limits
 
-**Point reviewers to documented product limits and reassess those the change worsens.** In the usage model, point to the existing section that records accepted limits, such as a deferred-work list. Ask for findings when the change broadens a trigger or increases harm. The usual bar for High and Critical findings still applies. Keep earlier findings out of the brief. (`2026-12-03`, rounds 2 and 3 on an e-signature product repeated accepted Lows. Round 4 pointed to the product's documented limits and reported no repeats.)
+**Point reviewers to documented product limits and reassess those the change worsens.** In the usage model, point to the existing section that records accepted limits, such as a deferred-work list. Ask for findings when the change broadens a trigger or increases harm. The usual bar for High and Critical findings still applies. Keep earlier findings out of the brief.
 
 ## Merges, removed code and excluded paths
 

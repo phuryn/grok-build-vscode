@@ -113,15 +113,14 @@ The invariants and races run against the real database through the real SQL func
 
 ## Rules that came from bugs
 
-- **A same-origin check must survive the headers a real browser sends, not a clean `Origin`.** Read `Sec-Fetch-Site` first and fall back to `Origin` only when no fetch metadata is sent. Test with the header set captured from the deployed app (`threat-model.md § The origin check`). (`2026-10-03`, every real sign-in through an embedded panel was refused on production, and the unit test's clean `Origin` is why it passed.)
+- **A same-origin check must survive the headers a real browser sends, not a clean `Origin`.** Read `Sec-Fetch-Site` first and fall back to `Origin` only when no fetch metadata is sent. Test with the header set captured from the deployed app (`threat-model.md § The origin check`).
 - **A refusal through an RPC is asserted by HTTP status, error code and message together.**
   - PostgREST answers a call that matches no function signature with `PGRST202` and a 404, before Postgres checks any privilege.
   - So a test that expects only a 404 for a missing or foreign target passes against a schema without the function.
   - Likewise, a denial probe sent with the wrong argument names proves nothing about grants.
   - Call with the real argument names and assert all three.
-  - (`2026-09-16`, written into a product's deny-all proof so a missing function could not pass for an ownership check that worked.)
-- **A gateway rejection is not proof of database denial.** A missing key skips loudly; a configured key rejected with HTTP 401 fails. Admit the key before asserting the database's permission-denied code (`42501`). (`2026-09-16`, a stale key let the RLS suite pass without reaching Postgres.) The mechanics: `supabase-production`.
-- **A missing quota is an error, never an entitlement** (`model.md § Invariants`). A test that passes no quota must be refused, not granted a default. (`2026-09-16`.)
+- **A gateway rejection is not proof of database denial.** A missing key skips loudly; a configured key rejected with HTTP 401 fails. Admit the key before asserting the database's permission-denied code (`42501`). The mechanics: `supabase-production`.
+- **A missing quota is an error, never an entitlement** (`model.md § Invariants`). A test that passes no quota must be refused, not granted a default.
 - **Don't assert a control that exists only in some states with a conditional.** Move the coverage to a harness that has the state. A conditional assertion passes exactly when the control is absent.
 
 ## Reading the matrix against intent

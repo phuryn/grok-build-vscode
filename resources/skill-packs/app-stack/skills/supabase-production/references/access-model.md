@@ -31,7 +31,6 @@
 
 - **Authorize private uploads on the server and send bytes directly to Storage.** Check the caller's access to the workspace before issuing a signed upload URL for the intended object. The browser sends the file directly to the private bucket with that URL (read `2026-12-04`). The server rechecks access and validates the stored file before finalizing. [Supabase signed uploads](https://supabase.com/docs/reference/javascript/storage-from-createsigneduploadurl)
 - **Stream authorized downloads within the host's response limit.** For larger responses, have the server issue a short-lived signed download URL after authorization (docs read `2026-12-04`). Cap uploads with headroom for the bytes the server adds to the file. [Netlify function limits](https://docs.netlify.com/build/functions/configuration/) · [Supabase signed downloads](https://supabase.com/docs/reference/javascript/storage-from-createsignedurl)
-  - (`2026-12-03`, an e-signature product: a hosted run with a 17.9 MB file passed after the product replaced the buffered path.)
 
 ## RLS on, zero policies, grants revoked
 
@@ -42,13 +41,13 @@ Supabase's skill will offer to write policies matching your access model. **Ther
 Around the tables:
 
 - **Revoke PUBLIC, `anon` and `authenticated` object grants, and the creator's default privileges**, so that objects created later start closed too.
-- **Revoke Postgres's global default of EXECUTE to PUBLIC on new functions** with `alter default privileges revoke execute on functions from public`, with no `in schema`. A per-schema default can only add to the global one, so a schema-level revoke leaves every new function executable by PUBLIC. (`2026-10-22`, a monitoring product's third migration revoked the global default that its first migration's schema-level revoke had left in place.)
+- **Revoke Postgres's global default of EXECUTE to PUBLIC on new functions** with `alter default privileges revoke execute on functions from public`, with no `in schema`. A per-schema default can only add to the global one, so a schema-level revoke leaves every new function executable by PUBLIC.
 - **Views are `security_invoker = true`.** A definer view runs with its owner's rights and walks straight past RLS.
 - **No function is `security definer`, except those a second runtime's login calls** (§ A second runtime) **and a trigger that writes on a restricted writer's behalf**, such as an email outbox's (`transactional-email`), each pinned by signature. The reason: a definer function in an exposed schema is a door the gateway can open.
 - **Every function sets `search_path = ''`** and names every relation with its schema.
 - **The catalog suite enumerates every schema it guards, future objects included**, rather than checking a fixed list. A fixed list covers only what someone remembered to add.
-- **Legacy grants are pinned debt, not a default for new objects.** Record their scope and default-privilege mechanics in the permissions doc. Put any deferred hardening in the backlog with a revisit trigger. (`2026-09-16`, a review round pinned legacy grants separately from new objects.)
-- **The platform's own roles hold grants your migrations never wrote.** `service_role` holds every table privilege (`arwdDxtm`), not only the four your migrations grant, through the platform's default privileges for `postgres`. `supabase_admin`'s default grants in `public` cannot be altered by the role that runs migrations. Pin both in the catalog suite as known debt rather than asserting they are absent. (`2026-10-24`, a monitoring product's catalog read on development.)
+- **Legacy grants are pinned debt, not a default for new objects.** Record their scope and default-privilege mechanics in the permissions doc. Put any deferred hardening in the backlog with a revisit trigger.
+- **The platform's own roles hold grants your migrations never wrote.** `service_role` holds every table privilege (`arwdDxtm`), not only the four your migrations grant, through the platform's default privileges for `postgres`. `supabase_admin`'s default grants in `public` cannot be altered by the role that runs migrations (development catalog, `2026-10-24`). Pin both in the catalog suite as known debt rather than asserting they are absent.
 
 ## A second runtime: its own login, its own functions
 
@@ -58,7 +57,7 @@ When something other than the app server must reach Postgres, such as a Worker, 
 - **Its functions are `security definer`**, because the group has no table privileges to invoke them with. Each one:
   - sets `search_path = ''` and qualifies every name;
   - is executable by its group alone, with PUBLIC, `anon`, `authenticated` and `service_role` revoked;
-  - is pinned by exact signature in the catalog suite, which fails on any definer function not on the list. A pin compared as text is written the way the catalog prints it, with no spaces: `oid::regprocedure::text` gives `worker.claim_job(uuid,uuid,text)` (`2026-10-31`, an evals product);
+  - is pinned by exact signature in the catalog suite, which fails on any definer function not on the list. A pin compared as text is written the way the catalog prints it, with no spaces: `oid::regprocedure::text` gives `worker.claim_job(uuid,uuid,text)` (observed `2026-10-31`);
   - preferably lives in a schema the Data API does not expose, so the gateway cannot reach it at all.
 - **Logins are per environment, and are not migration contents**, because a login carries a password.
   - Migrations create the group roles and their grants. Each environment's logins are made by a script or by hand.
@@ -68,8 +67,6 @@ When something other than the app server must reach Postgres, such as a Worker, 
 - **Prove the boundary with a real login.** An integration test connects as a no-grants member of the group and asserts SQLSTATE `42501` on every table, on the other components' functions and on one of the app's functions. Then it creates a function inside a rolled-back transaction, to prove that new functions grant the group nothing.
 - **Behind a pooling proxy that caches reads, turn caching off.** Cloudflare Hyperdrive caches read queries by default and tells reads from writes by the query's text (Cloudflare's docs, read 2026-10-25). So `select record_ping(…)`, a function call that writes, can be answered from the cache and never recorded. Create the configuration with `--caching-disabled`: one configuration, and one login, per Worker.
 - **Tightening an existing runtime's privileges is expand and contract** (`migrations.md § The window`).
-
-(`2026-10-22`, a monitoring product: its worker boxes moved from table grants to seven definer functions, then lost every table grant; its later Workers each got a private schema of wrappers. By `2026-10-24` it had five components, each with its own group role and logins, and its catalog suite pinned seventeen definer functions in `public` by signature.)
 
 ## What the permissions doc records
 
@@ -138,16 +135,14 @@ It runs in the gate, by one of two routes:
   - A missing publishable key skips loudly.
   - A configured key rejected with HTTP 401 fails.
   - Admit the key before asserting SQLSTATE `42501`, and run the service-key catalog assertions independently.
-  - (`2026-09-16`, a stale key let the RLS suite pass without reaching Postgres.)
 - **A refusal through an RPC is asserted by HTTP status, SQLSTATE and message together.**
   - PostgREST answers a call that matches no function signature with `PGRST202` and a 404, before Postgres checks any privilege.
   - So a test expecting only a 404 for a missing or foreign target passes against a schema without the function.
   - A denial probe sent with the wrong argument names proves nothing about grants.
   - Call with the real argument names and assert all three.
-  - (`2026-09-16`, written into a product's deny-all proof so that a missing function could not pass for an ownership check that worked.)
 - **The catalog suite names its target and proves it arrived.**
   - The project ref comes from `SUPABASE_URL`, the variable the app connects with, never from `supabase link` or a config file. The suite skips loudly when the variable names none.
   - **Its first assertion is that the product's own tables are there.** Every other catalog assertion expects an empty list ("no table without RLS", "no unpinned definer function"). Against the wrong project or an empty one, they would all pass. This is an absence assertion, and an absence is assertable only once the surface is independently proved present.
-- **On Windows, hand the CLI multi-line SQL through a temp file, never as an argument.** `npx` needs `shell: true` there, and the shell mangles a multi-line argument. (`2026-10-11`, a product's first catalog run.)
+- **On Windows, hand the CLI multi-line SQL through a temp file, never as an argument.** `npx` needs `shell: true` there, and the shell mangles a multi-line argument (observed `2026-10-11`).
 - **The hosted development project fails intermittently.** Read the whole red log before blaming a test (`gotchas.md`, the last entry). The harness method around it (a failure whose duration equals the budget is a hang until shown otherwise) is `test-harness`.
 - **Never test against production data or with production credentials.** Use the development project and dedicated test accounts. Only a write-free smoke touches production.

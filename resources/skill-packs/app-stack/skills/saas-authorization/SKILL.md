@@ -18,7 +18,7 @@ description: "Adding sign-in, a role, a route that touches data, API tokens, a w
 
 ## The model on one page
 
-Read `references/model.md` for each full rule, reason and receipt.
+Read `references/model.md` for each full rule and reason, and `receipts.md` for its case.
 
 1. **Everything belongs to a workspace, and the product keys on its own row.** Every domain table hangs off a workspace or off something that does. Only the `workspaces` table holds the identity provider's org or user id, with one exception, authorship (who wrote a note, who labelled a row), which gets one table of its own: a member row holding only the workspace, the provider's user id and the product's own member id, made on the member's first write, never read for authorization and never a copy of a name, an email or a role; author columns reference that row, so a change of provider is two tables.
 2. **Two credentials, never mixed.** A member session, verified server-side on every request and never decoded and trusted. An anonymous token (a cookie: random, one row per token, hash stored), only when the product has an anonymous public. Member routes never trust the token; public routes never read session claims; no route carries both.

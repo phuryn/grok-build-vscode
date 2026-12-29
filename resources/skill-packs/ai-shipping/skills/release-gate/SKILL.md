@@ -18,7 +18,7 @@ A release is a decision: **the owner says go; the agent supplies the evidence.**
 - **Land stage work on the product branch.** Its default name is `<product>`.
 - **Move the production branch only by fast-forward after release approval.** The host deploys this branch to production, with `<product>-prod` as its default name. Require the local gate, independent review and owner's go first.
 
-**Treat product-branch pushes as deploys until the production branch exists.** Before then, the host deploys the product branch itself; apply the `environments` skill for branch-to-environment mapping.
+**A product branch push saves code and builds nothing by default.** Disable automatic builds from it and read the setting back. Keep production values off the site until the product branch is pinned to development and the production branch exists. Apply `environments` for the mapping.
 
 When uploading a working tree with a host CLI or releasing code used by a local scheduled job, open `references/deployments.md`.
 
@@ -36,21 +36,21 @@ When setting up the release records or matching their names and scripts to your 
 
 **A change confined to wording, labels or links may skip the round, with the owner's agreement.** Propose it for a phase or deploying push only when logic, data, permissions and contracts stay the same. Copy that makes a factual claim keeps its round: what the product does, a threshold, a citation, how a method works, legal text. Apply `independent-review` for the author's checks of the copy pins, lint or typecheck, and rendered text in both themes. The full applicable gate and production promotion review still run.
 
-**Finish phase checks in order before closing with a push and preview.**
+**Finish phase checks in order before the closing preview.** A test site update under § The owner's preview may precede review. It cannot close the phase. Review each phase separately, never several together.
 
 1. The coordinator runs the full applicable gate on the finished phase.
 2. The coordinator explores added or changed journeys and checks affected screens as rendered. Apply `ui-design` § Complete phase visual checks. For a new or materially changed journey, a kit change or an owner request, also run the screenshot critique and scored audit. Fix visual defects before the review series.
 3. For each new or materially changed journey, apply the `newcomer-check` skill. Fix findings above Low before the review series and list the Lows.
 4. Apply `document-app` in check mode. It reports disagreements without rewriting docs. Then correct what the phase changed in the product's brief: use cases, and any competitive position or score it touched.
 5. Apply `independent-review` to the whole phase and run fresh rounds until the bar holds, subject to the wording exception above. List Lows for the owner. If a fix followed the last full gate, rerun the full gate on the cleared state. A resulting fix needs another fresh round. Earlier phase series never replace the first release's whole-product review.
-6. Where the branch deploys, push the cleared state to close any series. Before hosting, keep the state local or push a branch that does not deploy. From the first deploying push onward, keep stage commits local or on a branch that does not deploy until the phase's closing push. An advisory stage round can overlap the next build for migration, authorization or money risks and clears nothing.
-7. Offer the owner a closing development preview (§ The owner's preview). Name the state it shows and how that state cleared the gate. Record whether the owner tried each visible phase separately from its completion.
+6. Push only the cleared snapshot to a deploying branch. Keep stage commits local or on a non-deploying branch until then. An advisory stage round can overlap the next build for migration, authorization or money risks and clears nothing.
+7. Send the closing preview (§ The owner's preview). Name the state shown and how it cleared the gate. Record whether the owner tried each visible phase separately from completion.
 
 ## Deploying pushes and production promotions
 
 | Moment | What it owes |
 |---|---|
-| A push to a branch that deploys | The full applicable gate and a clean independent review round covering everything the push adds, subject to the wording exception in § Stage and phase close. **The push closes that round.** Before go-live the product branch is that branch: its URL is shared with nobody, so the production preconditions are not yet owed — but the gate and the round are, and pending migrations are applied to development first. **"Just push it" is a go for the push it names**: name back, in one line, any of these still open rather than pushing past it. |
+| A push to a branch that deploys | The full applicable gate and a clean independent review round covering everything the push adds, subject to the wording exception in § Stage and phase close. **The push closes that round.** For a development deploy, apply pending migrations to development first. Production preconditions apply only to promotions. **"Just push it" is a go for the push it names**: name back, in one line, any of these still open rather than pushing past it. |
 | **A promotion to production** | Every precondition (`references/checklist.md`), then the go/no-go, the promote and the verify. **Going live is the first promotion** (`references/go-live.md`). |
 
 ## What counts as evidence
@@ -58,7 +58,7 @@ When setting up the release records or matching their names and scripts to your 
 - **Read the exit code from the log, never the notification.** A background wrapper can report exit 0 when its inner command failed, so read that command's code rather than the notification.
 - **An inherited report is a claim, not evidence.** Run the gate yourself before repeating a count, and take the release subject from git.
 - **The coverage map is written by whoever ran the gate, and by nobody else.** A builder records its actual runs and their limits. Read every line it adds. Keep a builder's line, red or green, once you have checked its log (`delegation` § When it comes back), and write the full gate's evidence from your own run, rather than editing its numbers. Apply `test-harness` for the map's format.
-- **A delegated diff is unreviewed code.** Read what comes back before believing it; nothing delegated ships or deploys without independent review, the wording exception aside. Keep product decisions, review-finding acceptance and stage-completion judgement with you. Keep operational changes too: deploys, applied migrations, pushes, workers, provider settings and secrets, including development, plus production credentials. Builders run development suites within their brief's boundary. Apply the `delegation` skill for these boundaries, including its Codex reference when Codex builds.
+- **A delegated diff is unreviewed code.** Read it before believing it. Apply § The owner's preview for an early test site update. Otherwise require independent review before shipping or deploying, subject to the wording exception. Keep product decisions, review-finding acceptance and stage-completion judgement with you. Keep operational changes too: deploys, applied migrations, pushes, workers, provider settings and secrets, including development, plus production credentials. Builders run development suites within their brief's boundary. Apply the `delegation` skill for these boundaries, including its Codex reference when Codex builds.
 - **What was left out is stated, not hidden.** Record preconditions the owner waives as waived, never ticked as completed.
 - **A caveat is a claim about the world, and gets checked like one.** Before saying something has not happened, was not tested or still needs doing, find where its evidence would live and look. Caveats can sound humble enough to escape verification, yet wrong ones still cost the owner's time.
 - **The gate is the exit code, not the printed counts.** Printed passing counts can accompany exit 1 (`test-harness`).
@@ -83,7 +83,7 @@ When reviewer CLIs cannot run, open `references/checklist.md` § Manual review b
 
 ## Migrations: never rely on a push to apply them, or not to
 
-Before a deploying push or promotion for a product with database migrations, open `references/migrations.md`. Check the integration, the ledger and what must be applied before the push.
+For a product with migrations, open `references/migrations.md` before a test site update, deploying push or promotion. Check the integration, the ledger and what must be applied first.
 
 ## The paid-launch check
 
@@ -91,16 +91,17 @@ Before a deploying push or promotion for a product with database migrations, ope
 
 ## The owner's preview
 
-**Offer the owner a look as soon as a phase's screens run and its tests pass.** Before offering any stage preview, apply the `newcomer-check` skill to screens with new or rewritten landing, pricing, onboarding or teaching copy, even if the owner defers reviews and tests. A person catches unclear destinations, look-alike choices, matters of taste and gaps in how the product frames what it teaches. Fixes made before the series save a round. Offer it in one line, such as "If you look at it now, it could speed things up," with flows to try as actions and expected results. Keep working while the owner decides whether to look. Open a tunnel, make the preview push or share a link only once the owner says yes, since each exposes the work. Apply `references/preview.md` when offering the look or when the owner asks for it.
+**Agree once on early previews when setting up the test site.** Get a yes before the first public address and before each tunnel. When a phase's screens run and its tests pass, update the agreed test site and tell the owner without asking again. Never show a failing version or change the site while they test. Keep review and the next work moving in parallel. An early fix can save a review round.
+
+**Check new or rewritten landing, pricing, onboarding and teaching copy before previews.** Apply the `newcomer-check` skill before any such stage preview, even when the owner defers reviews and tests. Find what tests and screenshots can catch yourself. An owner can still spot unclear destinations, look-alike choices and gaps in framing, and judge matters of taste. Apply `references/preview.md` for every early look, including requests. In one line, name the version, changes since their last look, what to try and which phase review is unfinished.
 
 **Send the owner a preview after phase checks and any closing deploy.** Name the reviewed state it shows, or the state cleared under the wording exception. Give a link and a short list of what to try, including the look review. Ten minutes using the product catches what reading code misses.
 
 - **List changed flows as actions with their expected results.** For example: "Upload a 6 MB photo as the logo: the page shows it sharp." Then state missing or unverified work and unbuilt features, naming the stage that brings each. This keeps the owner's review focused on what exists.
 - **Every preview and go message names each suite that did not run.** Counts alone can imply the running app and real sign-in were tested. For example: "Unit and integration passed; `e2e:auth` did not run: development test mode is not configured." Name the reason and what brings each run back, even when the coverage map already records the gap.
-- **Link deployed development or use a temporary development tunnel.** Prefer the deployed development URL when hosting exists and contains the change. When the change lacks a deployed development URL, open `references/preview.md`.
-  Before the owner's phone preview on hosted development, open `references/preview.md` § Hosted development check.
-- **Keep owner feedback in the phase currently in flight.** Fold feedback that arrives before the series into the phase before review starts. Make later feedback stages of the phase in flight and review fixes like any other change. Keep building while a preview is pending. Track whether each visible phase was tried. Stage 3's explicit sample-data click-through remains its done-when; one link and list fulfil that request.
-- **Keep building while the owner decides whether to try a preview.** Design direction, artboards, options, legal text and release go remain owner decisions. The release go message names every visible phase the owner has not tried.
+- **Link the test site when it shows the change.** Otherwise use `references/preview.md` § The preview link. Before the owner tries the test site by phone, apply § Hosted development check in that file.
+- **Keep owner feedback in the phase currently in flight.** Fold feedback that arrives before the series into the phase before review starts. Make later feedback stages of the phase in flight and review fixes like any other change. Fix feedback and review findings together. The owner decides product questions. The reviewer judges correctness. Track whether each visible phase was tried. Stage 3's explicit sample-data click-through remains its done-when; one link and list fulfil that request.
+- **Keep building while the owner decides whether to try a preview.** Silence approves nothing. Only the release waits for a go. Design direction, artboards, options, legal text and release go remain owner decisions. The release go message names every visible phase the owner has not tried.
 - **"Ready to test" means installed on every surface the owner holds, with nothing for the owner to do first.** When the change reaches an installed app, an extension or a phone the owner uses, open `references/preview.md` § Promotion and installed surfaces before sending the link.
 - **Explore changed screens and affected shared surfaces at promotion.** For a go-live or broad UI change, or a preview on an installed app, extension or phone, open `references/preview.md`.
 
@@ -111,7 +112,7 @@ Commands and the record are in `references/checklist.md § 4`.
 - **First prove the new build is the one serving.** A failed build can leave the old deploy serving, letting checks pass against old code. Find something the diff adds and something it removes, then check both in production's response. A cache holding two builds can serve an addition, while a removal rules that out.
   For content probes or a build that changes no served bytes, open `references/deployments.md`.
 - When the deploy serves code that reads a database, leaves other runtimes on separate bundles or changes a host's settings file, open `references/deployments.md` for the schema, runtime and settings checks.
-- **Deploy only from a clean checkout at the release branch's tip.** Make every deploy and status command refuse any other tree. A promotion does not move an operator's checkout, and "current" compares only with the tree running the check.
+- **Deploy production only from a clean checkout at the release branch's tip.** Make every production deploy and status command refuse any other tree. The test site deploys from a clean checkout of the tested commit, and its command refuses a production target. A promotion does not move an operator's checkout, and "current" compares only with the tree running the check.
 - When a CDN sits in front of the origin, or the origin is moving, open `references/deployments.md`.
 - **A deploy can change behaviour nothing in your diff touched.** Reverify hardening controls after every deploy. The local gate has no edge. An unpinned host adapter is an untracked release input. When behaviour changes without a diff, check versions before changing code. **A transient control is worse than an absent one.** Its passing run is the one you quote.
 - **The smoke runs last.** Edge limits can refuse your own address for a minute.
@@ -134,7 +135,7 @@ Commands and the record are in `references/checklist.md § 4`.
 
 ## Never
 
-Force-push the production branch · promote with an unapproved suite omission, a stale doc, or an unrun local gate · run any authenticated smoke with a real user's credentials · test against production data · apply a migration through an MCP server or the dashboard · link the database CLI to any project · deploy a runtime from a checkout that is not the release tip · hand-roll a step a release script encodes · infer a go from an ambiguous reply · announce a store listing as live before it serves the version.
+Force-push the production branch · promote with an unapproved suite omission, a stale doc, or an unrun local gate · run any authenticated smoke with a real user's credentials · test against production data · apply a migration through an MCP server or the dashboard · link the database CLI to any project · deploy a production runtime from a checkout that is not the release tip · hand-roll a step a release script encodes · infer a go from an ambiguous reply · announce a store listing as live before it serves the version.
 
 ## A promotion, in order
 
