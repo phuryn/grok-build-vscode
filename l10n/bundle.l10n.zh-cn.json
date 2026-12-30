@@ -1461,6 +1461,7 @@
   "{0} token": "{0} 令牌",
   "{0} tool": "{0} 个工具",
   "{0} tools": "{0} 个工具",
+  "{0} total": "共 {0}",
   "{0} updates": "{0} 更新",
   "{0} use skills from {1}. They will still work, with less.": "{0} 会用到 {1} 的技能。仍然可用，但功能会少一些。",
   "{0} uses a different skills folder in each project.": "{0} 在每个项目中使用不同的技能文件夹。",

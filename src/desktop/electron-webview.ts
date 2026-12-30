@@ -65,7 +65,7 @@ export function isAppDocumentUrl(url: string): boolean {
 /**
  * Desktop theme tokens — port of AFK Pilot `web/chat.html` palette (dark + light).
  * The extension has no equivalent shell; VS Code supplies its own tokens.
- * Active row grey: --vscode-list-activeSelectionBackground (#37373d / #e4e6f1),
+ * Active row grey: --vscode-list-activeSelectionBackground (#373737 / #e6e6e6),
  * not Dark+ blue (#094771).
  */
 /**
@@ -137,9 +137,9 @@ export const DESKTOP_THEME_CSS = `
   --vscode-button-background: #0e639c;
   --vscode-button-foreground: #ffffff;
   --vscode-button-hoverBackground: #1177bb;
-  --vscode-button-secondaryBackground: #3a3d41;
+  --vscode-button-secondaryBackground: #3d3d3d;
   --vscode-button-secondaryForeground: #e6e6e6;
-  --vscode-button-secondaryHoverBackground: #45494e;
+  --vscode-button-secondaryHoverBackground: #494949;
   --vscode-input-background: #313131;
   --vscode-input-foreground: #e6e6e6;
   --vscode-input-border: #3c3c3c;
@@ -147,12 +147,12 @@ export const DESKTOP_THEME_CSS = `
   --vscode-textLink-activeForeground: #3794ff;
   --vscode-textCodeBlock-background: #0a0a0a;
   --vscode-textPreformat-foreground: #d7ba7d;
-  --vscode-list-hoverBackground: #2a2d2e;
+  --vscode-list-hoverBackground: #2c2c2c;
   /* Neutral selection grey (not Dark+ blue #094771) — active rail row. */
-  --vscode-list-activeSelectionBackground: #37373d;
+  --vscode-list-activeSelectionBackground: #373737;
   --vscode-list-activeSelectionForeground: #ffffff;
-  --vscode-list-inactiveSelectionBackground: #37373d;
-  --vscode-toolbar-hoverBackground: #383b3d;
+  --vscode-list-inactiveSelectionBackground: #373737;
+  --vscode-toolbar-hoverBackground: #3b3b3b;
   --vscode-badge-background: #4d4d4d;
   --vscode-badge-foreground: #ffffff;
   --vscode-errorForeground: #f48771;
@@ -177,7 +177,7 @@ export const DESKTOP_THEME_CSS = `
   --vscode-dropdown-border: #3c3c3c;
   --vscode-menu-background: #252526;
   --vscode-menu-foreground: #e6e6e6;
-  --vscode-menu-selectionBackground: #37373d;
+  --vscode-menu-selectionBackground: #373737;
   --vscode-menu-selectionForeground: #ffffff;
   --vscode-menu-border: #454545;
   --vscode-progressBar-background: #0e70c0;
@@ -208,9 +208,9 @@ export const DESKTOP_THEME_CSS = `
   --vscode-textLink-activeForeground: #005fb8;
   --vscode-textCodeBlock-background: #f6f6f6;
   --vscode-list-hoverBackground: #f2f2f2;
-  --vscode-list-activeSelectionBackground: #e4e6f1;
+  --vscode-list-activeSelectionBackground: #e6e6e6;
   --vscode-list-activeSelectionForeground: #3b3b3b;
-  --vscode-list-inactiveSelectionBackground: #e4e6f1;
+  --vscode-list-inactiveSelectionBackground: #e6e6e6;
   --vscode-toolbar-hoverBackground: #e5e5e5;
   --vscode-badge-background: #cccccc;
   --vscode-badge-foreground: #333333;
@@ -232,7 +232,7 @@ export const DESKTOP_THEME_CSS = `
   --vscode-dropdown-border: #cecece;
   --vscode-menu-background: #f8f8f8;
   --vscode-menu-foreground: #3b3b3b;
-  --vscode-menu-selectionBackground: #e4e6f1;
+  --vscode-menu-selectionBackground: #e6e6e6;
   --vscode-menu-selectionForeground: #3b3b3b;
   --vscode-menu-border: #d4d4d4;
   --vscode-progressBar-background: #005fb8;

@@ -64,8 +64,8 @@ html, body {
   font: inherit; padding: 8px 10px; border-radius: 6px; cursor: pointer;
   box-sizing: border-box;
 }
-.item:hover { background: #2a2d2e; outline: none; }
-.item:focus { background: #37373d; color: #fff; outline: none; }
+.item:hover { background: #2c2c2c; outline: none; }
+.item:focus { background: #373737; color: #fff; outline: none; }
 .item .lab { font-weight: 500; }
 .item .desc { font-size: 11px; color: #9d9d9d; margin-top: 2px; }
 .item:hover .desc, .item:focus .desc { color: #c0c0c0; }
@@ -87,8 +87,8 @@ button.btn {
 button.btn:focus-visible { outline: 2px solid #007fd4; outline-offset: 2px; }
 button.primary { background: #0e639c; color: #fff; }
 button.primary:hover { background: #1177bb; }
-button.secondary { background: #3a3d41; color: #e6e6e6; }
-button.secondary:hover { background: #45494d; }
+button.secondary { background: #3d3d3d; color: #e6e6e6; }
+button.secondary:hover { background: #484848; }
 .empty { padding: 24px 0; color: #9d9d9d; text-align: center; }
 `;
 

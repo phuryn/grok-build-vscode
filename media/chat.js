@@ -1873,7 +1873,7 @@
 
   // ---------- markdown ----------
 
-  const { formatWaitElapsed, looksLikeFileRef, formatRelativeTime, modelPickerLabel, modelDisplayName, nextMicState, trailingSendPhrase, versionedSiblingUrl, buildQuestionAnswers, isFreeTextOptionLabel, isSubagentToolCall, subagentCallIsActive, subagentCallConfirmsBackground, subagentIsRunning, subagentLabel, cleanSubagentOutput, parseSubagentTaskResult, shouldStickToBottom, stickThresholdPx, splitMath, stripUnsupportedTex, toolFailureText, isMediaGenToolCall, mediaGenZeroRetentionHint, TOOL_LABEL_MAX, middleElide, isInlineSkill, slashPickToken, getSlashQuery, applySlashPick, filterCommands, appendHighlightedText, shellCommandText, isShellToolCall, shellToolPurpose, commandProgramLabel, commandTextPreview, extractToolResultOutput, commandOutputWasCancelled, commandOutputTruncationNote, diffLines, computeLineDiff, collapseDiffHunks, aggregateTurnEdits, turnDiffSummaryTitle, parseShellDeletePaths, normalizeTurnEditPathKey, parseAttachmentContext, parseSelectionBlocks, parseImageTags, isKnownHostMessage, composerHasSendIntent, explicitVisibleChips, normalizeQueuedSends, queuedSendsText, queuedSendsChips, contextOverheadTokens, nextContextBreakdown, contextBreakdownIsCurrent, createPendingOverlay, getMentionQuery, applyMentionPick, orderPermissionOptions, defaultPermissionIndex, shouldFocusPermissionCard, isTypeThroughKey, isInterjectionText, stripInterjectionEnvelope, spokenTextFromMarkdown, isRelaySendRejection, wireFullscreenSafeReclamp, distributeSidePanelWidths, chatZoomFactor, unzoomClientPx, exportSessionMarkdown, exportSessionFilename, isExportableSessionEvent, replayedUserBubbleVerdict, truncateExportEvents, flattenHistoryMessages, splitHistoryWindow, countHistoryReplayCounters, partitionHistoryCards } = globalThis.GrokWebviewHelpers;
+  const { formatWaitElapsed, looksLikeFileRef, formatRelativeTime, modelPickerLabel, modelDisplayName, nextMicState, trailingSendPhrase, versionedSiblingUrl, buildQuestionAnswers, isFreeTextOptionLabel, isSubagentToolCall, subagentCallIsActive, subagentCallConfirmsBackground, subagentIsRunning, subagentLabel, cleanSubagentOutput, parseSubagentTaskResult, shouldStickToBottom, stickThresholdPx, splitMath, stripUnsupportedTex, toolFailureText, isMediaGenToolCall, mediaGenZeroRetentionHint, TOOL_LABEL_MAX, readableToolName, middleElide, isInlineSkill, slashPickToken, getSlashQuery, applySlashPick, filterCommands, appendHighlightedText, shellCommandText, isShellToolCall, shellToolPurpose, commandProgramLabel, commandTextPreview, extractToolResultOutput, commandOutputWasCancelled, commandOutputTruncationNote, diffLines, computeLineDiff, collapseDiffHunks, aggregateTurnEdits, turnDiffSummaryTitle, parseShellDeletePaths, normalizeTurnEditPathKey, parseAttachmentContext, parseSelectionBlocks, parseImageTags, isKnownHostMessage, composerHasSendIntent, explicitVisibleChips, normalizeQueuedSends, queuedSendsText, queuedSendsChips, contextOverheadTokens, nextContextBreakdown, contextBreakdownIsCurrent, createPendingOverlay, getMentionQuery, applyMentionPick, orderPermissionOptions, defaultPermissionIndex, shouldFocusPermissionCard, isTypeThroughKey, isInterjectionText, stripInterjectionEnvelope, spokenTextFromMarkdown, isRelaySendRejection, wireFullscreenSafeReclamp, distributeSidePanelWidths, chatZoomFactor, unzoomClientPx, exportSessionMarkdown, exportSessionFilename, isExportableSessionEvent, replayedUserBubbleVerdict, truncateExportEvents, flattenHistoryMessages, splitHistoryWindow, countHistoryReplayCounters, partitionHistoryCards } = globalThis.GrokWebviewHelpers;
 
   function escapeAttr(s) {
     return String(s == null ? "" : s)
@@ -17671,7 +17671,7 @@
       return command ? middleElide(command, TOOL_LABEL_MAX) : RUNNING_COMMAND_LABEL;
     }
     // A tool we didn't predict still shows — but never echo a long title verbatim.
-    return name && name.length < 30 ? `Running ${name}` : "Running tool";
+    return readableToolName(name) || (name && name.length < 30 ? `Running ${name}` : "Running tool");
   }
 
   function toolLabel(call, opts) {
@@ -17751,7 +17751,8 @@
     if (verb && target) return `${verb} ${target}`;
     if (verb) return verb;
     const title = (call.title || "").trim();
-    if (title) return opts && opts.full ? title : middleElide(title, TOOL_LABEL_MAX);
+    // The hover (opts.full) keeps the raw name; a narrow row cuts the end.
+    if (title) return opts && opts.full ? title : readableToolName(title) || middleElide(title, TOOL_LABEL_MAX);
     return name || "tool";
   }
 
@@ -22525,8 +22526,10 @@ ${fullText}`
         out.setAttribute("aria-hidden", "true");
         el.appendChild(out);
       }
-      out.textContent = `\u00b7 ${formatWaitElapsed(Date.now() - el._waitStart)}`;
+      const elapsed = formatWaitElapsed(Date.now() - el._waitStart);
+      out.textContent = el._toolRuns ? l10n("{0} total", elapsed) : `\u00b7 ${elapsed}`;
     };
+    el._paintWait = paint;
     paint();
     el._waitTimer = setInterval(paint, 1000);
   }
@@ -22712,6 +22715,14 @@ ${fullText}`
       turn.working = row;
       scrollToBottom();
     } else appendTranscriptChild(turn.working);
+    // A running tool already says what is happening. The row stays in place and
+    // keeps the turn's time; "total" tells it from the tool's own.
+    const toolRuns = !!state.activeToolGroupEl && !state.activeToolGroupEl._calls.every(toolFinished);
+    if (turn.working._toolRuns !== toolRuns) {
+      turn.working._toolRuns = toolRuns;
+      turn.working.querySelector(".grokking-label").hidden = toolRuns;
+      turn.working._paintWait();
+    }
   }
 
   // Follow streaming output only while the user is pinned to the bottom. Once
@@ -23312,8 +23323,11 @@ ${fullText}`
     line.appendChild(verb);
     const what = document.createElement("span");
     what.className = "perm-resolved-what";
-    what.textContent = title || "";
-    if (el._fullPermissionTitle) what.title = el._fullPermissionTitle;
+    // The open card names the exact tool being approved; this line is a record.
+    const readable = readableToolName(title);
+    what.classList.toggle("is-tool-name", !!readable);
+    what.textContent = readable || title || "";
+    if (el._fullPermissionTitle || readable) what.title = el._fullPermissionTitle || title;
     line.appendChild(what);
     el.appendChild(line);
   }

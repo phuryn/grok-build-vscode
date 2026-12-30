@@ -1294,7 +1294,7 @@ ${command}` },
     });
     dispatch(window, { type: "toolCall", call: update });
     close(window);
-    expect(doc.querySelector(".tool-flat .tool-label")!.textContent).toBe("mcp.canva.search-designs");
+    expect(doc.querySelector(".tool-flat .tool-label")!.textContent).toBe("Canva: search designs");
     expect(doc.querySelector(".tool-item-details")).toBeNull();
     expect(doc.querySelector(".has-details")).toBeNull();
     expect(doc.querySelector(".cmd-block")).toBeNull();
@@ -1348,7 +1348,7 @@ describe("MCP tool details (host-normalized detailInput + commandOutput)", () =>
 
     const flat = doc.querySelector(".tool-flat.has-details") as HTMLElement;
     expect(flat).not.toBeNull();
-    expect(flat.querySelector(".tool-label")!.textContent).toBe("everything__echo");
+    expect(flat.querySelector(".tool-label")!.textContent).toBe("Everything: echo");
     expect(flat.querySelector(".tool-cmd")!.textContent).toBe(mcpIn);
     expect(flat.querySelector(".tool-cmd-output")!.textContent).toBe("Echo: MCPSHAPE_9931");
   });
@@ -1384,7 +1384,7 @@ describe("MCP tool details (host-normalized detailInput + commandOutput)", () =>
     close(window);
     dispatch(window, mcpOut(mcpIn, "Echo: MCPSHAPE_9931"));
 
-    expect(doc.querySelector(".tool-flat .tool-label")!.textContent).toBe("mcp.everything.echo");
+    expect(doc.querySelector(".tool-flat .tool-label")!.textContent).toBe("Everything: echo");
     expect(doc.querySelector(".tool-cmd")!.textContent).toBe(mcpIn);
     expect(doc.querySelector(".tool-cmd-output")!.textContent).toBe("Echo: MCPSHAPE_9931");
   });
@@ -1417,7 +1417,7 @@ describe("MCP tool details (host-normalized detailInput + commandOutput)", () =>
         detailInput: null,
       },
     });
-    expect(doc.querySelector(".tool-item-label")!.textContent).toBe("mcp__everything__echo");
+    expect(doc.querySelector(".tool-item-label")!.textContent).toBe("Everything: echo");
     expect(doc.querySelector(".cmd-block")).toBeNull();
     expect(doc.querySelector(".cmd-in-body")).toBeNull();
 
@@ -1483,7 +1483,7 @@ describe("MCP tool details (host-normalized detailInput + commandOutput)", () =>
       truncated: false,
       cancelled: false,
     });
-    expect(doc.querySelector(".tool-flat .tool-label")!.textContent).toBe("mcp.everything.list_folders");
+    expect(doc.querySelector(".tool-flat .tool-label")!.textContent).toBe("Everything: list folders");
     expect(doc.querySelector(".tool-cmd")!.textContent).toBe("{}");
     expect(doc.querySelector(".tool-cmd-output")!.textContent).toBe("[]");
     expect(doc.querySelector(".tool-flat")!.textContent).not.toMatch(/Run /);
@@ -1523,8 +1523,8 @@ describe("MCP tool details (host-normalized detailInput + commandOutput)", () =>
     });
     const rows = [...doc.querySelectorAll(".tool-item")] as HTMLElement[];
     expect(rows).toHaveLength(2);
-    const rowA = rows.find((row) => row.textContent?.includes("echo-a"));
-    const rowB = rows.find((row) => row.textContent?.includes("echo-b"));
+    const rowA = rows.find((row) => row.textContent?.includes("echo a"));
+    const rowB = rows.find((row) => row.textContent?.includes("echo b"));
     expect(rowA?.querySelector(".tool-cmd-output")!.textContent).toBe("out-a");
     expect(rowB?.querySelector(".tool-cmd-output")!.textContent).toBe("out-b");
   });

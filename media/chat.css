@@ -10,8 +10,8 @@
   --running-work-height: calc(max(16px, var(--running-work-font-size) * 1.4) + 6px);
   --running-work-space: calc(var(--running-work-height) + var(--gap));
   --radius: 6px;
-  --rail-secondary-bg: #3a3d41;
-  --rail-secondary-hover-bg: #45494e;
+  --rail-secondary-bg: #3d3d3d;
+  --rail-secondary-hover-bg: #494949;
   /* Codex-style chat surfaces. The user bubble is a foreground-relative tint,
      NOT a semantic surface token: themes (Cursor dark) can map
      editorWidget.background to the exact sideBar.background, making a
@@ -2034,7 +2034,8 @@ body.thinking-hidden .msg.thinking.find-reveal { display: block; }
 }
 :is(.chat-setup, .project-import) .question-option:has(input:checked) {
   border-color: var(--vscode-focusBorder);
-  background: color-mix(in srgb, var(--vscode-focusBorder) 12%, transparent);
+  /* Mixed from the text colour: a theme's own selection colour is often blue. */
+  background: color-mix(in srgb, var(--vscode-foreground) 10%, transparent);
 }
 :is(.chat-setup, .project-import) .question-option:hover:not(:has(input:checked)) {
   background: var(--vscode-list-hoverBackground);
@@ -4206,7 +4207,7 @@ body.vscode-light {
      `editor.inactiveSelectionBackground` was the outlier -- the only borrowed
      token in the file, and a SELECTION colour, which a theme is entitled to
      make solid and vivid because its job is to mark text you highlighted
-     somewhere else. In the default dark theme it is #3A3D41: opaque, and
+     somewhere else. In the default dark theme it is #3d3d3d: opaque, and
      visibly heavier than everything around it, so the card read as a tinted
      slab rather than a quiet grouping. The remote never saw it, because that
      page defines no such variable and fell through to the neutral below -- so
@@ -6432,6 +6433,7 @@ body.dragging { outline: 2px dashed var(--vscode-focusBorder); outline-offset: -
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.perm-resolved-what.is-tool-name { font-family: inherit; }
 
 /* ---- restored plan card: show/hide toggle ---- */
 .card .plan-toggle {
@@ -6640,12 +6642,26 @@ body.dragging { outline: 2px dashed var(--vscode-focusBorder); outline-offset: -
 .card button.question-option:hover { background: var(--vscode-list-hoverBackground); }
 .card button.question-option.selected {
   border-color: var(--vscode-focusBorder);
-  background: var(--vscode-list-activeSelectionBackground);
-  color: var(--vscode-list-activeSelectionForeground);
+  /* Mixed from the text colour: a theme's own selection colour is often blue. */
+  background: color-mix(in srgb, var(--vscode-foreground) 10%, transparent);
 }
 .card button.question-option:disabled { opacity: 0.4; cursor: default; }
+.question-recover {
+  align-self: flex-start;
+  margin-top: var(--gap);
+  padding: 4px 10px;
+  border: 1px solid var(--vscode-button-border, var(--vscode-contrastBorder, transparent));
+  border-radius: var(--radius);
+  background: var(--vscode-button-secondaryBackground);
+  color: var(--vscode-button-secondaryForeground);
+  font: inherit;
+  cursor: pointer;
+}
+.question-recover:hover { background: var(--vscode-button-secondaryHoverBackground); }
+.question-recover:disabled { opacity: 0.4; cursor: default; }
 .card .question-option-label { font-weight: 600; }
 .card .question-option-desc { color: var(--vscode-descriptionForeground); font-size: 11px; }
+.card .question-option:is(.selected, :has(input:checked)) .question-option-desc { color: inherit; }
 .card .question-other-input {
   width: 100%;
   box-sizing: border-box;

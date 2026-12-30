@@ -1126,6 +1126,33 @@
   // so tail-truncating them leaves a column of indistinguishable rows. Budget
   // includes the ellipsis; an odd remainder goes to the tail (the distinguisher).
   const TOOL_LABEL_MAX = 50;
+
+  /**
+   * Plain words for a tool's raw identifier, by one rule: a connector tool reads
+   * "Slack: read thread", a bare name such as ToolSearch reads "Tool search".
+   * Returns "" for anything that is already prose, a path or a command, so the
+   * caller keeps it as it came.
+   */
+  function readableToolName(raw) {
+    const name = typeof raw === "string" ? raw.trim() : "";
+    if (!name || name.length > 200 || /[\s/\\]/.test(name)) return "";
+    const words = (text) => text.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").trim();
+    const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+    // Claude and Grok join server and tool with "__", Codex with "."; Vibe
+    // writes mcp_server.tool.
+    const connector = /^(?:mcp__)?(?!mcp__)([A-Za-z0-9].*?)__([^.]+)$/.exec(name) || /^mcp[._]([^.]+)\.(.+)$/.exec(name);
+    if (!connector) {
+      const identifier = /^[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+$/.test(name) || /^[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]*)+$/.test(name);
+      return identifier ? capital(words(name).toLowerCase()) : "";
+    }
+    // Claude's own prefixes, and the id it adds when two connectors share a name.
+    let server = words(connector[1].replace(/^(?:claude_ai|plugin)_/, "").replace(/_(?=[a-f]*\d)[0-9a-f]{8}$/, ""));
+    if (server === "afkpilot") server = "AFK Pilot";
+    let tool = words(connector[2].replace(/\./g, " ")).toLowerCase();
+    const repeated = `${server.toLowerCase()} `;
+    if (tool.startsWith(repeated)) tool = tool.slice(repeated.length);
+    return server && tool ? `${capital(server)}: ${tool}` : "";
+  }
   function middleElide(text, max) {
     const s = text == null ? "" : String(text);
     const limit = Number(max);
@@ -4021,7 +4048,7 @@
   }
 
   const api = { chatSetupPreselection, WELCOME_TIPS, WELCOME_TIP_PROVIDER_ORDER, WELCOME_TIP_PROVIDER_LABELS, welcomeTipById, welcomeTipsFor, welcomeTipCopy,
-    welcomeTipTarget, splitWelcomeTipCopy, E2E_NOTICE_ID, isBeforeE2eNoticeExpiry, shouldShowE2eNotice, e2eNoticeCopy, addProjectMenuItems, addProjectFolderPreview, addProjectForm, parseCloneQuery, filterGithubRepos, githubRepoNameParts, formatWaitElapsed, FILE_EXTS, HOST_MESSAGE_TYPES, WEBVIEW_MESSAGE_TYPES, isKnownHostMessage, composerHasSendIntent, explicitVisibleChips, normalizeQueuedSends, queuedSendsText, queuedSendsChips, contextOverheadTokens, nextContextBreakdown, contextBreakdownIsCurrent, parseContextWindowSize, contextWindowShrinkRisk, createPendingOverlay, getMentionQuery, applyMentionPick, looksLikeFileRef, formatRelativeTime, modelPickerLabel, modelDisplayName, MIC_STATES, nextMicState, trailingSendPhrase, versionedSiblingUrl, buildQuestionAnswers, isFreeTextOptionLabel, afkPilotTool, isHelperReportPrompt, isSubagentToolCall, subagentCallIsActive, subagentCallConfirmsBackground, subagentIsRunning, subagentLabel, cleanSubagentOutput, parseSubagentTaskResult, shouldStickToBottom, stickThresholdPx, splitMath, stripUnsupportedTex, toolFailureText, isMediaGenToolCall, mediaGenZeroRetentionHint, TOOL_LABEL_MAX, middleElide, isAdvertisedSkill, isInlineSkill, slashPickToken, getSlashQuery, applySlashPick, filterCommands, highlightQueryParts, appendHighlightedText, shellCommandText, isShellToolCall, shellToolPurpose, commandProgramLabel, commandTextPreview, MAX_COMMAND_OUTPUT_CHARS, capCommandOutput, extractToolResultOutput, commandOutputWasCancelled, commandOutputTruncationNote, diffLines, computeLineDiff, normalizeTurnEditPathKey, parseShellDeletePaths, aggregateTurnEdits, turnDiffSummaryTitle, parseAttachmentContext, parseSelectionBlocks, parseImageTags, orderPermissionOptions, defaultPermissionIndex, shouldFocusPermissionCard, isTypeThroughKey, isInterjectionText, stripInterjectionEnvelope, spokenTextFromMarkdown, isRelaySendRejection, panelReclampOnResizeAllowed, wireFullscreenSafeReclamp, distributeSidePanelWidths, chatZoomFactor, unzoomClientPx, exportSessionMarkdown, exportSessionFilename, isExportableSessionEvent, replayedUserBubbleVerdict, truncateExportEvents, flattenHistoryMessages, splitHistoryWindow, countHistoryReplayCounters, partitionHistoryCards, GITHUB_FINE_GRAINED_TOKEN_URL, fillFineGrainedTokenHint };
+    welcomeTipTarget, splitWelcomeTipCopy, E2E_NOTICE_ID, isBeforeE2eNoticeExpiry, shouldShowE2eNotice, e2eNoticeCopy, addProjectMenuItems, addProjectFolderPreview, addProjectForm, parseCloneQuery, filterGithubRepos, githubRepoNameParts, formatWaitElapsed, FILE_EXTS, HOST_MESSAGE_TYPES, WEBVIEW_MESSAGE_TYPES, isKnownHostMessage, composerHasSendIntent, explicitVisibleChips, normalizeQueuedSends, queuedSendsText, queuedSendsChips, contextOverheadTokens, nextContextBreakdown, contextBreakdownIsCurrent, parseContextWindowSize, contextWindowShrinkRisk, createPendingOverlay, getMentionQuery, applyMentionPick, looksLikeFileRef, formatRelativeTime, modelPickerLabel, modelDisplayName, MIC_STATES, nextMicState, trailingSendPhrase, versionedSiblingUrl, buildQuestionAnswers, isFreeTextOptionLabel, afkPilotTool, isHelperReportPrompt, isSubagentToolCall, subagentCallIsActive, subagentCallConfirmsBackground, subagentIsRunning, subagentLabel, cleanSubagentOutput, parseSubagentTaskResult, shouldStickToBottom, stickThresholdPx, splitMath, stripUnsupportedTex, toolFailureText, isMediaGenToolCall, mediaGenZeroRetentionHint, TOOL_LABEL_MAX, readableToolName, middleElide, isAdvertisedSkill, isInlineSkill, slashPickToken, getSlashQuery, applySlashPick, filterCommands, highlightQueryParts, appendHighlightedText, shellCommandText, isShellToolCall, shellToolPurpose, commandProgramLabel, commandTextPreview, MAX_COMMAND_OUTPUT_CHARS, capCommandOutput, extractToolResultOutput, commandOutputWasCancelled, commandOutputTruncationNote, diffLines, computeLineDiff, normalizeTurnEditPathKey, parseShellDeletePaths, aggregateTurnEdits, turnDiffSummaryTitle, parseAttachmentContext, parseSelectionBlocks, parseImageTags, orderPermissionOptions, defaultPermissionIndex, shouldFocusPermissionCard, isTypeThroughKey, isInterjectionText, stripInterjectionEnvelope, spokenTextFromMarkdown, isRelaySendRejection, panelReclampOnResizeAllowed, wireFullscreenSafeReclamp, distributeSidePanelWidths, chatZoomFactor, unzoomClientPx, exportSessionMarkdown, exportSessionFilename, isExportableSessionEvent, replayedUserBubbleVerdict, truncateExportEvents, flattenHistoryMessages, splitHistoryWindow, countHistoryReplayCounters, partitionHistoryCards, GITHUB_FINE_GRAINED_TOKEN_URL, fillFineGrainedTokenHint };
 
   // The remote page dispatches its own host messages with a source-less MessageEvent.
   function isPageHostMessage(event) {

@@ -1012,11 +1012,11 @@ describe("desktop Electron app (real window + fake CLI)", () => {
       const activeBg = active ? getComputedStyle(active).backgroundColor : null;
       return { sel, activeBg, theme: document.documentElement.getAttribute("data-theme") };
     });
-    // Dark AFK Pilot grey #37373d → rgb(55, 55, 61); light #e4e6f1 → rgb(228, 230, 241).
+    // Dark AFK Pilot grey #373737 → rgb(55, 55, 55); light #e6e6e6 → rgb(230, 230, 230).
     if (colors.theme === "light") {
-      expect(colors.sel.toLowerCase()).toBe("#e4e6f1");
+      expect(colors.sel.toLowerCase()).toBe("#e6e6e6");
     } else {
-      expect(colors.sel.toLowerCase()).toBe("#37373d");
+      expect(colors.sel.toLowerCase()).toBe("#373737");
     }
     // Must not be Dark+ selection blue (#094771 → rgb(9, 71, 113)).
     if (colors.activeBg) {

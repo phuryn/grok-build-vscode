@@ -2165,8 +2165,8 @@ describe("desktop branding and menu", () => {
       "utf8",
     );
     // Active row uses the palette token — greys from AFK Pilot, not #094771 blue.
-    expect(theme).toContain("--vscode-list-activeSelectionBackground: #37373d");
-    expect(theme).toContain("--vscode-list-activeSelectionBackground: #e4e6f1");
+    expect(theme).toContain("--vscode-list-activeSelectionBackground: #373737");
+    expect(theme).toContain("--vscode-list-activeSelectionBackground: #e6e6e6");
     expect(theme).not.toMatch(
       /--vscode-list-activeSelectionBackground:\s*#094771/,
     );

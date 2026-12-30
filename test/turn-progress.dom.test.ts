@@ -124,3 +124,38 @@ describe("the hidden footer is actually hidden by CSS", () => {
     );
   });
 });
+
+describe("the working row while a tool runs", () => {
+  const row = (doc: Document) => doc.querySelector(".turn-working") as HTMLElement;
+  const label = (doc: Document) => row(doc).querySelector(".grokking-label") as HTMLElement;
+  const elapsed = (doc: Document) => row(doc).querySelector(".turn-elapsed")!.textContent!;
+
+  it("keeps one row in place: the turn's total beside a tool, the verb without one", () => {
+    const { window, doc } = bootWebview();
+    startTurn(window);
+    dispatch(window, { type: "agentStart", startedAt: Date.now() });
+    dispatch(window, { type: "messageChunk", text: "let me check" });
+    dispatch(window, { type: "toolCall", call: { toolCallId: "t1", title: "mcp__claude_ai_Slack__slack_read_thread", kind: "other", status: "pending" } });
+    const first = row(doc);
+    expect(label(doc).hidden).toBe(true);
+    expect(elapsed(doc)).toMatch(/^\S+ total$/);
+    expect(doc.querySelector(".tool-group.in-progress .tool-group-label")!.textContent).toBe("Slack: read thread");
+    dispatch(window, { type: "toolCallUpdate", call: { toolCallId: "t1", status: "completed" } });
+    expect(row(doc)).toBe(first);
+    expect(label(doc).hidden).toBe(false);
+    expect(elapsed(doc)).toMatch(/^\u00b7 /);
+  });
+
+  it("records an approval by the readable name and keeps the exact one on hover", () => {
+    const { window, doc } = bootWebview();
+    startTurn(window);
+    dispatch(window, { type: "permissionRequest", req: { id: 1, options: [{ optionId: "a", name: "Allow", kind: "allow_once" }],
+      toolCall: { toolCallId: "t1", title: "mcp__claude_ai_Slack__slack_send_message", kind: "other" } } });
+    const card = doc.querySelector(".card.permission")!;
+    expect(card.textContent).toContain("mcp__claude_ai_Slack__slack_send_message");
+    (card.querySelector(".card-actions button") as HTMLElement).click();
+    const what = doc.querySelector(".perm-resolved-what") as HTMLElement;
+    expect(what.textContent).toBe("Slack: send message");
+    expect(what.title).toBe("mcp__claude_ai_Slack__slack_send_message");
+  });
+});

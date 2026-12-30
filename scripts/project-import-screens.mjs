@@ -134,7 +134,7 @@ try {
     for (const button of [addProject, newSession]) {
       assert.deepEqual(await shape(button), {
         height: 28, radius: "8px", size: "12px", weight: "400", padding: "12px",
-        fill: theme === "dark" ? "rgb(58, 61, 65)" : "rgb(229, 229, 229)",
+        fill: theme === "dark" ? "rgb(61, 61, 61)" : "rgb(229, 229, 229)",
       });
       await button.hover();
       assert.equal((await shape(button)).fill, theme === "dark" ? "rgb(69, 73, 78)" : "rgb(204, 204, 204)");

@@ -11,7 +11,6 @@ import { bootWebview, click, dispatch } from "./webview-harness";
 import { normalizeCodexUpdate } from "../src/codex-backend";
 import { createMcpPrepareState, prepareMcpToolCall } from "../src/mcp-tool";
 // @ts-expect-error — plain JS module, no types
-import { middleElide, TOOL_LABEL_MAX } from "../media/webview-helpers.js";
 
 const tc = (call: any) => ({ type: "toolCall", call });
 const close = (window: Window) => dispatch(window, { type: "messageChunk", text: "done" } as any);
@@ -105,7 +104,7 @@ describe("tool-call labels (single-call flat line)", () => {
     const { window, doc } = bootWebview();
     dispatch(window, tc({ toolCallId: "1", kind: "frobnicate", title: "FrobnicateWidget" }));
     close(window);
-    expect(flatLabel(doc)).toBe("FrobnicateWidget");
+    expect(flatLabel(doc)).toBe("Frobnicate widget");
   });
 
   // The live first tool_call carries title = raw tool name + the parsed rawInput;
@@ -198,7 +197,7 @@ describe("MCP tool names (#115)", () => {
     const { window, doc } = bootWebview();
     dispatch(window, tc(codexMcpCall("1", "canva", "search-designs", { query: "logo" })));
     close(window);
-    expect(flatLabel(doc)).toBe("mcp.canva.search-designs");
+    expect(flatLabel(doc)).toBe("Canva: search designs");
     expect(flatLabel(doc)).not.toBe("Run");
   });
 
@@ -209,23 +208,19 @@ describe("MCP tool names (#115)", () => {
     close(window);
     expect(groupLabel(doc)).toBe("Ran 2 commands");
     expect(itemLabels(doc)).toEqual([
-      "mcp.canva.search-designs",
-      "mcp.canva.list-folder-items",
+      "Canva: search designs",
+      "Canva: list folder items",
     ]);
   });
 
-  it("middle-elides a long MCP title and puts the full string on the label title", () => {
+  it("leaves a long readable name whole for the row to cut, with the exact name on hover", () => {
     const title = "mcp.codex_apps.codex_document_control.list_documents";
     const { window, doc } = bootWebview();
     dispatch(window, tc({ toolCallId: "1", kind: "other", title }));
     close(window);
     const lbl = doc.querySelector(".tool-flat .tool-label") as HTMLElement | null;
     expect(lbl).not.toBeNull();
-    const shown = middleElide(title, TOOL_LABEL_MAX);
-    expect(lbl!.textContent).toBe(shown);
-    expect(lbl!.textContent).toContain("…");
-    expect(lbl!.textContent!.startsWith("mcp.")).toBe(true);
-    expect(lbl!.textContent!.endsWith("list_documents")).toBe(true);
+    expect(lbl!.textContent).toBe("Codex apps: codex document control list documents");
     expect(lbl!.title).toBe(title);
   });
 
@@ -238,9 +233,9 @@ describe("MCP tool names (#115)", () => {
     close(window);
     const labels = [...doc.querySelectorAll(".tool-item-label")] as HTMLElement[];
     expect(labels).toHaveLength(2);
-    expect(labels[0].textContent).toBe(middleElide(a, TOOL_LABEL_MAX));
+    expect(labels[0].textContent).toBe("Codex apps: codex document control list documents");
     expect(labels[0].title).toBe(a);
-    expect(labels[1].textContent).toBe(middleElide(b, TOOL_LABEL_MAX));
+    expect(labels[1].textContent).toBe("Codex apps: codex document control create document");
     expect(labels[1].title).toBe(b);
     expect(labels[0].textContent).not.toEqual(labels[1].textContent);
   });
@@ -249,7 +244,7 @@ describe("MCP tool names (#115)", () => {
     const { window, doc } = bootWebview();
     dispatch(window, tc({ toolCallId: "1", title: "canva__search-designs" }));
     close(window);
-    expect(flatLabel(doc)).toBe("canva__search-designs");
+    expect(flatLabel(doc)).toBe("Canva: search designs");
   });
 
   it("Claude's mcp__server__tool title still renders as the row", () => {
@@ -260,7 +255,7 @@ describe("MCP tool names (#115)", () => {
       title: "mcp__claude_ai_Gmail__list_labels",
     }));
     close(window);
-    expect(flatLabel(doc)).toBe("mcp__claude_ai_Gmail__list_labels");
+    expect(flatLabel(doc)).toBe("Gmail: list labels");
   });
 
   it("a later Codex MCP update does not blank the first-call title", () => {
@@ -275,7 +270,7 @@ describe("MCP tool names (#115)", () => {
     });
     dispatch(window, { type: "toolCallUpdate", call: update } as any);
     close(window);
-    expect(flatLabel(doc)).toBe("mcp.canva.list-brand-kits");
+    expect(flatLabel(doc)).toBe("Canva: list brand kits");
   });
 });
 
@@ -310,7 +305,7 @@ describe("MCP machinery transcript filtering", () => {
     expect(itemLabels(doc)).toEqual([
       "Search canva design titles",
       "Search untitled design",
-      "use_tool",
+      "Use tool",
     ]);
   });
 
@@ -346,7 +341,7 @@ describe("MCP machinery transcript filtering", () => {
     }
     dispatch(window, tc(codexMcpCall("real-1", "canva", "list-brand-kits")));
     close(window);
-    expect(flatLabel(doc)).toBe("mcp.canva.list-brand-kits");
+    expect(flatLabel(doc)).toBe("Canva: list brand kits");
   });
 });
 
