@@ -9,7 +9,9 @@
 //   macOS  `caffeinate -i -s`  (built in since 10.8 — the IOPMAssertion behind
 //                               Electron's powerSaveBlocker; NOT the third-party
 //                               "Caffeine" app, nothing to install)
-//   Windows PowerShell + SetThreadExecutionState(ES_CONTINUOUS|ES_SYSTEM_REQUIRED)
+//   Windows desktop app: Electron's powerSaveBlocker, no child process
+//   Windows VS Code, or if that fails: PowerShell +
+//           SetThreadExecutionState(ES_CONTINUOUS|ES_SYSTEM_REQUIRED)
 //   Linux  `systemd-inhibit --what=idle:sleep --mode=block`
 //
 // Each child also watches OUR pid and exits when the extension host dies, so a
@@ -21,7 +23,7 @@
 // worst case is one line in the Grok output channel and a machine that sleeps
 // the way it did before the feature existed.
 //
-// The plan builders are pure; only KeepAwake spawns.
+// The plan builders are pure; only KeepAwake takes a lock.
 
 import { ChildProcess, spawn } from "node:child_process";
 
@@ -150,12 +152,30 @@ export function shouldKeepAwake(state: {
   return state.enabled && (state.linked || !!state.turnInFlight);
 }
 
+/** Electron's in-process wake lock. The OS drops it when the app exits. */
+export interface PowerBlocker {
+  start(type: "prevent-app-suspension"): number;
+  stop(id: number): unknown;
+}
+
+/** Only our own desktop app is Electron's main process. VS Code's extension
+ *  host is not, and keeps the child-process lock. */
+export function electronPowerBlocker(processType = (process as { type?: string }).type): PowerBlocker | undefined {
+  if (processType !== "browser") return undefined;
+  try {
+    return (require("electron") as { powerSaveBlocker?: PowerBlocker }).powerSaveBlocker;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
- * Owns at most one wake-lock child. `start`/`stop` are idempotent, so callers
+ * Owns at most one wake lock. `start`/`stop` are idempotent, so callers
  * can just re-assert the desired state after any lifecycle event.
  */
 export class KeepAwake {
   private proc?: ChildProcess;
+  private blockerId?: number;
   private what: LinuxInhibitWhat | undefined;
   /** Set once the platform has told us it can't do this, so a repeated
    *  start() doesn't re-log the same line on every config change. */
@@ -166,19 +186,40 @@ export class KeepAwake {
     private readonly platform: NodeJS.Platform = process.platform,
     private readonly pid: number = process.pid,
     private readonly release?: string,
+    private readonly blocker = electronPowerBlocker(),
   ) {}
 
   get active(): boolean {
-    return !!this.proc;
+    return this.blockerId !== undefined || !!this.proc;
   }
 
   start(): void {
-    if (this.proc) return;
+    if (this.active) return;
+    if (this.platform === "win32" && this.blocker) {
+      try {
+        this.blockerId = this.blocker.start("prevent-app-suspension");
+        this.log("[keep-awake] holding a wake lock via powerSaveBlocker");
+        return;
+      } catch (e) {
+        this.log(`[keep-awake] powerSaveBlocker unavailable: ${(e as Error)?.message ?? e}`);
+      }
+    }
     this.what = undefined;
     this.spawnPlan();
   }
 
   stop(): void {
+    if (this.blockerId !== undefined) {
+      const id = this.blockerId;
+      this.blockerId = undefined;
+      try {
+        this.blocker?.stop(id);
+      } catch {
+        /* the app is exiting, and the lock goes with it */
+      }
+      this.log("[keep-awake] released");
+      return;
+    }
     const proc = this.proc;
     this.proc = undefined;
     if (!proc?.pid) return;

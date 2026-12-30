@@ -1,9 +1,16 @@
-import { describe, it, expect } from "vitest";
+import { EventEmitter } from "node:events";
+import { beforeEach, describe, it, expect, vi } from "vitest";
+
+const spawn = vi.hoisted(() => vi.fn());
+vi.mock("node:child_process", () => ({ spawn }));
+
 import {
   buildKeepAwakePlan,
+  electronPowerBlocker,
   encodePowerShellCommand,
   ES_CONTINUOUS_SYSTEM_REQUIRED,
   isWslRelease,
+  KeepAwake,
   keepAwakeFallbackWhat,
   KEEP_AWAKE_WATCH_SECONDS,
   KEEP_AWAKE_WHO,
@@ -67,6 +74,49 @@ describe("Windows wake lock", () => {
   it("parks on its own thread — the flag is per-thread, so a one-shot call would be dropped", () => {
     expect(script).toContain(`Start-Sleep -Seconds ${KEEP_AWAKE_WATCH_SECONDS}`);
     expect(script).toContain(`Get-Process -Id ${HOST_PID}`);
+  });
+});
+
+describe("Windows desktop wake lock", () => {
+  beforeEach(() => {
+    spawn.mockReset();
+    spawn.mockImplementation(() => Object.assign(new EventEmitter(), { pid: 77, unref() {} }));
+  });
+
+  it("holds one in-process lock, releases it, and starts no child", () => {
+    const blocker = { start: vi.fn(() => 0), stop: vi.fn() };
+    const awake = new KeepAwake(() => {}, "win32", HOST_PID, undefined, blocker);
+    awake.start();
+    awake.start();
+    expect(blocker.start.mock.calls).toEqual([["prevent-app-suspension"]]);
+    expect(awake.active).toBe(true);
+    awake.stop();
+    awake.stop();
+    expect(blocker.stop.mock.calls).toEqual([[0]]);
+    expect(awake.active).toBe(false);
+    awake.start();
+    expect(blocker.start).toHaveBeenCalledTimes(2);
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it("falls back to PowerShell when the in-process lock fails", () => {
+    const blocker = { start: () => { throw new Error("refused"); }, stop: vi.fn() };
+    const awake = new KeepAwake(() => {}, "win32", HOST_PID, undefined, blocker);
+    awake.start();
+    expect(spawn.mock.calls.map(([file]) => file)).toEqual(["powershell.exe"]);
+    awake.stop();
+    expect(spawn.mock.calls.map(([file]) => file)).toEqual(["powershell.exe", "taskkill"]);
+    expect(blocker.stop).not.toHaveBeenCalled();
+  });
+
+  it("keeps the child process in VS Code and on other systems", () => {
+    expect(electronPowerBlocker(undefined)).toBeUndefined();
+    expect(electronPowerBlocker("utility")).toBeUndefined();
+    new KeepAwake(() => {}, "win32", HOST_PID, undefined, undefined).start();
+    const blocker = { start: vi.fn(() => 1), stop: vi.fn() };
+    new KeepAwake(() => {}, "darwin", HOST_PID, undefined, blocker).start();
+    expect(spawn.mock.calls.map(([file]) => file)).toEqual(["powershell.exe", "caffeinate"]);
+    expect(blocker.start).not.toHaveBeenCalled();
   });
 });
 

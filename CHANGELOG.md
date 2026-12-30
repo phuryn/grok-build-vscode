@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- On Windows, the desktop app keeps the computer awake without starting a separate PowerShell program. In our test this saved about 45 MB of memory while an agent works.
+
 ## 5.6.0 — 2026-12-30
 
 **The chat list tells you which chats need you.**
