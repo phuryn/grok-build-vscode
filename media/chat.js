@@ -1870,7 +1870,7 @@
 
   // ---------- markdown ----------
 
-  const { formatWaitElapsed, looksLikeFileRef, formatRelativeTime, modelPickerLabel, modelDisplayName, nextMicState, trailingSendPhrase, versionedSiblingUrl, buildQuestionAnswers, isFreeTextOptionLabel, isSubagentToolCall, subagentCallIsActive, subagentCallConfirmsBackground, subagentIsRunning, subagentLabel, cleanSubagentOutput, parseSubagentTaskResult, shouldStickToBottom, stickThresholdPx, splitMath, stripUnsupportedTex, toolFailureText, isMediaGenToolCall, mediaGenZeroRetentionHint, TOOL_LABEL_MAX, middleElide, isAdvertisedSkill, getSlashQuery, applySlashPick, filterCommands, appendHighlightedText, shellCommandText, isShellToolCall, shellToolPurpose, commandProgramLabel, commandTextPreview, extractToolResultOutput, commandOutputWasCancelled, commandOutputTruncationNote, diffLines, computeLineDiff, collapseDiffHunks, aggregateTurnEdits, turnDiffSummaryTitle, parseShellDeletePaths, normalizeTurnEditPathKey, parseAttachmentContext, parseSelectionBlocks, parseImageTags, isKnownHostMessage, composerHasSendIntent, explicitVisibleChips, normalizeQueuedSends, queuedSendsText, queuedSendsChips, contextOverheadTokens, nextContextBreakdown, contextBreakdownIsCurrent, createPendingOverlay, getMentionQuery, applyMentionPick, orderPermissionOptions, defaultPermissionIndex, shouldFocusPermissionCard, isTypeThroughKey, isInterjectionText, stripInterjectionEnvelope, spokenTextFromMarkdown, isRelaySendRejection, wireFullscreenSafeReclamp, distributeSidePanelWidths, chatZoomFactor, unzoomClientPx, exportSessionMarkdown, exportSessionFilename, isExportableSessionEvent, replayedUserBubbleVerdict, truncateExportEvents, flattenHistoryMessages, splitHistoryWindow, countHistoryReplayCounters, partitionHistoryCards } = globalThis.GrokWebviewHelpers;
+  const { formatWaitElapsed, looksLikeFileRef, formatRelativeTime, modelPickerLabel, modelDisplayName, nextMicState, trailingSendPhrase, versionedSiblingUrl, buildQuestionAnswers, isFreeTextOptionLabel, isSubagentToolCall, subagentCallIsActive, subagentCallConfirmsBackground, subagentIsRunning, subagentLabel, cleanSubagentOutput, parseSubagentTaskResult, shouldStickToBottom, stickThresholdPx, splitMath, stripUnsupportedTex, toolFailureText, isMediaGenToolCall, mediaGenZeroRetentionHint, TOOL_LABEL_MAX, middleElide, isInlineSkill, slashPickToken, getSlashQuery, applySlashPick, filterCommands, appendHighlightedText, shellCommandText, isShellToolCall, shellToolPurpose, commandProgramLabel, commandTextPreview, extractToolResultOutput, commandOutputWasCancelled, commandOutputTruncationNote, diffLines, computeLineDiff, collapseDiffHunks, aggregateTurnEdits, turnDiffSummaryTitle, parseShellDeletePaths, normalizeTurnEditPathKey, parseAttachmentContext, parseSelectionBlocks, parseImageTags, isKnownHostMessage, composerHasSendIntent, explicitVisibleChips, normalizeQueuedSends, queuedSendsText, queuedSendsChips, contextOverheadTokens, nextContextBreakdown, contextBreakdownIsCurrent, createPendingOverlay, getMentionQuery, applyMentionPick, orderPermissionOptions, defaultPermissionIndex, shouldFocusPermissionCard, isTypeThroughKey, isInterjectionText, stripInterjectionEnvelope, spokenTextFromMarkdown, isRelaySendRejection, wireFullscreenSafeReclamp, distributeSidePanelWidths, chatZoomFactor, unzoomClientPx, exportSessionMarkdown, exportSessionFilename, isExportableSessionEvent, replayedUserBubbleVerdict, truncateExportEvents, flattenHistoryMessages, splitHistoryWindow, countHistoryReplayCounters, partitionHistoryCards } = globalThis.GrokWebviewHelpers;
 
   function escapeAttr(s) {
     return String(s == null ? "" : s)
@@ -17139,6 +17139,7 @@
   // A settled verb takes a target where one exists (a skill's name, a goal's
   // objective); the rest stand alone.
   const NAMED_TOOL_LABELS = {
+    "mcp__claude-artifacts__publish_version": ["Publish artifact version", "Publishing artifact version"],
     job_output: ["Check background job", "Checking background job"],
     job_list: ["List background jobs", "Listing background jobs"],
     job_kill: ["Stop background job", "Stopping background job"],
@@ -25114,12 +25115,10 @@ ${fullText}`
   // ---------- slash autocomplete ----------
 
   function updateSlash() {
-    // Skills load anywhere in the prompt; commands dispatch only at position 0
-    // of the text block (owner-measured; grok `available_commands` stamps
-    // `_meta.scope`+`_meta.path` on skills). Offer accordingly — #110.
+    // Linked pages also receive command lists from older hosts.
     const hit = getSlashQuery(input.value, input.selectionStart || 0);
     if (!hit) { slashPopover.hidden = true; state.slashFiltered = []; state.slashQuery = ""; return; }
-    const pool = hit.atStart ? state.commands : state.commands.filter(isAdvertisedSkill);
+    const pool = hit.atStart ? state.commands : state.commands.filter(cmd => isInlineSkill(cmd, state.activeProvider));
     state.slashQuery = hit.query;
     state.slashFiltered = filterCommands(pool, hit.query);
     if (!state.slashFiltered.length) { slashPopover.hidden = true; return; }
@@ -25138,7 +25137,7 @@ ${fullText}`
       if (i === state.slashActive) activeEl = el;
       const name = document.createElement("div");
       name.className = "slash-name";
-      appendHighlightedText(name, `/${cmd.name}`, q);
+      appendHighlightedText(name, slashPickToken(cmd.name, state.activeProvider), q);
       el.appendChild(name);
       if (cmd.description) {
         const d = document.createElement("div");
@@ -25153,7 +25152,7 @@ ${fullText}`
   }
 
   function pickSlash(cmd) {
-    const next = applySlashPick(input.value, input.selectionStart || 0, cmd.name);
+    const next = applySlashPick(input.value, input.selectionStart || 0, cmd.name, state.activeProvider);
     input.value = next.text;
     input.selectionStart = input.selectionEnd = next.caret;
     slashPopover.hidden = true;

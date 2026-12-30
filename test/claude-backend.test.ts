@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { spawn } from "node:child_process";
 import * as path from "node:path";
+import { AcpClient } from "../src/acp";
 import {
   ClaudeBackend,
   claudeModeId,
@@ -16,7 +18,60 @@ import {
   resolveClaudeAgentAcpAdapter,
 } from "../src/claude-backend";
 
+vi.mock("node:child_process", async original => ({
+  ...await original<typeof import("node:child_process")>(),
+  spawn: vi.fn(),
+}));
+
 describe("Claude adapter spawn", () => {
+  it("defaults artifacts on for chats without changing the environment for account usage", async () => {
+    let usageHasDefault: boolean | undefined;
+    const backend = new ClaudeBackend({ adapterPath: "adapter.js", readUsage: async (_, env) => {
+      usageHasDefault = env.CLAUDE_CODE_ARTIFACT !== undefined;
+      return {};
+    } });
+    const spec = backend.spawn({ cliPath: "claude", cwd: "/repo", env: {} });
+    expect(spec.env.CLAUDE_CODE_ARTIFACT === "1").toBe(true);
+    await backend.readSubscriptionUsage();
+    expect(usageHasDefault).toBe(false);
+  });
+
+  it("preserves explicit artifact settings including empty values and the disable switch", () => {
+    const backend = new ClaudeBackend({ adapterPath: "adapter.js" });
+    const cases: NodeJS.ProcessEnv[] = [
+      { CLAUDE_CODE_ARTIFACT: "0" }, { CLAUDE_CODE_ARTIFACT: "" },
+      { CLAUDE_CODE_DISABLE_ARTIFACT: "1" },
+      { CLAUDE_CODE_ARTIFACT: "1", CLAUDE_CODE_DISABLE_ARTIFACT: "1" },
+    ];
+    for (const settings of cases) {
+      const { env } = backend.spawn({ cliPath: "claude", cwd: "/repo", env: { ...settings } });
+      expect(env.CLAUDE_CODE_ARTIFACT === settings.CLAUDE_CODE_ARTIFACT).toBe(true);
+      expect(env.CLAUDE_CODE_DISABLE_ARTIFACT === settings.CLAUDE_CODE_DISABLE_ARTIFACT).toBe(true);
+    }
+  });
+
+  it("respects platform case rules for a copied host environment", () => {
+    const { env } = new ClaudeBackend({ adapterPath: "adapter.js" }).spawn({
+      cliPath: "claude", cwd: "/repo", env: { Claude_Code_Artifact: "0" },
+    });
+    expect(env.CLAUDE_CODE_ARTIFACT === undefined).toBe(process.platform === "win32");
+  });
+
+  it.each(["read", "build"] as const)("blocks inherited artifacts at the %s helper's process boundary", async mode => {
+    const stop = new Error("intercepted spawn");
+    const inherited = { CLAUDE_CODE_ARTIFACT: "1", CLAUDE_CODE_DISABLE_ARTIFACT: "0" };
+    const client = new AcpClient({
+      backend: new ClaudeBackend({ adapterPath: "adapter.js" }),
+      cliPath: "claude", cwd: "/repo", env: inherited, log: () => {},
+      headlessHelper: { mode, hideSession: () => {} },
+    });
+    vi.mocked(spawn).mockImplementationOnce(() => { throw stop; });
+    await expect(client.start()).rejects.toBe(stop);
+    const env = vi.mocked(spawn).mock.lastCall?.[2]?.env;
+    expect(env?.CLAUDE_CODE_ARTIFACT === undefined && env?.CLAUDE_CODE_DISABLE_ARTIFACT === "1").toBe(true);
+    expect(inherited.CLAUDE_CODE_ARTIFACT === "1" && inherited.CLAUDE_CODE_DISABLE_ARTIFACT === "0").toBe(true);
+  });
+
   it("runs Electron as Node and points the SDK at the user's Claude CLI", () => {
     const spec = new ClaudeBackend({ adapterPath: "adapter.js", nodePath: "electron.exe" }).spawn({
       cliPath: "claude.exe",

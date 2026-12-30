@@ -37,7 +37,7 @@ the message box, then **Settings**.
 To be sure an agent uses one skill, name it: "Use the code-review skill on my
 last commit." You can also type `/` in the message box and part of the name. In
 Claude the names start with the pack, such as `/ai-shipping:code-review`. In
-Codex they start with a dollar sign, such as `/$code-review`.
+Codex, typing `/` and picking a skill inserts a mention such as `$code-review`.
 
 ## What is in each pack
 

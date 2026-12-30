@@ -37,8 +37,8 @@ type ClaudeSdk = typeof import("@anthropic-ai/claude-agent-sdk");
 /** Ask Claude Code for every account window, without a prompt or a saved
  *  session: the prompt stream never yields, `persistSession: false` writes no
  *  transcript, and `settingSources: []` runs none of the user's hooks. The CLI
- *  is the one the conversation runs, with the same environment, so the login is
- *  the conversation's own. */
+ *  uses the conversation's executable and original host environment so it
+ *  reads the same account. */
 export async function readClaudeAccountUsage(sdk: ClaudeSdk, cliPath: string, env: NodeJS.ProcessEnv,
   timeoutMs = CLAUDE_USAGE_TIMEOUT_MS): Promise<unknown> {
   // One fixed folder, never removed: the CLI can still hold it when close()
@@ -668,6 +668,26 @@ export class ClaudeBackend implements AcpBackend {
       ? limit + CLAUDE_COMPACT_RESERVE : undefined;
     this.compactModelConfig = options.env.CLAUDE_MODEL_CONFIG;
     this.usageLaunch = { cliPath: options.cliPath, env: options.env };
+    // The SDK defaults artifacts off. Keep the opt-in local to the adapter,
+    // and prevent even an inherited opt-in from enabling publishing in helpers.
+    const env: NodeJS.ProcessEnv = {
+      ...options.env,
+      // Without the user's CLI the adapter looks for the SDK's optional
+      // native package, which we do not ship.
+      CLAUDE_CODE_EXECUTABLE: options.cliPath,
+      ELECTRON_RUN_AS_NODE: "1",
+    };
+    // A copy of process.env loses Windows' case-insensitive lookup.
+    const artifactKeys = Object.keys(env).filter(key => {
+      const name = process.platform === "win32" ? key.toUpperCase() : key;
+      return (name === "CLAUDE_CODE_ARTIFACT" || name === "CLAUDE_CODE_DISABLE_ARTIFACT") && env[key] !== undefined;
+    });
+    if (options.headlessHelper) {
+      for (const key of artifactKeys) delete env[key];
+      env.CLAUDE_CODE_DISABLE_ARTIFACT = "1";
+    } else if (!artifactKeys.length) {
+      env.CLAUDE_CODE_ARTIFACT = "1";
+    }
     const command = this.options.nodePath || process.execPath;
     const bridgeUrl = pathToFileURL(path.join(__dirname, "claude-async-task-bridge.mjs")).href;
     // Even a missing or unreadable preload must leave the adapter launchable.
@@ -682,13 +702,7 @@ export class ClaudeBackend implements AcpBackend {
       args: this.options.adapterPath || (process.env.NODE_ENV === "test" && process.env.GROK_TEST_CLAUDE_ACP_ADAPTER_PATH?.trim())
         ? [this.adapterPath()]
         : ["--import", preload, this.adapterPath()],
-      env: {
-        ...options.env,
-        // User's official Claude Code binary. Without this the adapter looks
-        // for the SDK's optional native package, which we do not ship.
-        CLAUDE_CODE_EXECUTABLE: options.cliPath,
-        ELECTRON_RUN_AS_NODE: "1",
-      },
+      env,
       shell: grokCliNeedsShell(command),
       ...(limit !== undefined && own ? { autoCompact: (window: number | undefined) => {
         if (!window || own.disabled) return null;

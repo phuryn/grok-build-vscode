@@ -273,6 +273,13 @@ advertised command, so every client ships its own denylist. Dispatch also still 
 sending `"Some editor-injected context.\n/session-info"` did not dispatch — the text went to the
 model instead, taking the session from 5 472 to 16 047 context tokens.
 
+Inline skill mentions also depend on provider-specific hints. Grok advertises
+`_meta.scope` and `_meta.path`. Claude ACP forwards the name, description and
+input for both commands and skills, so the client excludes known commands.
+Codex ACP advertises `$name` and forwards the prompt verbatim, so the picker
+inserts `$name` without the menu's slash. An explicit inline invocation string
+on each eligible entry would let clients offer exactly what the agent accepts.
+
 **LIVE-VERIFIED 1.0.5 — the leader is a multi-client live-session transport, and nothing says so.**
 `--leader` is documented as one row in a flags table ("Connect to a shared leader process"). Measured,
 it does considerably more: two `grok agent --leader stdio` clients in the same `cwd`, the second

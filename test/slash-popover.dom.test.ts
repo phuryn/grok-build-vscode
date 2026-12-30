@@ -171,6 +171,46 @@ function skillCmd(name: string, description?: string) {
 }
 
 describe("/ slash popover — skills anywhere, commands only at position 0 (#110)", () => {
+  it.each([false, true])("picks a Claude skill from today's host list (remote=%s)", remote => {
+    const h = bootWebview({ remote });
+    dispatch(h.window, { type: "session", sessionId: "s", provider: "claude" });
+    const commands = [
+      { name: "compact", description: "Compress work", input: null },
+      { name: "context", description: "Show context", input: null },
+      { name: "work-review", description: "Check changes", input: { hint: "files" } },
+      { name: "simplify", description: "Simplify code", input: null },
+    ];
+    loadCommands(h, commands);
+    const input = typeInComposer(h, "I'd also apply /work");
+    expect(slashPopover(h).hidden).toBe(false);
+    expect(slashNames(h)).toEqual(["/work-review"]);
+    slashPopover(h).querySelector<HTMLElement>(".slash-item")!.click();
+    expect(input.value).toBe("I'd also apply /work-review ");
+    expect(input.selectionStart).toBe(input.value.length);
+    expect(slashPopover(h).hidden).toBe(true);
+
+    typeInComposer(h, "please /");
+    expect(slashNames(h)).toEqual(["/work-review", "/simplify"]);
+    for (const text of ["please /compact", "\n/context", "foo/bar", "C:/x", "and/or", "see /usr/lo"]) {
+      typeInComposer(h, text);
+      expect(slashPopover(h).hidden).toBe(true);
+    }
+    typeInComposer(h, "/");
+    expect(slashNames(h)).toEqual(["/compact", "/context", "/work-review", "/simplify"]);
+  });
+
+  it("shows and inserts Codex skill mentions as $name on a linked page", () => {
+    const h = bootWebview({ remote: true });
+    dispatch(h.window, { type: "session", sessionId: "s", provider: "codex" });
+    loadCommands(h, [{ name: "review" }, { name: "$code-review" }]);
+    for (const prefix of ["use ", ""]) {
+      const input = typeInComposer(h, prefix + "/review");
+      expect(slashNames(h)).toEqual(prefix ? ["$code-review"] : ["/review", "$code-review"]);
+      slashPopover(h).querySelectorAll<HTMLElement>(".slash-item")[prefix ? 0 : 1].click();
+      expect(input.value).toBe(prefix + "$code-review ");
+    }
+  });
+
   const MIXED = [
     { name: "compact", description: "Compress conversation" },
     { name: "effort", description: "Set reasoning effort" },

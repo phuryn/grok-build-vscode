@@ -133,6 +133,7 @@ export interface BackendSpawnOptions {
   cwd: string;
   effort?: EffortLevel;
   env: NodeJS.ProcessEnv;
+  headlessHelper?: boolean;
   compactAt?: number;
   modelId?: string;
   modelWindow?: number;

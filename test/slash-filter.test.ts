@@ -6,8 +6,10 @@ import {
   getSlashQuery,
   HIDDEN_SLASH_COMMANDS,
   isAdvertisedSkill,
+  isInlineSkill,
   matchSlashCommand,
 } from "../src/slash-filter";
+import * as page from "../media/webview-helpers.js";
 
 describe("getSlashQuery", () => {
   it("returns null when there is no slash token", () => {
@@ -51,6 +53,39 @@ describe("isAdvertisedSkill", () => {
     expect(isAdvertisedSkill({ name: "broken", _meta: { scope: "local" } })).toBe(false);
     expect(isAdvertisedSkill({ name: "broken", _meta: { path: "/x/SKILL.md" } })).toBe(false);
     expect(isAdvertisedSkill({ name: "broken", _meta: { scope: "", path: "/x/SKILL.md" } })).toBe(false);
+  });
+});
+
+describe("inline skills on the host and page", () => {
+  it("recognizes Claude skills without treating bare names as DeepSeek skills", () => {
+    const skills = ["work", "team:work", "code-review", "dataviz", "loop", "simplify"];
+    const commands = ["compact", "context", "model", "usage", "extra-usage", "heapdump", "goal",
+      "reload-skills", "usage-credits", "mcp:server:prompt"];
+    for (const name of [...commands, ...skills]) {
+      expect(isInlineSkill({ name }, "claude")).toBe(skills.includes(name));
+      expect(page.isInlineSkill({ name }, "claude")).toBe(skills.includes(name));
+      expect(isAdvertisedSkill({ name })).toBe(false);
+    }
+  });
+
+  it("keeps the existing metadata rule for other providers", () => {
+    for (const provider of ["grok", "deepseek", "muse", "agy", "vibe"]) {
+      for (const cmd of [{ name: "work" }, { name: "vibe:skill-creator" }, { name: "$work" },
+        { name: "work", _meta: { "muse/skill": true } }, { name: "work", _meta: { scope: "user", path: "/skill" } }]) {
+        expect(isInlineSkill(cmd, provider)).toBe(isAdvertisedSkill(cmd));
+        expect(page.isInlineSkill(cmd, provider)).toBe(isAdvertisedSkill(cmd));
+      }
+    }
+  });
+
+  it("picks Codex's dollar-prefixed names verbatim and keeps the suffix and caret", () => {
+    for (const helpers of [page, { isInlineSkill, applySlashPick }]) {
+      expect(helpers.isInlineSkill({ name: "$work" }, "codex")).toBe(true);
+      expect(helpers.isInlineSkill({ name: "skills" }, "codex")).toBe(false);
+      expect(helpers.applySlashPick("try /wo!", 7, "$work", "codex")).toEqual({ text: "try $work !", caret: 10 });
+      expect(helpers.applySlashPick("/wo", 3, "$work", "codex")).toEqual({ text: "$work ", caret: 6 });
+      expect(helpers.applySlashPick("/sk", 3, "skills", "codex")).toEqual({ text: "/skills ", caret: 8 });
+    }
   });
 });
 

@@ -12,6 +12,7 @@ import { readFileSync } from "node:fs";
 import { bootWebview, dispatch, click } from "./webview-harness";
 import { normalizeCodexUpdate } from "../src/codex-backend";
 import { commandOutputForToolCall } from "../src/acp-dispatch";
+import { createMcpPrepareState, prepareMcpToolCall } from "../src/mcp-tool";
 
 const exec = (id: string, command: string, title?: string) => ({
   type: "toolCall",
@@ -1386,6 +1387,22 @@ describe("MCP tool details (host-normalized detailInput + commandOutput)", () =>
     expect(doc.querySelector(".tool-flat .tool-label")!.textContent).toBe("mcp.everything.echo");
     expect(doc.querySelector(".tool-cmd")!.textContent).toBe(mcpIn);
     expect(doc.querySelector(".tool-cmd-output")!.textContent).toBe("Echo: MCPSHAPE_9931");
+  });
+
+  it("names Claude artifact publishing and links the page in its MCP result on a phone", () => {
+    const { window, doc } = bootWebview({ remote: true });
+    const state = createMcpPrepareState();
+    const title = "mcp__claude-artifacts__publish_version";
+    const tool = { toolCallId: "publish", _meta: { claudeCode: { toolName: title } } };
+    const url = "https://example.test/artifacts/abc?version=2";
+    const start = prepareMcpToolCall({ ...tool, title, kind: "other", rawInput: { version: 2 } }, state);
+    const done = prepareMcpToolCall({ ...tool, status: "completed", rawOutput: [{ type: "text", text: "Published " + url }] }, state);
+    if (start.action !== "emit" || done.action !== "emit" || !done.commandOutput) throw new Error("Missing MCP result");
+    dispatch(window, { type: "toolCall", call: start.call });
+    dispatch(window, { type: "toolCallUpdate", call: done.call });
+    dispatch(window, { type: "commandOutput", ...done.commandOutput });
+    expect(doc.querySelector(".tool-item-label")?.textContent).toBe("Publish artifact version");
+    expect(doc.querySelector(".cmd-out a")?.getAttribute("href")).toBe(url);
   });
 
   it("Claude pending MCP renders the title with no empty IN, then fills IN when args arrive", () => {

@@ -649,6 +649,7 @@ export class AcpClient extends EventEmitter {
       cwd: this.opts.cwd,
       effort: this.opts.effort,
       env: this.opts.env ?? process.env,
+      headlessHelper: !!this.opts.headlessHelper,
       compactAt: this.opts.compactAt,
       modelId: this.opts.modelId,
       modelWindow: this.opts.modelWindow,

@@ -30,6 +30,31 @@ export function isAdvertisedSkill(cmd: SlashCmd | null | undefined): boolean {
   return typeof path === "string" && path.length > 0 && typeof scope === "string" && scope.length > 0;
 }
 
+// Keep in step with media/webview-helpers.js.
+// Claude ACP drops the CLI's builtin flag, which also covers bundled skills.
+// Exclude known commands and MCP prompts, leaving new and plugin skills visible.
+const CLAUDE_COMMANDS = new Set([
+  "add-dir", "agents", "artifacts", "auto-mode-setup", "autocompact", "clear", "color", "compact",
+  "config", "context", "cost", "design", "design-consent", "design-revoke", "doctor", "effort",
+  "exit", "export", "extra-usage", "fast", "feedback", "fork", "goal", "heapdump", "help", "hooks",
+  "import", "list-agents", "login", "logout", "mcp", "memory", "model", "output-style", "pause-memory",
+  "permissions", "plan", "plugin", "plugin-types", "recap", "reload-plugins", "reload-skills",
+  "rename", "resume", "rewind", "skill-doctor", "skills", "stats", "status", "stop", "tasks", "theme",
+  "ultrareview", "usage", "usage-credits", "version",
+]);
+
+export function isInlineSkill(cmd: SlashCmd, provider: string): boolean {
+  if (!cmd || typeof cmd.name !== "string" || !cmd.name) return false;
+  if (provider === "claude") return !CLAUDE_COMMANDS.has(cmd.name) && !cmd.name.startsWith("mcp:");
+  if (provider === "codex") return cmd.name.startsWith("$") && cmd.name.length > 1;
+  return isAdvertisedSkill(cmd);
+}
+
+// codex-acp passes text through verbatim, including a leading slash.
+export function slashPickToken(name: string, provider?: string): string {
+  return provider === "codex" && name.startsWith("$") ? name : "/" + name;
+}
+
 function isAsciiWhitespace(ch: string): boolean {
   return ch === " " || ch === "\t" || ch === "\n" || ch === "\r" || ch === "\f" || ch === "\v";
 }
@@ -107,11 +132,12 @@ export function filterCommands(commands: SlashCmd[], query: string): SlashCmd[] 
  */
 export const SLASH_TOKEN_RE = /\/(\S*)$/;
 
-/** Replace the partial `/q` token under the caret with `/<name> `. */
+/** Replace the partial `/q` with the provider's invocation and a space. */
 export function applySlashPick(
   text: string,
   caret: number,
   name: string,
+  provider?: string,
 ): { text: string; caret: number } {
   const before = text.slice(0, caret);
   const after = text.slice(caret);
@@ -120,7 +146,7 @@ export function applySlashPick(
   const m = before.match(SLASH_TOKEN_RE);
   if (!m) return { text, caret };
   const slashIndex = before.length - m[0].length;
-  const newBefore = before.slice(0, slashIndex) + `/${name} `;
+  const newBefore = before.slice(0, slashIndex) + slashPickToken(name, provider) + " ";
   return { text: newBefore + after, caret: newBefore.length };
 }
 

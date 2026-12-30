@@ -1149,6 +1149,31 @@
     return typeof path === "string" && path.length > 0 && typeof scope === "string" && scope.length > 0;
   }
 
+  // Keep in step with src/slash-filter.ts.
+  // Claude ACP drops the CLI's builtin flag, which also covers bundled skills.
+  // Exclude known commands and MCP prompts, leaving new and plugin skills visible.
+  const CLAUDE_COMMANDS = new Set([
+    "add-dir", "agents", "artifacts", "auto-mode-setup", "autocompact", "clear", "color", "compact",
+    "config", "context", "cost", "design", "design-consent", "design-revoke", "doctor", "effort",
+    "exit", "export", "extra-usage", "fast", "feedback", "fork", "goal", "heapdump", "help", "hooks",
+    "import", "list-agents", "login", "logout", "mcp", "memory", "model", "output-style", "pause-memory",
+    "permissions", "plan", "plugin", "plugin-types", "recap", "reload-plugins", "reload-skills",
+    "rename", "resume", "rewind", "skill-doctor", "skills", "stats", "status", "stop", "tasks", "theme",
+    "ultrareview", "usage", "usage-credits", "version",
+  ]);
+
+  function isInlineSkill(cmd, provider) {
+    if (!cmd || typeof cmd.name !== "string" || !cmd.name) return false;
+    if (provider === "claude") return !CLAUDE_COMMANDS.has(cmd.name) && !cmd.name.startsWith("mcp:");
+    if (provider === "codex") return cmd.name.startsWith("$") && cmd.name.length > 1;
+    return isAdvertisedSkill(cmd);
+  }
+
+  // codex-acp passes text through verbatim, including a leading slash.
+  function slashPickToken(name, provider) {
+    return provider === "codex" && name.startsWith("$") ? name : "/" + name;
+  }
+
   function isSlashBoundary(ch) {
     return ch === " " || ch === "\t" || ch === "\n" || ch === "\r" || ch === "\f" || ch === "\v";
   }
@@ -1167,7 +1192,7 @@
   }
 
   // KEEP IN STEP with src/slash-filter.ts applySlashPick.
-  function applySlashPick(text, caret, name) {
+  function applySlashPick(text, caret, name, provider) {
     const src = text == null ? "" : String(text);
     const pos = Math.max(0, Math.min(Number(caret) || 0, src.length));
     const before = src.slice(0, pos);
@@ -1177,7 +1202,7 @@
     const m = before.match(/\/(\S*)$/);
     if (!m) return { text: src, caret: pos };
     const slashIndex = before.length - m[0].length;
-    const newBefore = before.slice(0, slashIndex) + "/" + name + " ";
+    const newBefore = before.slice(0, slashIndex) + slashPickToken(name, provider) + " ";
     return { text: newBefore + after, caret: newBefore.length };
   }
 
@@ -3982,7 +4007,7 @@
   }
 
   const api = { chatSetupPreselection, WELCOME_TIPS, WELCOME_TIP_PROVIDER_ORDER, WELCOME_TIP_PROVIDER_LABELS, welcomeTipById, welcomeTipsFor, welcomeTipCopy,
-    welcomeTipTarget, splitWelcomeTipCopy, E2E_NOTICE_ID, isBeforeE2eNoticeExpiry, shouldShowE2eNotice, e2eNoticeCopy, addProjectMenuItems, addProjectFolderPreview, addProjectForm, parseCloneQuery, filterGithubRepos, githubRepoNameParts, formatWaitElapsed, FILE_EXTS, HOST_MESSAGE_TYPES, WEBVIEW_MESSAGE_TYPES, isKnownHostMessage, composerHasSendIntent, explicitVisibleChips, normalizeQueuedSends, queuedSendsText, queuedSendsChips, contextOverheadTokens, nextContextBreakdown, contextBreakdownIsCurrent, parseContextWindowSize, contextWindowShrinkRisk, createPendingOverlay, getMentionQuery, applyMentionPick, looksLikeFileRef, formatRelativeTime, modelPickerLabel, modelDisplayName, MIC_STATES, nextMicState, trailingSendPhrase, versionedSiblingUrl, buildQuestionAnswers, isFreeTextOptionLabel, afkPilotTool, isHelperReportPrompt, isSubagentToolCall, subagentCallIsActive, subagentCallConfirmsBackground, subagentIsRunning, subagentLabel, cleanSubagentOutput, parseSubagentTaskResult, shouldStickToBottom, stickThresholdPx, splitMath, stripUnsupportedTex, toolFailureText, isMediaGenToolCall, mediaGenZeroRetentionHint, TOOL_LABEL_MAX, middleElide, isAdvertisedSkill, getSlashQuery, applySlashPick, filterCommands, highlightQueryParts, appendHighlightedText, shellCommandText, isShellToolCall, shellToolPurpose, commandProgramLabel, commandTextPreview, MAX_COMMAND_OUTPUT_CHARS, capCommandOutput, extractToolResultOutput, commandOutputWasCancelled, commandOutputTruncationNote, diffLines, computeLineDiff, normalizeTurnEditPathKey, parseShellDeletePaths, aggregateTurnEdits, turnDiffSummaryTitle, parseAttachmentContext, parseSelectionBlocks, parseImageTags, orderPermissionOptions, defaultPermissionIndex, shouldFocusPermissionCard, isTypeThroughKey, isInterjectionText, stripInterjectionEnvelope, spokenTextFromMarkdown, isRelaySendRejection, panelReclampOnResizeAllowed, wireFullscreenSafeReclamp, distributeSidePanelWidths, chatZoomFactor, unzoomClientPx, exportSessionMarkdown, exportSessionFilename, isExportableSessionEvent, replayedUserBubbleVerdict, truncateExportEvents, flattenHistoryMessages, splitHistoryWindow, countHistoryReplayCounters, partitionHistoryCards, GITHUB_FINE_GRAINED_TOKEN_URL, fillFineGrainedTokenHint };
+    welcomeTipTarget, splitWelcomeTipCopy, E2E_NOTICE_ID, isBeforeE2eNoticeExpiry, shouldShowE2eNotice, e2eNoticeCopy, addProjectMenuItems, addProjectFolderPreview, addProjectForm, parseCloneQuery, filterGithubRepos, githubRepoNameParts, formatWaitElapsed, FILE_EXTS, HOST_MESSAGE_TYPES, WEBVIEW_MESSAGE_TYPES, isKnownHostMessage, composerHasSendIntent, explicitVisibleChips, normalizeQueuedSends, queuedSendsText, queuedSendsChips, contextOverheadTokens, nextContextBreakdown, contextBreakdownIsCurrent, parseContextWindowSize, contextWindowShrinkRisk, createPendingOverlay, getMentionQuery, applyMentionPick, looksLikeFileRef, formatRelativeTime, modelPickerLabel, modelDisplayName, MIC_STATES, nextMicState, trailingSendPhrase, versionedSiblingUrl, buildQuestionAnswers, isFreeTextOptionLabel, afkPilotTool, isHelperReportPrompt, isSubagentToolCall, subagentCallIsActive, subagentCallConfirmsBackground, subagentIsRunning, subagentLabel, cleanSubagentOutput, parseSubagentTaskResult, shouldStickToBottom, stickThresholdPx, splitMath, stripUnsupportedTex, toolFailureText, isMediaGenToolCall, mediaGenZeroRetentionHint, TOOL_LABEL_MAX, middleElide, isAdvertisedSkill, isInlineSkill, slashPickToken, getSlashQuery, applySlashPick, filterCommands, highlightQueryParts, appendHighlightedText, shellCommandText, isShellToolCall, shellToolPurpose, commandProgramLabel, commandTextPreview, MAX_COMMAND_OUTPUT_CHARS, capCommandOutput, extractToolResultOutput, commandOutputWasCancelled, commandOutputTruncationNote, diffLines, computeLineDiff, normalizeTurnEditPathKey, parseShellDeletePaths, aggregateTurnEdits, turnDiffSummaryTitle, parseAttachmentContext, parseSelectionBlocks, parseImageTags, orderPermissionOptions, defaultPermissionIndex, shouldFocusPermissionCard, isTypeThroughKey, isInterjectionText, stripInterjectionEnvelope, spokenTextFromMarkdown, isRelaySendRejection, panelReclampOnResizeAllowed, wireFullscreenSafeReclamp, distributeSidePanelWidths, chatZoomFactor, unzoomClientPx, exportSessionMarkdown, exportSessionFilename, isExportableSessionEvent, replayedUserBubbleVerdict, truncateExportEvents, flattenHistoryMessages, splitHistoryWindow, countHistoryReplayCounters, partitionHistoryCards, GITHUB_FINE_GRAINED_TOKEN_URL, fillFineGrainedTokenHint };
 
   // The remote page dispatches its own host messages with a source-less MessageEvent.
   function isPageHostMessage(event) {
