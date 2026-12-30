@@ -11,7 +11,7 @@
 ### Fixed
 
 - Codex chats reopen on the last turn’s model and effort, or on your newer choice. Before, a reopened chat could switch to the default model in your Codex settings.
-- Change a chat’s effort in one place and every open view of that chat shows it.
+- Change a chat’s effort between replies and every open view of that chat shows it.
 - **Changed files** marks deletions in mixed Codex patches with D and includes their removed lines. A final newline no longer adds a phantom line to a diff.
 
 ## 5.5.0 — 2026-12-29

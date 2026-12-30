@@ -288,6 +288,8 @@ try {
     assert.deepEqual(blank, [], `${where}: icons rendered with no size — ${JSON.stringify(blank)}`);
   };
   const assertBarIcons = async (where) => {
+    // Send shows a larger spinner until the agent has started.
+    await page.waitForFunction(() => !document.querySelector(".composer-toolbar .send.initializing"), null, { timeout: 30000 });
     const { bad, members, touch } = await page.evaluate(`(${BAR_ICONS})()`);
     assert.equal(touch, false, `${where}: desk Chromium reports (hover: none)`);
     assert.ok(members.length > 0, `${where}: bar-icon gate measured nothing`);
