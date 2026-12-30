@@ -25143,6 +25143,7 @@ ${fullText}`
         const d = document.createElement("div");
         d.className = "slash-desc";
         appendHighlightedText(d, cmd.description, q);
+        el.title = cmd.description;
         el.appendChild(d);
       }
       el.onclick = () => pickSlash(cmd);

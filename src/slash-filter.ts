@@ -116,19 +116,24 @@ export function getSlashQuery(text: string, caret: number): SlashQuery | null {
 export function filterCommands(commands: SlashCmd[], query: string): SlashCmd[] {
   const q = query.toLowerCase();
   if (!q) return commands;
-  // Name prefix, then mid-name, then description-only. Name hits always beat
-  // a description-only hit. Walk once so each tier keeps advertised order (#110).
+  // Name prefix, then the skill's own name after its pack ("app-stack:ui-design"),
+  // then a later word, then mid-word, then description-only. Walk once so each
+  // tier keeps advertised order (#110).
   // KEEP IN STEP with media/webview-helpers.js filterCommands.
   const prefix: SlashCmd[] = [];
+  const ownName: SlashCmd[] = [];
+  const word: SlashCmd[] = [];
   const substring: SlashCmd[] = [];
   const description: SlashCmd[] = [];
   for (const c of commands) {
-    const name = c.name.toLowerCase();
+    const name = c.name.toLowerCase().replace(/^\$/, "");
     if (name.startsWith(q)) prefix.push(c);
+    else if (name.includes(":" + q)) ownName.push(c);
+    else if (name.includes("-" + q) || name.includes("_" + q)) word.push(c);
     else if (name.includes(q)) substring.push(c);
     else if ((c.description || "").toLowerCase().includes(q)) description.push(c);
   }
-  return prefix.concat(substring, description);
+  return prefix.concat(ownName, word, substring, description);
 }
 
 /**

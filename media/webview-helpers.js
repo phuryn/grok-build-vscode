@@ -1214,23 +1214,28 @@
     return { text: newBefore + after, caret: newBefore.length };
   }
 
-  // KEEP IN STEP with src/slash-filter.ts filterCommands: name prefix, then
-  // mid-name, then description-only; advertised order inside each tier (#110).
+  // KEEP IN STEP with src/slash-filter.ts filterCommands: name prefix, the
+  // skill's own name after its pack, a later word, mid-word, then description-only;
+  // advertised order inside each tier (#110).
   function filterCommands(commands, query) {
     const list = Array.isArray(commands) ? commands : [];
     const q = String(query || "").toLowerCase();
     if (!q) return list;
     const prefix = [];
+    const ownName = [];
+    const word = [];
     const substring = [];
     const description = [];
     for (const c of list) {
       if (!c || typeof c.name !== "string") continue;
-      const name = c.name.toLowerCase();
+      const name = c.name.toLowerCase().replace(/^\$/, "");
       if (name.startsWith(q)) prefix.push(c);
+      else if (name.includes(":" + q)) ownName.push(c);
+      else if (name.includes("-" + q) || name.includes("_" + q)) word.push(c);
       else if (name.includes(q)) substring.push(c);
       else if (String(c.description || "").toLowerCase().includes(q)) description.push(c);
     }
-    return prefix.concat(substring, description);
+    return prefix.concat(ownName, word, substring, description);
   }
 
   // First case-insensitive run of `query` in `text`, as text parts. Never

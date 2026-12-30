@@ -6133,12 +6133,14 @@ textarea#input {
 .slash-popover {
   position: absolute;
   bottom: calc(100% + 4px);
-  left: var(--pad);
+  /* A page that insets the composer sets this once, so the far edge follows. */
+  --slash-inset: var(--pad);
+  left: var(--slash-inset);
   /* Hug the widest row instead of spanning the composer — on a wide desktop
      window an edge-to-edge box over three short rows read as broken. Narrow
      composers (phone) still get the full width via the min() cap. */
   width: max-content;
-  max-width: min(480px, calc(100% - var(--pad) * 2));
+  max-width: min(480px, calc(100% - var(--slash-inset) * 2));
   max-height: 200px;
   overflow-y: auto;
   background: var(--vscode-editorWidget-background);
@@ -6147,12 +6149,14 @@ textarea#input {
   box-shadow: 0 4px 8px var(--vscode-widget-shadow);
   z-index: 10;
 }
+/* One line per row. Skill descriptions are written for the agent and can run to a
+   thousand characters, so the row shows the start and the tooltip holds the rest. */
 .slash-item {
   padding: 6px 10px;
   cursor: pointer;
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: baseline;
+  gap: 8px;
   border-bottom: 1px solid var(--vscode-editorWidget-border);
 }
 .slash-item:last-child { border-bottom: none; }
@@ -6165,8 +6169,11 @@ textarea#input {
    the row is a menu item being read, not code being edited, and the owner
    noticed it as looking wrong before knowing why. The `@` mention rows below
    already use the UI font; this makes the two popovers agree. */
-.slash-name { font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
-.slash-desc { font-size: 11px; color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; }
+.slash-name, .slash-desc { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.slash-name { flex: 0 0 auto; max-width: 100%; font-size: 12px; font-weight: 600; }
+.slash-desc { flex: 1 1 0; font-size: 11px; color: var(--vscode-descriptionForeground); }
+body.la-touch .slash-popover:not(.mention-popover) { max-height: min(266px, 42dvh); }
+body.la-touch .slash-item { min-height: 44px; box-sizing: border-box; align-items: center; }
 /* The matched run inside a slash/skill row. Uses the house accent
    (--vscode-charts-blue, the same one the composer's voice and command tokens
    ride) rather than the editor's find-match yellow, which read as a different

@@ -119,6 +119,14 @@ describe("filterCommands", () => {
     expect(filterCommands(cmds, "")).toEqual(cmds);
   });
 
+  it("puts a skill's own name and whole words before a match inside a word", () => {
+    const list = ["built-in-browser", "my-ui", "app-stack:ui-design", "ui", "$ui-kit"].map(name => ({ name }));
+    for (const filter of [filterCommands, page.filterCommands]) {
+      expect(filter(list, "ui").map((c: { name: string }) => c.name))
+        .toEqual(["ui", "$ui-kit", "app-stack:ui-design", "my-ui", "built-in-browser"]);
+    }
+  });
+
   it("filters by prefix", () => {
     expect(filterCommands(cmds, "co").map((c) => c.name)).toEqual([
       "compact",
