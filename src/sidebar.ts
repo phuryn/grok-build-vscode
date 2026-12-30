@@ -813,6 +813,7 @@ interface SessionLoadReservation {
   token: symbol;
   ownerTabToken?: string;
   session?: Session;
+  started?: boolean;
   completion: Promise<void>;
   resolve: () => void;
   reject: (error: unknown) => void;
@@ -1352,8 +1353,8 @@ export class GrokSidebar {
   readonly gitRunGate = new GitRunGate();
   private readonly turnDiffBaselines = new Map<string, { root: string } & Partial<GitTurnBaseline>>();
   private readonly pendingTurnDiffCaptures = new WeakSet<object>();
-  /** Cold session/load claims the persisted id before ACP has emitted `session`. */
-  private readonly sessionLoadReservations = new Map<string, SessionLoadReservation>();
+  /** Cold opens and in-place restarts claim the id before ACP emits `session`. */
+  private sessionLoadReservations = new Map<string, SessionLoadReservation>();
   /** The newest local click on a conversation. A click waiting behind another
    *  view's load gives way to any later click (see reserveBehindInFlightLoad). */
   private localOpenSeq = 0;
@@ -15269,9 +15270,29 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       if (target.provider === "muse") await this.museCliChange;
       if (this.providerCliUpdate?.provider === target.provider) await this.providerCliUpdate.done;
       return this.runExclusiveSessionStart(target, async () => {
-        const client = await this.startSessionBody(resumeId, target, intent, clock, opts);
-        if (!client && !resumeId) this.postOtherAgentModels(target);
-        return client;
+        // In-place restarts clear activeSessionId until replay. Hold the same
+        // id lock as a cold open so other views and messages join that start.
+        // A different object might already have finished while we waited.
+        if (resumeId && [...this.pool].some(s => s !== target && s.client && s.activeSessionId === resumeId)) return undefined;
+        const claim = resumeId ? this.reserveSessionLoad(resumeId) : undefined;
+        if (resumeId) {
+          if (claim) this.bindSessionLoad(resumeId, claim.reservation, target);
+          // A second queued restart cannot borrow the first one's claim.
+          // Its owner could release it while the second start is running.
+          const reservation = this.sessionLoadReservations.get(resumeId);
+          if (reservation?.session !== target || reservation.started) return undefined;
+          reservation.started = true;
+        }
+        try {
+          const client = await this.startSessionBody(resumeId, target, intent, clock, opts);
+          if (!client && !resumeId) this.postOtherAgentModels(target);
+          return client;
+        } finally {
+          // A failed wake can clear the id before the first session event.
+          // Restore it before a viewer's next prompt gets past the start lock.
+          if (opts.backgroundMessage && !target.client && !target.deleted) target.activeSessionId ??= resumeId;
+          if (resumeId && claim) this.releaseSessionLoad(resumeId, claim.reservation);
+        }
       });
     });
   }
@@ -15312,7 +15333,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const resolveMs = clock.totalMs() - priorMs;
     let approveGateMs = 0;
     const emitStartError = (session: Session, text: string) => {
-      if (!opts.silent) this.emit(session, { type: "error", text, ...(resumeId ? { sessionId: resumeId } : {}) });
+      // A wake suppresses interactive setup, but an existing viewer needs
+      // the same load error they would see on a manual reopen.
+      if (!opts.silent || opts.backgroundMessage) this.emit(session, { type: "error", text, ...(resumeId ? { sessionId: resumeId } : {}) });
     };
     // Desktop with no open folder: empty rail is valid — do not spawn grok
     // against process.cwd(). Unlock the baked "Starting" welcome; returning
@@ -20422,6 +20445,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const failed = (reason: string): AgentToolReply => ({ text: reason, isError: true });
     const loadFailed = "Could not load the tagged chat. The message was not queued.";
     const disconnected = "The tagged chat's agent is not connected. The message was not queued.";
+    const turn = sender.turnToken;
+    const stopped = "The sending turn stopped or ended. The message was not queued.";
+    const otherWindow = "The tagged chat belongs to another window. The message was not queued.";
     const allowed = () => {
       const meta = this.continuationMeta(id);
       return (!this.cloudHostUpdate || this.cloudHostUpdate.admitting)
@@ -20431,6 +20457,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         && !!sender.activeSessionId && this.chatTargets.resolve(sender.activeSessionId, handle) === target;
     };
     if (!allowed()) return AGENT_MESSAGE_UNAVAILABLE;
+    if (!turn || turn.stopRequested) return failed(stopped);
+    if (this.isOtherWorktreeWindowSession(id)) return failed(otherWindow);
     if (!this.usableProviders().includes(provider)) return failed(disconnected);
 
     // Only the open is shared and timed. A late completion has no message
@@ -20457,28 +20485,33 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     }
 
     // No await from the last identity checks through the single inbox commit.
+    if (turn.stopRequested || sender.turnToken !== turn) return failed(stopped);
+    if (this.isOtherWorktreeWindowSession(id)) return failed(otherWindow);
     if (!allowed()) return AGENT_MESSAGE_UNAVAILABLE;
     const live = this.liveAgentSessions();
     if (!live.some(entry => entry.session === sender && entry.row.handle === from && !entry.readOnly)) return AGENT_MESSAGE_UNAVAILABLE;
     const recipient = live.find(({ session }) => session === ready && session.activeSessionId === id && session.provider === provider
       && pathsEqual(this.sessionCwd(session), cwd) && !session.replaying && !session.fromRoutine && session.hasHistory);
     if (!recipient) return failed(loadFailed);
+    if (recipient.readOnly) return failed("Could not restore the tagged chat's approval mode. The message was not queued.");
     return callAgentMessagingTool(live, sender, "send_message", { handle: recipient.row.handle, text },
       session => this.agentInboxChanged(session));
   }
 
   private async openChatMention({ id, cwd, provider }: ChatTarget): Promise<Session | "missing-folder" | undefined> {
     const claim = this.reserveSessionLoad(id);
-    if (!claim) {
-      // Join a desk or phone load, including its failure. Never retry a load
-      // just because another view released its reservation.
-      await this.sessionLoadReservations.get(id)?.completion;
-      return this.liveSessionById(id);
-    }
-    const { reservation } = claim;
     try {
-      if (!await fs.promises.stat(cwd).then(stat => stat.isDirectory(), () => false)) return "missing-folder";
+      // Join an existing load, including its failure. Never retry it.
+      if (!claim) await this.sessionLoadReservations.get(id)?.completion;
+      const meta = this.continuationMeta(id);
+      if (meta?.managedWorktreeId) {
+        if (!meta.worktreePath || !pathsEqual(cwd, meta.worktreePath)
+          || !await this.managedWorktrees.hasCheckout(meta.managedWorktreeId, meta.worktreePath).catch(() => false)) return "missing-folder";
+      } else if (!await fs.promises.stat(cwd).then(stat => stat.isDirectory(), () => false)) return "missing-folder";
+      if (this.isOtherWorktreeWindowSession(id)) return;
       if (!cwdIsAuthorized(cwd, this.authorizedSessionCwds(), pathsEqual)) return;
+      if (!claim) return this.liveSessionById(id);
+      const { reservation } = claim;
       const session = this.sessionForResume(id, cwd, provider);
       if (!session || session.deleted || session.provider !== provider || !pathsEqual(this.sessionCwd(session), cwd)) return;
       if (session.client || this.sessionStartTails?.has(session)) {
@@ -20489,14 +20522,15 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       try {
         const client = await this.resumeReservedSession(id, reservation, session, undefined, {
           silent: true, backgroundMessage: true,
-          canReplace: () => !session.deleted && session.activeSessionId === id && this.sessionLoadReservations.get(id) === reservation,
+          canReplace: () => !session.deleted && session.activeSessionId === id && this.sessionLoadReservations.get(id) === reservation
+            && !this.isOtherWorktreeWindowSession(id),
         });
         if (client && session.client === client) return session;
       } finally {
         if (!held && !session.client) this.pool.delete(session);
       }
     } finally {
-      this.releaseSessionLoad(id, reservation);
+      if (claim) this.releaseSessionLoad(id, claim.reservation);
     }
   }
 
@@ -20514,6 +20548,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       const session = current?.session;
       const meta = overrides[id];
       if (id === sender.activeSessionId || deleted.has(id) || meta?.continuedIn || isRoutineRun(meta) || session?.fromRoutine
+        || current?.readOnly || this.isOtherWorktreeWindowSession(id, overrides)
         || this.recentRemovedIds?.has(id) || entry?.kind === "subagent" || entry?.automated || this.automatedSessionCache?.get(id)
         || (session && (!session.agentMessages.canReceive || !session.hasHistory || this.isHelperSession(id)))) return;
       const cwd = session ? this.sessionCwd(session) : entry!.cwd;
@@ -20558,7 +20593,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         harness: providerDisplayName(session.provider),
         projectCwd: project?.cwd ?? cwd,
         projectLabel: project?.label,
-        readOnly: !!overrides[id]?.continuedIn,
+        // A failed Ask restore can leave Codex connected in a looser mode.
+        // Block every delivery route, including a live handle after the wake.
+        readOnly: !!overrides[id]?.continuedIn || (session.provider === "codex"
+          && !!overrides[id]?.codexAskApproval && session.client.currentModeId !== "askApproval"),
         turnToken: session.turnToken,
         waiting: session.status === "needs-you" || !!(
           agentAwaitsPermission(session) || session.pendingQuestions.size || session.pendingExitPlans.size),
@@ -28506,15 +28544,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     id: string,
     ownerTabToken?: string,
   ): { reservation: SessionLoadReservation; joined: boolean } | undefined {
-    const existing = this.sessionLoadReservations.get(id);
-    if (existing && existing.expiresAt > Date.now()) {
+    const existing = (this.sessionLoadReservations ??= new Map()).get(id);
+    if (existing && this.isSessionLoadReserved(id)) {
       return ownerTabToken && existing.ownerTabToken === ownerTabToken
         ? { reservation: existing, joined: true }
         : undefined;
-    }
-    if (existing) {
-      clearTimeout(existing.timer);
-      this.sessionLoadReservations.delete(id);
     }
     const token = Symbol(id);
     let resolve!: () => void;
@@ -28524,9 +28558,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       reject = rej;
     });
     void completion.catch(() => undefined);
+    const expiresAt = Date.now() + GrokSidebar.SESSION_LOAD_RESERVATION_TTL_MS;
     const timer = setTimeout(() => {
       const current = this.sessionLoadReservations.get(id);
-      if (current?.token === token) this.sessionLoadReservations.delete(id);
+      if (current?.token === token) this.isSessionLoadReserved(id);
     }, GrokSidebar.SESSION_LOAD_RESERVATION_TTL_MS);
     timer.unref?.();
     const reservation: SessionLoadReservation = {
@@ -28535,7 +28570,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       completion,
       resolve,
       reject,
-      expiresAt: Date.now() + GrokSidebar.SESSION_LOAD_RESERVATION_TTL_MS,
+      expiresAt,
       timer,
     };
     this.sessionLoadReservations.set(id, reservation);
@@ -28595,7 +28630,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   private isSessionLoadReserved(id: string): boolean {
     const current = this.sessionLoadReservations.get(id);
     if (!current) return false;
-    if (current.expiresAt > Date.now()) return true;
+    // The timeout can clear an abandoned claim, never a running start.
+    if (current.expiresAt > Date.now() || (current.session && this.sessionStartTails?.has(current.session))) return true;
     clearTimeout(current.timer);
     this.sessionLoadReservations.delete(id);
     return false;
@@ -29158,7 +29194,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       (session) => !!this.editorChatFor(session),
     ).map(candidate => ({
       ...candidate,
-      hasPendingMessage: candidate.session.agentMessages.hasApproved || candidate.session.priming
+      hasPendingMessage: candidate.session.agentMessages.hasMessages || candidate.session.priming
         || !!(candidate.session.activeSessionId && this.openingForMessage?.has(candidate.session.activeSessionId)),
       hasRunningBackgroundCommand: candidate.session.client?.hasRunningBackgroundCommand?.(),
       hasLiveDelegatedWork: this.keepsDelegatedWork(candidate.session),
@@ -30554,7 +30590,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       // progress. The queued operation calls the exclusive switch primitive
       // directly; calling switchLocalWorkspaceFolder here would wait on the
       // same queue and deadlock the resume transition.
-      const open = () => this.openSessionReserved(id, sessionCwd, clock);
+      const open = () => this.openSessionReserved(id, sessionCwd, clock, claim.reservation);
       if (this.host.canSwitchWorkspaceFolder && !workspaceSwitchHeld) {
         await this.localWorkspaceSwitchQueue.run(open);
       } else {
@@ -30679,7 +30715,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     await this.switchLocalWorkspaceFolderExclusive(target, { warnOnRefusal: false });
   }
 
-  private async openSessionReserved(id: string, sessionCwd?: string, clock?: OpenClock): Promise<void> {
+  private async openSessionReserved(id: string, sessionCwd?: string, clock?: OpenClock, reservation?: SessionLoadReservation): Promise<void> {
     if (await this.noticeMissingDesktopWorktree(id, this.focused)) return;
     if (await this.openManagedWorktreeWindow(id)) return;
     // A session held by a remote tab is not off-limits here: the desk JOINS it
@@ -30726,6 +30762,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         return;
       }
       this.focused = held;
+      if (reservation) this.bindSessionLoad(id, reservation, held);
       this.pool.add(this.focused);
       // It may still hold the file or selection that was open when it was left.
       this.refreshImplicitChip(true);
@@ -30748,6 +30785,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.postRepoCatalog();
       return;
     }
+    if (reservation) this.bindSessionLoad(id, reservation, this.focused);
     await this.followSessionWorkspace(this.focused);
     // Keep the provider binding even if the provider cannot start right now.
     this.focused.hasHistory = true;

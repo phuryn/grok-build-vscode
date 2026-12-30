@@ -58,6 +58,39 @@ it("waits for closed chats across a space and an empty first reply", () => {
   expect(h.posted.find(msg => msg.type === "send")?.text).toContain(handle);
 });
 
+it.each(["reordered", "dropped", "navigated then dropped"])("keeps Enter on the highlighted handle after history arrives (%s)", scenario => {
+  const h = bootWebview({ vscode: true });
+  dispatch(h.window, { type: "initialState", capabilities: { chatMentions: true } });
+  dispatch(h.window, { type: "session", sessionId: "lead", provider: "grok", models: [] });
+  dispatch(h.window, { type: "setBusy", value: false });
+  typeInComposer(h, "Ask @Rev");
+  const rows = Array.from({ length: 10 }, (_, i) => ({
+    title: "Review", project: String(i), harness: "Grok", handle: `11111111-1111-4111-8111-11111111111${i}`,
+  }));
+  const results = { type: "mentionResults", query: "Rev", chatQueryId: mentionQueries(h).at(-1)?.chatQueryId };
+  dispatch(h.window, { ...results, historyPending: true, chats: rows.slice(0, 2) });
+  const moved = scenario.startsWith("navigated");
+  if (moved) key(h, "ArrowDown");
+  const chats = rows.slice(2);
+  if (scenario === "reordered") chats[4] = rows[0];
+  dispatch(h.window, { ...results, chats });
+  expect(h.doc.querySelectorAll(".mention-item")).toHaveLength(8);
+  key(h, "Enter");
+  key(h, "Enter");
+  expect(h.posted.find(msg => msg.type === "send")?.text).toContain(rows[moved ? 1 : 0].handle);
+});
+
+it("keeps Enter on a highlighted file when history adds the first chat above it", () => {
+  const h = bootWebview({ vscode: true });
+  dispatch(h.window, { type: "initialState", capabilities: { chatMentions: true } });
+  typeInComposer(h, "Ask @Rev");
+  const results = { type: "mentionResults", query: "Rev", files: ["Review.md"] };
+  dispatch(h.window, { ...results, historyPending: true, chats: [] });
+  dispatch(h.window, { ...results, chats: [{ title: "Review", harness: "Grok", handle: "11111111-1111-4111-8111-111111111111" }] });
+  key(h, "Enter");
+  expect(h.posted.at(-1)).toMatchObject({ type: "addMentionFile", relPath: "Review.md" });
+});
+
 it("keeps the chosen chat when Enter follows removal of the trailing space", () => {
   const h = bootWebview({ vscode: true });
   dispatch(h.window, { type: "initialState", capabilities: { chatMentions: true } });

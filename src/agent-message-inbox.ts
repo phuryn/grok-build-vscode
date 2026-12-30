@@ -114,6 +114,10 @@ export class AgentMessageInbox {
     return this.approved.length > 0;
   }
 
+  get hasMessages(): boolean {
+    return this.pending.size > 0 || this.hasApproved;
+  }
+
   get canReceive(): boolean {
     return this.approved.length < AGENT_MESSAGE_INBOX_MAX;
   }

@@ -3,7 +3,7 @@
  * update must not paint "Failed to start …" on a brand-new empty session.
  * Auth still surfaces immediately; only the last of 3 plain attempts emits.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { RemoteClientState } from "../src/remote-client-state";
 import { beginTurn, endTurn, Session, sessionUiSnapshot } from "../src/session";
 import { makeExplicitChip } from "../src/chips";
@@ -1576,38 +1576,130 @@ describe("startSession bounded spawn retry", () => {
     expect(onboardings(sidebar)).toEqual([]);
   });
 
-  it.each(["grok", "codex", "claude", "muse"] as const)("reopens a tagged %s chat through startup without taking the draft", async provider => {
+  async function taggedChat(provider: Session["provider"] = "grok") {
     const cwd = await fs.mkdtemp(path.join(tmpdir(), "mention-start-"));
+    onTestFinished(() => fs.rm(cwd, { recursive: true, force: true }));
+    vi.stubEnv("GROK_HOME", cwd);
+    vi.stubEnv("CODEX_HOME", cwd);
+    vi.stubEnv("CLAUDE_CONFIG_DIR", cwd);
+    const sidebar = makeSidebar(cwd);
+    const sender = sidebar.focused;
+    sender.activeSessionId = "lead";
+    sender.client = { sessionId: "lead" };
+    sidebar.pool.add(sender);
+    const id = "tagged-history";
+    const recipient = Object.assign(new Session(), { cwd, activeSessionId: id, provider, hasHistory: true });
+    sidebar.pool.add(recipient);
+    Object.assign(sidebar, {
+      chatTargets: new ChatMentionTargets(), openingForMessage: new Map(),
+      sessionLoadReservations: new Map(),
+      agentSessionDirectory: new AgentSessionDirectory(), agentMessageCounts: new Map([[id, 2]]),
+      connectedProviders: () => [provider], usableProviders: () => [provider], providerConnectionState: { [provider]: true },
+      authorizedSessionCwds: () => [cwd], resolveLocalRepoTarget: () => undefined,
+    });
+    const handle = sidebar.chatTargets.suggest({ id, cwd, provider });
+    sidebar.chatTargets.authorize("lead", `@Saved<afk-chat-mention handle="${handle}" length="6"/>`);
+    beginTurn(sender);
+    const send = () => sidebar.agentMessaging().call(sender, "send_message", { handle, text: "Check" });
+    return { sidebar, sender, recipient, id, cwd, send };
+  }
+
+  it.each(["grok", "codex", "claude", "muse"] as const)("reopens a tagged %s chat through startup without taking the draft", async provider => {
+    const { sidebar, sender, recipient, id, send } = await taggedChat(provider);
+    const result = await send();
+    expect(result.text).toMatch(/^queued:/);
+    expect(recipient.client?.sessionId).toBe(id);
+    expect(recipient.agentMessages.consecutive).toBe(3);
+    expect(recipient.agentMessages.takeReady(false)?.text).toBe("Check");
+    expect(recipient.agentMessages.hasApproved).toBe(false);
+    expect(startControl.starts).toBe(1);
+    expect(sidebar.focused).toBe(sender);
+    expect(sidebar.restorePersistedDraft).not.toHaveBeenCalled();
+  });
+
+  it("joins a restart from a message, the desk and a phone while the active id is cleared", async () => {
+    const { sidebar, recipient, id, cwd, send } = await taggedChat();
+    Object.assign(sidebar, {
+      noticeMissingDesktopWorktree: async () => false, openManagedWorktreeWindow: async () => false,
+      followSessionWorkspace: vi.fn(), focusSession: (session: Session) => { sidebar.focused = session; },
+      sessionCwdsForRepo: () => [cwd], remoteTargetableCwd: () => true, firstBootScanCompleted: true,
+      parkRemoteSession: vi.fn(), dropRemoteVoice: vi.fn(), sweepEmptySessions: vi.fn(), postLocal: vi.fn(),
+      focusRemoteSession: (client: string, session: Session) => sidebar.remoteClients.setActive(client, session),
+    });
+    sidebar.remoteClients.ready("phone");
+    sidebar.remoteClients.select("phone", cwd);
+    let release!: () => void;
+    startControl.startWait = new Promise<void>(resolve => { release = resolve; });
+    const restart = sidebar.ensureClient(recipient);
+    await vi.waitFor(() => expect(!!recipient.client && recipient.priming && !recipient.activeSessionId).toBe(true));
+    // Even an expired claim must not admit another writer during a start.
+    sidebar.sessionLoadReservations.get(id).expiresAt = 0;
+    const message = send();
+    const desk = sidebar.openSession(id, cwd);
+    const phone = sidebar.openRemoteSession("phone", id, cwd, false, true);
+    expect(recipient.agentMessages.hasMessages).toBe(false);
+    release();
+    const [client, reply] = await Promise.all([restart, message, desk, phone]);
+    expect(startControl.starts).toBe(1);
+    expect(client?.sessionId).toBe(id);
+    expect(reply.text).toMatch(/^queued:/);
+    expect(recipient.agentMessages.takeReady(false)?.text).toBe("Check");
+    expect(recipient.agentMessages.hasMessages).toBe(false);
+    expect(sidebar.focused === recipient && sidebar.remoteClients.active("phone") === recipient).toBe(true);
+    expect(sidebar.sessionLoadReservations.size).toBe(0);
+  });
+
+  it("shows a failed wake to the current viewer and keeps the id for the next prompt", async () => {
+    const { sidebar, recipient, id, send } = await taggedChat();
+    sidebar.focused = recipient;
+    startControl.loadFailuresRemaining = 1;
+    expect((await send()).text).toContain("not queued");
+    expect(startErrors(sidebar)).toMatchObject([{ sessionId: id }]);
+    expect(recipient.activeSessionId).toBe(id);
+    expect(recipient.agentMessages.hasMessages).toBe(false);
+    expect((await sidebar.ensureClient(recipient))?.sessionId).toBe(id);
+    expect(startControl.starts).toBe(2);
+  });
+
+  it("refuses a delayed restart on another object once a wake owns the live id", async () => {
+    const { sidebar, id, cwd, send } = await taggedChat();
+    const stale = Object.assign(new Session(), { activeSessionId: id, cwd, hasHistory: true });
+    expect((await send()).text).toMatch(/^queued:/);
+    expect(!!(await sidebar.ensureClient(stale))).toBe(false);
+    expect(startControl.starts).toBe(1);
+  });
+
+  it("does not lend a view's reservation to a second restart on the same object", async () => {
+    const { sidebar, recipient, id } = await taggedChat();
+    const { reservation } = sidebar.reserveSessionLoad(id);
     try {
-      vi.stubEnv("GROK_HOME", cwd);
-      vi.stubEnv("CODEX_HOME", cwd);
-      vi.stubEnv("CLAUDE_CONFIG_DIR", cwd);
-      const sidebar = makeSidebar(cwd);
-      const sender = sidebar.focused;
-      sender.activeSessionId = "lead";
-      sender.client = { sessionId: "lead" };
-      sidebar.pool.add(sender);
-      const id = "tagged-history";
-      const recipient = Object.assign(new Session(), { cwd, activeSessionId: id, provider, hasHistory: true });
-      sidebar.pool.add(recipient);
-      Object.assign(sidebar, {
-        chatTargets: new ChatMentionTargets(), sessionLoadReservations: new Map(), openingForMessage: new Map(),
-        agentSessionDirectory: new AgentSessionDirectory(), agentMessageCounts: new Map([[id, 2]]),
-        connectedProviders: () => [provider], usableProviders: () => [provider], providerConnectionState: { [provider]: true },
-        authorizedSessionCwds: () => [cwd], resolveLocalRepoTarget: () => undefined,
-      });
-      const handle = sidebar.chatTargets.suggest({ id, cwd, provider });
-      sidebar.chatTargets.authorize("lead", `@Saved<afk-chat-mention handle="${handle}" length="6"/>`);
-      const result = await sidebar.agentMessaging().call(sender, "send_message", { handle, text: "Check" });
-      expect(result.text).toMatch(/^queued:/);
-      expect(recipient.client?.sessionId).toBe(id);
-      expect(recipient.agentMessages.consecutive).toBe(3);
-      expect(recipient.agentMessages.takeReady(false)?.text).toBe("Check");
-      expect(recipient.agentMessages.hasApproved).toBe(false);
+      const client = await sidebar.resumeReservedSession(id, reservation, recipient);
+      expect(client?.sessionId).toBe(id);
+      const extra = await sidebar.startSession(id, recipient, "replace");
+      expect(!!extra).toBe(false);
+      expect(recipient.client === client).toBe(true);
       expect(startControl.starts).toBe(1);
-      expect(sidebar.focused).toBe(sender);
-      expect(sidebar.restorePersistedDraft).not.toHaveBeenCalled();
-    } finally { await fs.rm(cwd, { recursive: true, force: true }); }
+    } finally { sidebar.releaseSessionLoad(id, reservation); }
+  });
+
+  it("refuses both the tag and a live handle when Codex stays in a looser mode", async () => {
+    const { sidebar, sender, recipient, id, send } = await taggedChat("codex");
+    await sidebar.state.update("grok.sessionMeta", { [id]: { provider: "codex", codexAskApproval: true } });
+    let release!: () => void;
+    startControl.startWait = new Promise<void>(resolve => { release = resolve; });
+    const message = send();
+    await vi.waitFor(() => expect(!!recipient.client).toBe(true));
+    recipient.client!.currentModeId = "agent";
+    const mode = vi.spyOn(recipient.client!, "setMode").mockRejectedValue(new Error("refused"));
+    release();
+    expect((await message).text).toContain("approval mode. The message was not queued.");
+    expect(mode).toHaveBeenCalledWith("askApproval");
+    const { row } = sidebar.liveAgentSessions().find((entry: any) => entry.session === recipient);
+    const retry = await sidebar.agentMessaging().call(sender, "send_message", { handle: row.handle, text: "Check" });
+    expect(retry.isError).toBe(true);
+    expect(recipient.agentMessages.hasMessages).toBe(false);
+    recipient.client!.currentModeId = "askApproval";
+    expect((await send()).text).toMatch(/^queued:/);
   });
 
   it("does not retry a plain failure once resume replay has begun", async () => {

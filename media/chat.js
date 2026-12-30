@@ -707,7 +707,6 @@
   let mentionQueryId = 0;
   let mentionPendingUntil = 0;
   let mentionAnchor = -1;
-  let mentionNavigated = false;
   let mentionEdit;
   const gearPopover = $("gear-popover");
   const gearHome = gearPopover.parentElement;
@@ -25304,7 +25303,6 @@ ${fullText}`
     }
     if (q === null) { hideMention(); return; }
     if (q === state.mentionQuery && anchor === mentionAnchor) return;
-    mentionNavigated = false;
     mentionPopover.hidden = true;
     input.removeAttribute("aria-activedescendant");
     mentionPendingUntil = Date.now() + 1500;
@@ -29910,16 +29908,22 @@ ${fullText}`
         if (!mentionPopover || state.mentionQuery === null || msg.query !== state.mentionQuery
             || (msg.chatQueryId !== undefined && msg.chatQueryId !== mentionQueryId)) break;
         if (!msg.historyPending || msg.chats?.length) mentionPendingUntil = 0;
-        const active = state.mentionFiles[state.mentionActive];
-        state.mentionFiles = [...(chatMentions && Array.isArray(msg.chats) ? msg.chats : []), ...(msg.files || [])];
+        const active = mentionPopover.hidden ? undefined : state.mentionFiles[state.mentionActive];
+        const chats = chatMentions && Array.isArray(msg.chats) ? [...msg.chats] : [];
+        // Enter already targets the highlighted chat, even before an arrow
+        // key. Keep it when history pushes it out of the newest eight.
+        if (active?.handle && !chats.some(row => row.handle === active.handle)) {
+          if (chats.length >= 8) chats.pop();
+          chats.push(active);
+        }
+        state.mentionFiles = [...chats, ...(msg.files || [])];
         if (!state.mentionFiles.length) {
           // Keep the query: the token is still active, so more typing (or a
           // backspace) re-queries — only the empty row-list hides.
           mentionPopover.hidden = true;
           break;
         }
-        const sameRow = mentionNavigated
-          ? state.mentionFiles.findIndex(row => row === active || (row?.handle && row.handle === active?.handle)) : -1;
+        const sameRow = state.mentionFiles.findIndex(row => row === active || (row?.handle && row.handle === active?.handle));
         state.mentionActive = Math.max(0, sameRow);
         mentionPopover.hidden = false;
         renderMention();
@@ -33326,13 +33330,11 @@ ${fullText}`
     if (mentionPopover && !mentionPopover.hidden && state.mentionFiles.length) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
-        mentionNavigated = true;
         state.mentionActive = (state.mentionActive + 1) % state.mentionFiles.length;
         renderMention(); return;
       }
       if (e.key === "ArrowUp") {
         e.preventDefault();
-        mentionNavigated = true;
         state.mentionActive = (state.mentionActive - 1 + state.mentionFiles.length) % state.mentionFiles.length;
         renderMention(); return;
       }

@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 import { GrokSidebar } from "../src/sidebar";
-import { Session } from "../src/session";
+import { beginTurn, endTurn, Session } from "../src/session";
 import { RemoteClientState } from "../src/remote-client-state";
 import { AgentSessionDirectory } from "../src/agent-session-directory";
 import { ChatMentionTargets, type ChatMentionRow } from "../src/chat-mentions";
@@ -38,6 +38,7 @@ function fixture() {
     client: { sessionId: id, hasAgentMessaging: true, dispose: vi.fn(), setHumanWaitActive: vi.fn() },
   });
   const lead = live("lead", "Sender");
+  beginTurn(lead);
   const phone = live("phone", "Phone");
   const remoteClients = new RemoteClientState<Session>(cwd);
   remoteClients.ready("mobile");
@@ -205,6 +206,46 @@ it("a desk click during a wake joins its client", async () => {
   expect(sidebar.startSession).toHaveBeenCalledTimes(1);
 });
 
+it.each(["stop", "ended", "replaced"])("does not deliver after the sending turn changes during load (%s)", async reason => {
+  const { sidebar, pick, call, lead, started, load, id } = fixture();
+  const send = call(await pick());
+  await started.wait;
+  const turn = lead.turnToken!;
+  if (reason === "stop") turn.stopRequested = true;
+  else {
+    endTurn(lead, turn);
+    if (reason === "replaced") beginTurn(lead);
+  }
+  load.release();
+  expect((await send).text).toContain("not queued");
+  expect(sidebar.liveSessionById(id).agentMessages.hasMessages).toBe(false);
+  expect(sidebar.runPreparedPrompt).not.toHaveBeenCalled();
+});
+
+it("omits another window's managed chat and refuses a pick made before the move", async () => {
+  const { sidebar, meta, id, cwd, pick, query, call, live } = fixture();
+  const handle = await pick();
+  sidebar.host.openWorktreeWindow = vi.fn();
+  sidebar.workspaceRoot = () => path.dirname(cwd);
+  meta[id] = { managedWorktreeId: "tree", worktreePath: cwd, managedWorktreeProject: path.dirname(cwd) };
+  expect(await query("Checkout")).toEqual([]);
+  expect((await call(handle)).text).toContain("another window");
+  sidebar.pool.add(live(id, "Checkout totals"));
+  expect(await query("Checkout")).toEqual([]);
+  expect(sidebar.host.openWorktreeWindow).not.toHaveBeenCalled();
+  expect(sidebar.startSession).not.toHaveBeenCalled();
+});
+
+it("rejects a replaced managed checkout even when the directory still exists", async () => {
+  const { sidebar, meta, id, cwd, pick, call } = fixture();
+  const handle = await pick();
+  meta[id] = { managedWorktreeId: "tree", worktreePath: cwd, managedWorktreeProject: path.dirname(cwd) };
+  sidebar.managedWorktrees = { hasCheckout: vi.fn(async () => false) };
+  expect((await call(handle)).text).toContain("folder is missing");
+  expect(sidebar.managedWorktrees.hasCheckout).toHaveBeenCalledWith("tree", cwd);
+  expect(sidebar.startSession).not.toHaveBeenCalled();
+});
+
 it("keeps the opening recipient in a full pool even when every other chat is busy", async () => {
   const { sidebar, pick, call, live, load, phone } = fixture();
   phone.status = "working";
@@ -263,6 +304,15 @@ it("keeps a live pick through reaping, including the three-message stop", async 
   expect((await call(handle)).text).toContain("waiting for approval");
   expect(sidebar.runPreparedPrompt).toHaveBeenCalledTimes(3);
   expect(sidebar.startSession).toHaveBeenCalledTimes(1);
+  const reopened = sidebar.liveSessionById(id);
+  reopened.lastActiveAt = 1;
+  sidebar.reapPool();
+  expect(sidebar.pool.has(reopened)).toBe(true);
+  const [card] = reopened.agentMessages.snapshot();
+  expect(card.text).toBe("check");
+  reopened.agentMessages.dismiss(card.id);
+  sidebar.reapPool();
+  expect(sidebar.pool.has(reopened)).toBe(false);
 });
 
 it.each(["failed", "wrong id", "sender replaced", "revoked"])("fails closed after a load with %s", async reason => {

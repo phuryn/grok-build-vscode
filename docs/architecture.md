@@ -949,8 +949,11 @@ summaries and adapter listings across keystrokes, with no age cutoff. The
 picker ranks open and closed local chats together by activity and shows up
 to eight title matches above files. A bare `@` takes the newest eight. Live
 peer matches fill remaining places. The picker skips the current chat, empty,
-deleted and read-only chats, helpers, automated runs and unauthorized folders.
-Desk and phone use the same replies. `historyPending` keeps Enter from sending
+deleted and read-only chats, helpers, automated runs, unauthorized folders
+and managed worktrees that belong in another VS Code window. Desk and phone
+use the same replies. Later replies for the same query preserve the highlighted
+handle, including the default selection. If it falls outside the newest eight,
+it keeps the last place. `historyPending` keeps Enter from sending
 after an empty first reply, within the existing 1.5-second limit.
 
 `ChatMentionTargets` gives each local destination a random picker handle
@@ -962,10 +965,15 @@ deletion or host restart. Directory and reply handles remain live-only.
 
 On `send_message`, `openChatMention` joins an existing load or takes the same
 reservation as a view. It uses the editor's resume path without attaching a
-view, changing projects or restoring a draft. Concurrent sends share only the
-open. Each waits up to 20 seconds, then either fails without leaving work
-behind or rechecks the sender, authorization and exact ready client before one
-ordinary inbox delivery. A late open cannot deliver a timed-out message. If
+view, changing projects or restoring a draft. The host checks a managed
+checkout with `hasCheckout` and refuses a handoff to another window. If a
+wake fails, existing viewers see the load error and keep the conversation ID
+for their next prompt. Concurrent sends share only the open. Each waits up
+to 20 seconds and rechecks the original sender turn, authorization and exact
+ready client before one ordinary inbox delivery. A stopped or finished turn
+cannot deliver after the wait. A Codex chat saved with Ask must have that
+preset active to receive a message, even through a live handle. A late open
+cannot deliver a timed-out message. If
 confirmation is lost after dispatch, the tool reports **delivery unknown**
 and tells the sender to avoid sending again.
 
@@ -1156,7 +1164,7 @@ focused sidebar session, an open editor chat, a `working`/`needs-you` session,
 or a session with a running background command, workflow or observed background
 subagent (the same evidence the remote replay carries; killing the process would
 end that work). It also protects a session during startup and while a message
-is opening it or queued to run. The cap can be exceeded when
+is opening it, queued to run or waiting on a **Run message** card. The cap can be exceeded when
 every spare session has work. Reaping stops the process. Unseen results and
 errors remain marked until someone opens the chat.
 
@@ -1685,9 +1693,11 @@ is replying, Delete stops its writer, closes an editor chat or desktop split pan
 showing it, and moves the main view and linked tabs showing it to fresh sessions
 before the CLI delete finishes. A failed delete leaves the stopped
 conversation in history and reports the failure once to the requester.
-Cold `session/load` also reserves its Grok session id synchronously, before ACP can clear
-and later repopulate `Session.activeSessionId`; local/remote resume, delete, and Clear all
-all consult that bounded reservation. A same-token replacement joins the reservation's
+Cold opens and in-place restarts reserve the session ID before ACP can clear
+and later repopulate `Session.activeSessionId`. Local and remote opens, tagged
+messages, Delete and Clear all consult that reservation. Each reservation
+admits one start and cannot expire while the bound session is starting.
+A same-token replacement joins the reservation's
 in-flight operation, keeps the pending id authoritative in snapshots, and receives
 completion through whichever relay client currently owns the bound `Session`. A user's
 click from any other view (a desk click, or a tab's explicit claim) waits for the
