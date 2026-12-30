@@ -114,7 +114,8 @@ export function getSlashQuery(text: string, caret: number): SlashQuery | null {
 }
 
 export function filterCommands(commands: SlashCmd[], query: string): SlashCmd[] {
-  const q = query.toLowerCase();
+  // Codex names start with "$"; it counts neither in the name nor in the query.
+  const q = query.toLowerCase().replace(/^\$/, "");
   if (!q) return commands;
   // Name prefix, then the skill's own name after its pack ("app-stack:ui-design"),
   // then a later word, then mid-word, then description-only. Walk once so each

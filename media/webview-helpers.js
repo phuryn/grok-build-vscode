@@ -1219,7 +1219,8 @@
   // advertised order inside each tier (#110).
   function filterCommands(commands, query) {
     const list = Array.isArray(commands) ? commands : [];
-    const q = String(query || "").toLowerCase();
+    // Codex names start with "$"; it counts neither in the name nor in the query.
+    const q = String(query || "").toLowerCase().replace(/^\$/, "");
     if (!q) return list;
     const prefix = [];
     const ownName = [];

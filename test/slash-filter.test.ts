@@ -124,6 +124,7 @@ describe("filterCommands", () => {
     for (const filter of [filterCommands, page.filterCommands]) {
       expect(filter(list, "ui").map((c: { name: string }) => c.name))
         .toEqual(["ui", "$ui-kit", "app-stack:ui-design", "my-ui", "built-in-browser"]);
+      expect(filter([{ name: "$code-review" }], "$code")).toHaveLength(1);
     }
   });
 
