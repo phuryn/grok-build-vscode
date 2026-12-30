@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 5.6.0 — 2026-12-30
+
+**The chat list tells you which chats need you.**
 
 ### Added
 
