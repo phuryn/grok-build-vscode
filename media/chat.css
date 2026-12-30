@@ -3769,7 +3769,7 @@ button.workflow-step:focus-visible { outline: 1px solid var(--vscode-focusBorder
 .workflow-pin-run .delegation-kind { grid-column: 2; grid-row: 2; font-size: 0; }
 .workflow-pin-run .delegation-kind::after {
   content: attr(data-agent);
-  font-size: calc(var(--vscode-font-size, 13px) * .92);
+  font-size: .92rem; /* the root follows the host, or the browser's own size on a phone */
   font-weight: 400;
 }
 .workflow-pin-run .delegation-name { grid-column: 2 / 4; grid-row: 1; }
