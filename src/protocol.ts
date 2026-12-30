@@ -1220,10 +1220,11 @@ export type HostMsg =
   | { type: "uiConfirmRequest"; id: string; title: string; body?: string; confirmLabel: string; danger?: boolean }
   | { type: "uiConfirmResolved"; requestId: string }
   | { type: "vibeRewindPreview"; sessionId: string; userBubbleIndex: number; totalUserBubbles: number; text: string; edit: boolean; messageId: string; paths: string[] }
-  // nextOffset = the index offset the next load-more should request — ids CONSUMED
-  // from the on-disk index, not entries shown (hidden subagent sessions occupy
-  // slots without producing rows).
-  | { type: "sessions"; entries: SessionListEntry[]; activeId?: string | null; dots: Record<string, Dot>; offset: number; total: number; hasMore: boolean; nextOffset: number; providerCursor?: { grokOffset: number; codexHighWater?: { updatedAt: number; id: string } }; query: string }
+  // Use nextOffset with providerCursor as returned. Grok-only offsets count
+  // disk slots, including hidden rows. Total counts confirmed visible rows
+  // and can grow as pages load. historyPending confirms identity while the
+  // remote snapshot waits for its first page.
+  | { type: "sessions"; historyPending?: true; entries: SessionListEntry[]; activeId?: string | null; dots: Record<string, Dot>; offset: number; total: number; hasMore: boolean; nextOffset: number; providerCursor?: { grokOffset: number; codexHighWater?: { updatedAt: number; id: string } }; query: string }
   /** A known conversation was removed. Drop it from every catalog view without
    *  changing the client's active conversation or requesting a fresh list. */
   | { type: "sessionRemoved"; id: string; cwd: string }

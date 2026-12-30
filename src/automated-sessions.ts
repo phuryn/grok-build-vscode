@@ -3,12 +3,12 @@
  * a headless Grok run (`session_kind: "headless"`, read where the summary is
  * already parsed -- see `buildEntry`), `codex exec` (`originator: "codex_exec"`
  * on the rollout's first `session_meta` line), and a Claude Code SDK script
- * (`entrypoint: "sdk-cli"` on the transcript's first records). Recent leaves
- * them out.
+ * (`entrypoint: "sdk-cli"` on the transcript's first records). The host uses
+ * these markers in Recent, Projects and History.
  *
  * Neither adapter's `session/list` carries these, so they are read from the
- * CLI's own files -- for the handful of conversations Recent considers, never
- * a whole history, and only the first few kilobytes of one file each. Pure
+ * CLI's own files -- only for candidates for display, and only
+ * the first few kilobytes of one file each. Pure
  * apart from the injected reader; a file that cannot be read means "not
  * marked", never "automated".
  */

@@ -92,7 +92,7 @@ describe("multi-provider review regressions", () => {
     });
   });
 
-  it("exact-sorts the loaded Grok window before combined-provider merging", () => {
+  it("exact-sorts the loaded Grok window before combined-provider merging", async () => {
     const grokHome = fs.mkdtempSync(path.join(os.tmpdir(), "grok-combined-order-"));
     const cwd = path.join(grokHome, "repo");
     const catalog = sessionsDirFor(grokHome, cwd);
@@ -128,7 +128,7 @@ describe("multi-provider review regressions", () => {
         numMessages: 1,
       })));
 
-      const result = instance.buildGrokSessionsList(
+      const result = await instance.buildGrokSessionsList(
         cwd,
         { offset: 0, limit: 2 },
         null,

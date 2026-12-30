@@ -1407,8 +1407,8 @@ newest-first), built from two pure primitives in
   before a transcript exists. We sort by mtime
   *because the id is a UUIDv7 whose timestamp is creation, not last activity* — an
   id-sort would order by when the session was first opened, which is wrong.
-- `readSessionEntries` reads + parses `summary.json` for **exactly the visible page's
-  ids** and applies name overrides. A row's `cwd` is the project it is listed under,
+- `readSessionEntries` parses legacy `summary.json` files as the page fills,
+  including hidden slots and one visible successor, and applies name overrides. A row's `cwd` is the project it is listed under,
   never the `info.cwd` inside `summary.json`: the CLI can record another spelling of
   the folder there, and the remote gate refuses a whole `sessions` list when one row's
   cwd is not an authorized project path (#224). Resuming is the other way round:
@@ -1432,16 +1432,22 @@ resolved path on the host (case-insensitive on Windows). Per-project cache and
 refresh keys use the same `normalizeWorkspaceFsPath` machinery, so adapter cwd
 casing drift cannot create a second cache bucket on Windows. Codex, Claude and Muse rows keep a
 host-owned activity clock after first discovery: opening never advances it, send
-advances it optimistically, and turn end reasserts/rechecks the provider lists. Each provider cache holds its complete adapter listing. `provider-ui.ts` treats Grok pagination as a black box: each mixed
-request consumes exactly one ordinary Grok page (including hidden-row slot
-consumption and its within-page exact sort), then merges every not-yet-emitted
-adapter row at-or-newer than that page's oldest visible Grok timestamp. Once Grok is
-exhausted, the adapter suffix continues in pages bounded by the requested `limit`.
-The wire cursor carries Grok's untouched
-`nextOffset` plus an adapter `{updatedAt,id}` high-water mark (the legacy `codexHighWater` field); there is no combined
-slot arithmetic or look-ahead. Only search may warm the full Grok catalog. Both
-fresh and paged final merges collapse rows by globally
-unique session id; provider, cwd, and display name are never identity keys. Cold Codex rows in
+advances it optimistically, and turn end reasserts/rechecks the provider lists. Each provider cache holds its complete adapter listing.
+Projects and History use the same markers as Recent. Grok records
+`session_kind: "headless"` in the summary. Claude Code's `sdk-cli` entrypoint and
+Codex's `codex_exec` originator come from bounded transcript headers.
+`scanHumanRecentRows` shares `automatedSessionCache` across the lists.
+Projects and History keep pinned, open and custom-named runs. Recent still
+excludes marked runs and routines, including pins. A missing marker leaves the
+chat visible. An indexed legacy Grok chat with an unreadable summary uses its
+id, activity time and any saved name until the next successful read.
+The rule applies to search and previews. Lookup by id uses the full catalogs.
+
+The mixed page uses a Grok disk offset and an adapter `{updatedAt,id}`
+cursor (the legacy `codexHighWater` field). Each page can stop when newer
+adapter chats fill all remaining slots. Hidden Grok rows consume disk slots
+without taking up room on the page. The merge deduplicates by session id.
+Cold Codex rows in
 rename/delete and Pinned are proven through this adapter-backed cache rather
 than Grok's disk catalog, without bypassing repository containment or live-owner
 checks. Codex and Claude deletion calls the
@@ -2057,7 +2063,7 @@ The open session buffers the host's send and finish times in optional `timestamp
 
 ### History pagination
 
-After Grok exhausts, `mergeProviderHistoryPage` continues paging the remaining adapter rows by the requested `limit` and advances the Codex `{updatedAt,id}` high-water cursor; it never emits the whole suffix in one frame.
+`mergeProviderHistoryPage` fills the remaining page slots from the visible adapter rows and advances the adapter cursor to the last row it sent. A page with only adapter rows can leave the Grok offset unchanged.
 
 `buildSessionsList` authorizes the requested cwd before any provider is touched, so a stale or closed remote binding cannot schedule an adapter scan or read/update its cache. The webview auto-requests successive pages while an open list is empty or underfilled, stops at overflow/exhaustion (or a repeated cursor), and keeps an explicit **Load more** button; it never shows `No sessions yet` while `hasMore` is true.
 
@@ -2076,11 +2082,11 @@ The history popover loads sessions **one page at a time** (`SESSION_PAGE_SIZE = 
 - `indexSessions({fs, grokHome, cwd})` merges legacy activity file stats with unified metadata ordered by `updatedAtMs`.
 - `readSessionEntries({fs, grokHome, cwd, ids, overrides})` reads legacy `summary.json` for the requested page, reuses unified metadata from the index, and applies AFK Pilot name overrides.
 
-**Host orchestration** (`postSessionsList` in `sidebar.ts`): `indexSessions` orders the disk catalogs. `readEntriesCachedMulti` reuses legacy rows by activity mtime and rebuilds unified rows from the metadata read by the index. Grok pagination remains the single-provider black box: one consumed-slot page, hidden rows included in `nextOffset`, with exact `updated_at` sorting only inside that mtime-selected page. Codex, Claude and Muse rows are adapter entries and the per-project cache holds the complete listing. That cache is filled for every project by one listing per provider (`listAdapterHistory`), at most once per ten seconds per provider (a project never listed is listed at once). A first result or a change to rows or metadata refreshes Projects, pins and Recent, and republishes previews for changed folders. Recent-triggered Projects publication yields between surfaces. For the listing itself, Codex (whose `session/list` takes no cwd) and Antigravity (both paged CLI catalogs and the older sidecars) are read once and split by the same exact-path match a single project's listing applies; Claude and Muse are still asked per folder inside that listing, because Claude's unscoped listing omits rows its scoped one returns and Muse matches folders itself. A combined page merges the next Grok page with every adapter row at-or-newer than its oldest visible Grok timestamp; after Grok is exhausted, the adapter remainder continues in pages bounded by the requested limit. Its cursor is `{grokOffset,codexHighWater:{updatedAt,id}}`, so no combined code interprets Grok slots or looks ahead. Codex, Claude and Muse adapter `updatedAt` is stabilized into `SessionMetaOverride.activeAt` on first discovery; only send advances that host clock optimistically, with turn end reasserting and delayed preview refreshes rechecking the final order. It posts `{type:"sessions", entries, activeId, dots, offset, total, hasMore, nextOffset, providerCursor, query}`. **Search** is server-side and complete: a non-empty `query` warms the whole Grok catalog once (cache-backed) and filters by display name across all connected providers’ complete listings. The cache is invalidated on `rename` (changes displayName without touching mtime), `delete`, and `clearAll`. **Live-session synthesis:** a brand-new session has no provider row yet, so on the **first, unfiltered page** `postSessionsList` injects a synthesized `liveSessionEntry` for any live `pool` member absent from its backing store, carrying its default/remembered provider immediately; the next refresh replaces it once the provider lists it. `hasMore` is computed before injection (load-more pages are store-only), and ids are de-duplicated globally.
+**Host orchestration** (`postSessionsList` in `sidebar.ts`). `runHistoryScan` yields during longer scans, including indexing and Grok search. `readEntriesCachedMulti` reuses legacy rows by activity mtime and rebuilds unified rows from the metadata read by the index. Adapter marker reads are asynchronous and concurrent requests for the same id share the read. The per-project adapter cache holds the complete listing. That cache is filled for every project by one listing per provider (`listAdapterHistory`), at most once per ten seconds per provider (a project never listed is listed at once). A first result or a change to rows or metadata refreshes Projects, pins and Recent, and republishes previews for changed folders. Recent-triggered Projects publication yields between surfaces. For the listing itself, Codex (whose `session/list` takes no cwd) and Antigravity (both paged CLI catalogs and the older sidecars) are read once and split by the same exact-path match a single project's listing applies; Claude and Muse are still asked per folder inside that listing, because Claude's unscoped listing omits rows its scoped one returns and Muse matches folders itself. The host checks for a visible successor before setting `hasMore`. The `total` field counts confirmed visible rows, a lower bound while more pages remain. When a remote snapshot needs to confirm the active id before a slow page is ready, `historyPending` tells the renderer to keep its rows until the complete `sessions` reply arrives. Grok-only `nextOffset` counts consumed disk slots. Mixed pages use `providerCursor.grokOffset` for disk slots and `nextOffset` for the number of rows sent. Codex, Claude and Muse adapter `updatedAt` is stabilized into `SessionMetaOverride.activeAt` on first discovery; only send advances that host clock optimistically, with turn end reasserting and delayed preview refreshes rechecking the final order. It posts `{type:"sessions", entries, activeId, dots, offset, total, hasMore, nextOffset, providerCursor, query}`. **Search** runs on the host. A non-empty `query` warms the Grok summary cache and filters adapter titles before checking markers for matches. The cache is invalidated on `rename` (changes displayName without touching mtime), `delete`, and `clearAll`. **Live-session synthesis.** A brand-new session can have no provider row yet. `liveSessionEntry` supplies its name and provider until the next listing includes it. Live-only Grok rows are added to the first unfiltered page. Adapter chats join their provider list before paging. The cursor advances only over consumed rows.
 
 **Webview** (`media/chat.js`): `offset === 0` replaces the list, `offset > 0` appends (de-duped by id); a scroll-near-bottom listener requests the next page (`hasMore`/`sessionLoading` guards keep it to one request per boundary); the search box posts a **debounced** (180ms) `listSessions` with the query; a host-driven refresh that arrives unfiltered while a search is active triggers a **sticky-search** re-request so the filtered view isn't clobbered. The "Clear all" footer shows when any non-active session exists (loaded *or* on a later page, via `total`). **Popover positioning:** `positionDropdownPopover` **right-aligns** the popover to the panel edge (`right: 6px`/`left: auto`) and grows it leftward — width-independent, no measurement. It **caps min/max width to the panel** (`min(360|280, parentWidth − 2·EDGE)`, overriding the CSS `min-width: 280px`/`max-width: 360px`) so a long session name **ellipsizes** in a narrow panel instead of overflowing. **Resize/hide:** a `window` `resize` listener re-fits it live while open; a `document` `visibilitychange` listener `closePopovers()` when the view is hidden (a resize while hidden fires no event, so close rather than reappear stale).
 
-**Perf simulation** (`npm run test:perf`, `test/sessions.perf.ts` via `vitest.perf.config.ts`) — opt-in, out of `npm test`/CI. At N=5000 it asserts the op counts: first open drops file reads from **5000 → 100** (~98%), steady-state re-open is **0 reads** (mtime cache), search warms once then **0 reads**, with a modeled-latency projection (~3250ms → ~310ms) and a real in-memory parse-cost wall-clock (~2.7x, disk-latency-free lower bound).
+**Perf simulation of the disk primitives** (`npm run test:perf`, `test/sessions.perf.ts` via `vitest.perf.config.ts`) — opt-in, out of `npm test`/CI. At N=5000 it asserts the op counts: first open drops file reads from **5000 → 100** (~98%), steady-state re-open is **0 reads** (mtime cache), search warms once then **0 reads**, with a modeled-latency projection (~3500ms → ~315ms) and an in-memory timing. The model counts one successful stat per indexed folder and one per summary read. This simulation measures a fixed window of 100 summaries. The host also checks hidden rows and a visible successor.
 
 ## Worktree sessions
 

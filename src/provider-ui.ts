@@ -53,7 +53,15 @@ export interface ProviderHistoryCursor {
   codexHighWater?: CodexHistoryHighWater;
 }
 
+export interface GrokHistorySlot {
+  entry: SessionListEntry;
+  offset: number;
+}
+
 export interface GrokHistoryPage {
+  /** Visible disk slots in index order, including the first one beyond the
+   * page if present. A live-only row has no slot. */
+  slots?: readonly GrokHistorySlot[];
   entries: readonly SessionListEntry[];
   nextOffset: number;
   total: number;
@@ -292,7 +300,7 @@ export function mergeProviderSessionEntries(
     .sort(compareHistoryEntries);
 }
 
-export function compareHistoryEntries(a: SessionListEntry, b: SessionListEntry): number {
+export function compareHistoryEntries(a: CodexHistoryHighWater, b: CodexHistoryHighWater): number {
   return b.updatedAt - a.updatedAt || a.id.localeCompare(b.id);
 }
 
@@ -305,11 +313,9 @@ function followsCodexHighWater(
     (entry.updatedAt === highWater.updatedAt && entry.id.localeCompare(highWater.id) > 0);
 }
 
-/** Grok owns page pacing and its cursor remains opaque to the combined path.
- * Adapter catalogs (Codex, Claude) are complete and cheap in memory. While
- * Grok has another page, emit the not-yet-consumed adapter prefix down through
- * this page's oldest Grok timestamp. Once Grok is exhausted, drain the rest.
- * `codexHighWater` is that adapter-catalog cursor — the name is historical. */
+/** A filtered page can stop inside a Grok window. Consume only a prefix
+ * of its disk slots, then sort the result by exact timestamps. For callers
+ * supplying an opaque window, respect its original all-or-nothing cursor. */
 export function mergeProviderHistoryPage(
   grok: GrokHistoryPage | undefined,
   codexEntries: readonly SessionListEntry[],
@@ -319,18 +325,32 @@ export function mergeProviderHistoryPage(
   const codexRemaining = dedupeSessionEntriesById(codexEntries)
     .sort(compareHistoryEntries)
     .filter((entry) => followsCodexHighWater(entry, cursor.codexHighWater));
-  const grokHasMore = !!grok && grok.nextOffset < grok.total;
-  const oldestGrokTimestamp = grok?.entries.length
-    ? Math.min(...grok.entries.map((entry) => entry.updatedAt))
-    : undefined;
-  const codexPage = !grokHasMore
-    ? codexRemaining.slice(0, Math.max(0, limit))
-    : oldestGrokTimestamp === undefined
-      ? []
-      : codexRemaining.filter((entry) => entry.updatedAt >= oldestGrokTimestamp);
+  let grokOffset = grok?.nextOffset ?? Math.max(0, cursor.grokOffset);
+  let grokEntries = grok?.entries ?? [];
+  let grokHasMore = !!grok && grokOffset < grok.total;
+  let codexPage: SessionListEntry[];
+  if (grok?.slots) {
+    // The slot after the last one used is the first safe resume point.
+    const stop = grok.slots.findIndex(({ entry }, i) => {
+      const adapter = codexRemaining[limit - i - 1];
+      return i >= limit || (adapter && compareHistoryEntries(adapter, entry) < 0);
+    });
+    grokHasMore = stop >= 0;
+    if (grokHasMore) {
+      grokOffset = grok.slots[stop].offset;
+      const deferred = new Set(grok.slots.slice(stop).map(slot => slot.entry.id));
+      grokEntries = grokEntries.filter(entry => !deferred.has(entry.id));
+    }
+    codexPage = codexRemaining.slice(0, limit - (grokHasMore ? stop : grok.slots.length));
+  } else if (grokHasMore) {
+    const oldest = Math.min(...grokEntries.map(entry => entry.updatedAt));
+    codexPage = codexRemaining.filter(entry => entry.updatedAt >= oldest);
+  } else {
+    codexPage = codexRemaining.slice(0, Math.max(0, limit));
+  }
   const lastCodex = codexPage.at(-1);
   const providerCursor: ProviderHistoryCursor = {
-    grokOffset: grok?.nextOffset ?? Math.max(0, cursor.grokOffset),
+    grokOffset,
     ...(lastCodex
       ? { codexHighWater: { updatedAt: lastCodex.updatedAt, id: lastCodex.id } }
       : cursor.codexHighWater
@@ -338,7 +358,7 @@ export function mergeProviderHistoryPage(
         : {}),
   };
   return {
-    entries: dedupeSessionEntriesById([...(grok?.entries ?? []), ...codexPage]).sort(compareHistoryEntries),
+    entries: dedupeSessionEntriesById([...grokEntries, ...codexPage]).sort(compareHistoryEntries),
     providerCursor,
     hasMore: grokHasMore || codexPage.length < codexRemaining.length,
   };

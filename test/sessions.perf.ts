@@ -3,7 +3,7 @@
 // NOT part of `npm test` / CI — run with `npm run test:perf`. It builds a large
 // in-memory session store and contrasts the OLD full-scan (read+parse every
 // summary.json on every popover open) against the NEW index+page approach
-// (one cheap `stat` per dir to order, then read+parse only the visible window),
+// (one successful stat per dir to order, then read and check the page's activity),
 // plus the steady-state mtime cache that serves repeat opens with zero reads.
 //
 // Two things are measured:
@@ -84,7 +84,7 @@ function buildStore(n: number, counters: Counters): FsLike {
   };
 }
 
-/** Mirror of the host's mtime-keyed read cache (sidebar.ts readEntriesCached), so the
+/** Mirror of the host's mtime-keyed read cache (sidebar.ts readEntriesCachedMulti), so the
  *  simulation can show steady-state behavior across repeated popover opens. */
 function makeCachedReader(fs: FsLike, overrides: SessionMetaOverrides) {
   const cache = new Map<string, { mtimeMs: number; entry: SessionListEntry }>();
@@ -131,8 +131,10 @@ describe("session history performance (simulation, run via npm run test:perf)", 
     // The hard numbers: the old path reads + parses all N; the new path reads only a page.
     expect(full.reads).toBe(N);
     expect(paged.reads).toBe(PAGE);
-    // Ordering is stat-only in both, ~one stat per dir.
-    expect(paged.stats).toBe(N);
+    // This fixture counts successful stats. The index checks every folder,
+    // then readSessionEntries checks the activity clock of each summary it reads.
+    expect(full.stats).toBe(N + N);
+    expect(paged.stats).toBe(N + PAGE);
 
     const reduction = (1 - paged.reads / full.reads) * 100;
     // eslint-disable-next-line no-console

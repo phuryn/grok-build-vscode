@@ -97,6 +97,7 @@ import {
   connectedProviderIds,
   usableProviderIds,
   findCachedAdapterSession,
+  compareHistoryEntries,
   mergeProviderHistoryPage,
   mergeProviderSessionEntries,
   missingProviderState,
@@ -110,6 +111,7 @@ import {
   type ProviderConnections,
   type ProviderModelCache,
   type ProviderModelInfo,
+  type GrokHistorySlot,
   type ProviderHistoryCursor,
 } from "./provider-ui";
 import {
@@ -490,6 +492,9 @@ import {
   findSessionCatalogCwd,
   forkDisplayName,
   indexLegacySessions,
+  scanLegacySessionIndex,
+  scanAgentHostCatalog,
+  sessionWithoutSummary,
   indexSessions,
   withinHistoryHorizon,
   HISTORY_HORIZON_MS,
@@ -931,6 +936,28 @@ interface SessionsListOptions {
 }
 
 type GrokSessionsListOptions = Omit<SessionsListOptions, "providerCursor">;
+type HistoryResult<T> = T | Promise<T>;
+
+// Small cached lists can still travel in a synchronous reconnect snapshot.
+// Pause between catalog entries, file headers and summaries on longer scans.
+function runHistoryScan<T>(scan: Generator<void | Promise<void>, T>): HistoryResult<T> {
+  const advance = (): HistoryResult<T> => {
+    const deadline = performance.now() + 3;
+    let steps = 0;
+    do {
+      const step = scan.next();
+      if (step.done) return step.value;
+      if (step.value) return step.value.then(advance);
+    } while (++steps < 8 || performance.now() < deadline);
+    return yieldToHost().then(advance);
+  };
+  return advance();
+}
+
+function mapHistory<T, U>(result: HistoryResult<T>, finish: (value: T) => HistoryResult<U>): HistoryResult<U> {
+  return result instanceof Promise ? result.then(finish) : finish(result);
+}
+
 function showTurnDiffSummary(cfg: HostConfiguration): boolean {
   const choice = cfg.inspect?.<boolean>("showTurnDiffSummary");
   return choice?.workspaceFolderValue ?? choice?.workspaceValue ?? choice?.globalValue ?? true;
@@ -5953,7 +5980,7 @@ export class GrokSidebar {
         if (tab) this.takeParkedEditorDraftForId(id);
         return;
       }
-      const names = this.buildSessionsList(project, { limit: Number.MAX_SAFE_INTEGER }, null).entries.map(row => row.displayName);
+      const names = (await this.buildSessionsList(project, { limit: Number.MAX_SAFE_INTEGER }, null)).entries.map(row => row.displayName);
       const cwds = this.sessionCwdsForRepo(project, overrides);
       // Include cold adapter rows beyond the visible history horizon and unsent continuations.
       for (const catalog of this.allAdapterCatalogs()) {
@@ -10786,7 +10813,7 @@ Only continue if you trust this code.`,
     limit: number | undefined,
     activeId: string | null | undefined,
     scope: "local" | "remote" = "local",
-  ): HostMsg {
+  ): HistoryResult<HostMsg> {
     const hit = this.resolveLocalRepoTarget(cwd);
     if (!hit || !hit.available) {
       this.host.appendLine(`[rail] listRepoSessions failed: project unavailable (${scope})`);
@@ -10800,20 +10827,22 @@ Only continue if you trust this code.`,
       { offset: 0, limit: size },
       activeId,
     );
-    if (list.type !== "sessions") {
-      this.host.appendLine(`[rail] listRepoSessions failed: session list unavailable (${scope})`);
-      return { type: "repoSessions", cwd: hit.cwd, entries: [], dots: {}, total: 0, error: "sessions-unavailable" };
-    }
-    return {
-      type: "repoSessions",
-      // The host's own spelling, not the one the client sent — the rail keys its
-      // rows on this, and echoing an arbitrary casing would split one repo into
-      // two rail entries.
-      cwd: hit.cwd,
-      entries: list.entries,
-      dots: list.dots,
-      total: list.total,
-    };
+    return mapHistory<GrokSessionsListMessage, HostMsg>(list, list => {
+      if (list.type !== "sessions") {
+        this.host.appendLine(`[rail] listRepoSessions failed: session list unavailable (${scope})`);
+        return { type: "repoSessions", cwd: hit.cwd, entries: [], dots: {}, total: 0, error: "sessions-unavailable" };
+      }
+      return {
+        type: "repoSessions",
+        // The host's own spelling, not the one the client sent — the rail keys its
+        // rows on this, and echoing an arbitrary casing would split one repo into
+        // two rail entries.
+        cwd: hit.cwd,
+        entries: list.entries,
+        dots: list.dots,
+        total: list.total,
+      };
+    });
   }
 
   private sendRepoSessionsPreview(clientId: string, cwd: string, limit?: number): void {
@@ -10823,7 +10852,7 @@ Only continue if you trust this code.`,
       this.remoteActiveSessionId(clientId),
       "remote",
     );
-    this.sendRemoteClient(clientId, msg);
+    this.deliverHistory(`preview:${clientId}:${cwd}`, msg, msg => this.sendRemoteClient(clientId, msg));
   }
 
   private sendLocalRepoSessionsPreview(cwd: string, limit?: number): void {
@@ -10833,7 +10862,7 @@ Only continue if you trust this code.`,
       this.focused.activeSessionId,
       "local",
     );
-    this.postLocal(msg);
+    this.deliverHistory(`preview:desk:${cwd}`, msg, msg => this.postLocal(msg));
   }
 
   /**
@@ -12212,26 +12241,23 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // Do not route this through remoteSessionFor(): that method deliberately
     // keeps the desk-adoption behavior for a tab that arrives with nothing of
     // its own (Continue remotely / first visit).
-    const history = this.buildSessionsList(
-      hit.cwd,
-      { limit: Number.MAX_SAFE_INTEGER },
-      undefined,
-    );
-    const live = new Map(
-      [...this.pool]
-        .filter((session) => session.activeSessionId)
-        .map((session) => [session.activeSessionId!, session]),
-    );
-    const newest = history.type === "sessions"
-      ? mostRecentSession(history.entries.filter((entry) => {
-          const session = live.get(entry.id);
-          // An empty live session is not repository history; selecting a repo
-          // with no history should still make a new session.
-          return !this.continuationMeta(entry.id)?.continuedIn && (!session || session.hasHistory);
-        }))
-      : undefined;
+    let options: SessionsListOptions | undefined;
+    let newest: SessionListEntry | undefined;
+    const epoch = this.authEpoch;
+    const active = this.remoteClients.active(clientId);
+    do {
+      const history = await this.buildSessionsList(hit.cwd, options);
+      if (epoch !== this.authEpoch || this.remoteClients.cwdIfPresent(clientId) !== hit.cwd
+        || this.remoteClients.active(clientId) !== active) return;
+      // Skip empty live chats and superseded continuations, even if they
+      // occupy an entire page.
+      newest = mostRecentSession(history.entries.filter(entry =>
+        !this.continuationMeta(entry.id)?.continuedIn && this.liveSessionById(entry.id)?.hasHistory !== false));
+      if (newest || !history.hasMore) break;
+      options = { offset: history.nextOffset, providerCursor: history.providerCursor };
+    } while (true);
     if (newest) {
-      const liveSession = live.get(newest.id);
+      const liveSession = [...this.pool].find(session => session.activeSessionId === newest?.id);
       const ownedByOther = !!liveSession && this.remoteClients.clients().some((ownerId) =>
         ownerId !== clientId && this.remoteClients.active(ownerId)?.activeSessionId === newest.id
       );
@@ -12696,6 +12722,19 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   /** Whether a conversation was started by automation (automated-sessions.ts),
    *  per id: the marker is in a file the CLI wrote once, so it never changes. */
   private automatedSessionCache?: Map<string, boolean>;
+  private pendingMarkers?: Map<string, Promise<void>>;
+
+  private readAutomationMarker(entry: SessionListEntry, rollout?: string): Promise<void> {
+    const pending = this.pendingMarkers ??= new Map();
+    const { id, provider, cwd } = entry;
+    const known = pending.get(id);
+    if (known) return known;
+    const read = recentAutomationMarker(provider, cwd, id, rollout).then(marked => {
+      if (marked !== undefined) (this.automatedSessionCache ??= new Map()).set(id, marked);
+    }).finally(() => pending.delete(id));
+    pending.set(id, read);
+    return read;
+  }
 
   /** A just-read Projects index can supply the background Recent scan. */
   private grokHistoryIndexes?: Map<string, { at: number; entries: SessionIndexEntry[] }>;
@@ -13026,8 +13065,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         }
         if (!current() || epoch !== this.authEpoch) return;
         if ((row.provider === "codex" || row.provider === "claude") && !cache.has(row.id)) {
-          const automated = await recentAutomationMarker(row.provider, row.cwd, row.id, catalog?.codexRollouts.get(row.id));
-          if (automated !== undefined) cache.set(row.id, automated);
+          await this.readAutomationMarker(row, catalog?.codexRollouts.get(row.id));
           if (!current() || epoch !== this.authEpoch) return;
         }
         if (cache.get(row.id) || this.recentRemovedIds?.has(row.id)) continue;
@@ -13070,25 +13108,57 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     return step.value;
   }
 
+  private historyExceptions(overrides: SessionMetaOverrides, activeId?: string | null): (entry: SessionListEntry) => boolean {
+    const open = new Set([activeId, this.focused?.activeSessionId]);
+    for (const session of this.pool) open.add(session.activeSessionId);
+    for (const tab of this.editorChats ?? []) {
+      open.add(tab.targetId);
+      open.add(tab.session.activeSessionId);
+    }
+    return ({ id }) => open.has(id) || typeof overrides[id]?.pinnedAt === "number" || !!overrides[id]?.customName?.trim();
+  }
+
   private *scanHumanRecentRows(
     rows: SessionListEntry[], overrides: SessionMetaOverrides, now: number, limit: number,
     rollouts?: ReadonlyMap<string, string | undefined>,
-  ): Generator<void, SessionListEntry[]> {
+    keep?: (entry: SessionListEntry) => boolean, disk?: readonly GrokHistorySlot[],
+  ): Generator<void | Promise<void>, SessionListEntry[]> {
     const cache = this.automatedSessionCache ??= new Map();
     const entries: SessionListEntry[] = [];
     for (const entry of rows) {
       if (entries.length >= limit) break;
+      // Once Grok can supply the rest of the window (including its lookahead),
+      // no older adapter transcript can affect this page.
+      const boundary = disk?.[limit - entries.length - 1];
+      if (boundary && compareHistoryEntries(boundary.entry, entry) <= 0) break;
       yield;
-      if (entry.automated || cache.get(entry.id) === true || isRoutineRun(overrides[entry.id])) continue;
+      // Recent excludes routines and automated pins. Projects and History
+      // retain conversations the person opened, named or pinned.
+      if (keep?.(entry)) {
+        entries.push(entry);
+        continue;
+      }
+      if (entry.automated || cache.get(entry.id) === true || (!keep && isRoutineRun(overrides[entry.id]))) continue;
       if (!cache.has(entry.id)) {
-        if (entry.provider === "codex") {
-          if (!rollouts) {
-            const ids = new Set(rows.filter((e) => e.provider === "codex" && !cache.has(e.id)).map((e) => e.id));
-            const days = Math.ceil(HISTORY_HORIZON_MS / (24 * 60 * 60 * 1000));
-            rollouts = yield* scanCodexRolloutPaths(resolveCodexHome(process.env), ids, now, days);
+        if (entry.provider === "codex" && !rollouts) {
+          const paths = new Map<string, string | undefined>();
+          const ids = new Set<string>();
+          for (const row of rows) {
+            if (row.provider !== "codex" || cache.has(row.id) || keep?.(row)) continue;
+            const known = this.recentCatalog?.codexRollouts.get(row.id);
+            if (known) paths.set(row.id, known);
+            else ids.add(row.id);
           }
-          const file = rollouts.get(entry.id);
-          const origin = file ? codexOriginator(file) : undefined;
+          const days = Math.ceil(HISTORY_HORIZON_MS / (24 * 60 * 60 * 1000));
+          const found = yield* scanCodexRolloutPaths(resolveCodexHome(process.env), ids, now, days);
+          for (const [id, file] of found) paths.set(id, file);
+          rollouts = paths;
+        }
+        const file = rollouts?.get(entry.id);
+        if (keep && (entry.provider === "claude" || (entry.provider === "codex" && file))) {
+          yield this.readAutomationMarker(entry, file);
+        } else if (entry.provider === "codex" && file) {
+          const origin = codexOriginator(file);
           if (origin !== undefined) cache.set(entry.id, origin === AUTOMATED_CODEX_ORIGINATOR);
         } else if (entry.provider === "claude") {
           const origin = claudeEntrypoint(claudeConfigDir(process.env), entry.cwd, entry.id);
@@ -13827,7 +13897,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       } else {
         this.sendRemoteClient(
           clientId,
-          this.buildSessionsList(this.remoteClients.cwd(clientId), undefined, null),
+          this.remoteHistorySnapshot(clientId, this.buildSessionsList(this.remoteClients.cwd(clientId), undefined, null), null),
         );
         this.sendRemoteClient(clientId, {
           type: "onboarding",
@@ -19056,19 +19126,18 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       case "updateClaude":
         await this.updateProviderCliOnDemand(msg.type === "updateCodex" ? "codex" : "claude");
         break;
-      case "listSessions":
+      case "listSessions": {
+        const opts = { offset: msg.offset, limit: msg.limit, query: msg.query, providerCursor: msg.providerCursor };
         if (tab) {
-          replyLocal(this.buildSessionsList(messageCwd, {
-            offset: msg.offset, limit: msg.limit, query: msg.query, providerCursor: msg.providerCursor,
-          }, session.activeSessionId));
+          this.deliverHistory(tab, this.buildSessionsList(messageCwd, opts, session.activeSessionId), replyLocal);
         } else if (origin === "remote" && clientId) {
-          this.sendRemoteClient(clientId, this.buildSessionsList(messageCwd, {
-          offset: msg.offset, limit: msg.limit, query: msg.query, providerCursor: msg.providerCursor,
-          }, this.remoteActiveSessionId(clientId)));
+          this.deliverHistory(clientId, this.buildSessionsList(messageCwd, opts, this.remoteActiveSessionId(clientId)),
+            list => this.sendRemoteClient(clientId, list));
         } else {
-        this.postSessionsList({ offset: msg.offset, limit: msg.limit, query: msg.query, providerCursor: msg.providerCursor });
+          this.postSessionsList(opts);
         }
         break;
+      }
       case "listRepoSessions":
         // Preview rows for a repo WITHOUT selecting it (the projects rail).
         // Local: desktop multi-folder rail and the VS Code primary-side-bar rail.
@@ -20808,6 +20877,43 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     });
   }
 
+  private pendingHistory?: Map<string | EditorChatTab, Promise<HostMsg>>;
+
+  /** A slow older scan must never replace a newer search, selection or refresh. */
+  private deliverHistory<T extends HostMsg>(
+    target: string | EditorChatTab, result: HistoryResult<T>, send: (msg: T) => void,
+  ): void {
+    if (!(result instanceof Promise)) {
+      this.pendingHistory?.delete(target);
+      send(result);
+      return;
+    }
+    const pending = this.pendingHistory ??= new Map();
+    pending.set(target, result);
+    const epoch = this.authEpoch;
+    const roots = this.backgroundHistoryGitRoots;
+    void result.then(msg => {
+      if (pending.get(target) !== result || this.recentHistoryStopped || epoch !== this.authEpoch) return;
+      if (roots) this.inBackgroundHistoryScope(roots, () => send(msg));
+      else send(msg);
+    }).catch(error => this.logRecentHistoryError(error)).finally(() => {
+      if (pending.get(target) === result) pending.delete(target);
+    });
+  }
+
+  /** Reconnect and focus must confirm the active id before the next busy
+   * frame, even when the list needs more than one host turn. */
+  private remoteHistorySnapshot(
+    clientId: string, result: HistoryResult<GrokSessionsListMessage>, activeId: string | null | undefined,
+  ): GrokSessionsListMessage {
+    if (!(result instanceof Promise)) {
+      this.pendingHistory?.delete(clientId);
+      return result;
+    }
+    this.deliverHistory(clientId, result, list => this.sendRemoteClient(clientId, list));
+    return { type: "sessions", historyPending: true, activeId, entries: [], dots: {}, offset: 0, total: 0, hasMore: false, nextOffset: 0, query: "" };
+  }
+
   private postSessionsListNow(opts?: SessionsListOptions, fromRecent = false): void {
     const publish = this.publishSessionsList(opts);
     if (!fromRecent) {
@@ -20829,7 +20935,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // the window's checkout, and the project's other chats belong in it too.
     const localCwd = this.windowProjectFor(this.historyCwdFor("local"));
     const local = this.buildSessionsList(localCwd, opts, undefined);
-    this.postLocal(local);
+    this.deliverHistory("desk", local, list => this.postLocal(list));
     this.postSessionName(this.focused);
     if (opts) return;
     this.rememberLocalConversation();
@@ -20854,7 +20960,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       const cwd = this.remoteClients.cwdIfPresent(clientId);
       if (!cwd) continue;
       const activeId = this.remoteActiveSessionId(clientId);
-      this.sendRemoteClient(clientId, this.buildSessionsList(cwd, undefined, activeId));
+      this.deliverHistory(clientId, this.buildSessionsList(cwd, undefined, activeId), list => this.sendRemoteClient(clientId, list));
       const active = this.remoteClients.active(clientId);
       if (active) this.postSessionName(active);
     }
@@ -20864,7 +20970,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     cwd: string,
     opts?: SessionsListOptions,
     activeId: string | null | undefined = this.focused.activeSessionId,
-  ): Extract<HostMsg, { type: "sessions" }> {
+  ): HistoryResult<GrokSessionsListMessage> {
     const offset = Math.max(0, opts?.offset ?? 0);
     const authorized = this.authorizedSessionCwds();
     const listCwd = authorizedListCwd(cwd, authorized, pathsEqual);
@@ -20898,12 +21004,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       return this.buildGrokSessionsList(cwd, opts, activeId, authorized);
     }
 
-    const query = opts?.query ?? "";
-    const limit = opts?.limit ?? SESSION_PAGE_SIZE;
+    const query = opts?.query?.trim() ?? "";
+    const limit = Math.max(1, opts?.limit ?? SESSION_PAGE_SIZE);
     const providerCursor = opts?.providerCursor ?? { grokOffset: offset };
-    const grok = this.buildGrokSessionsList(cwd, query
-          ? { offset: 0, limit: Number.MAX_SAFE_INTEGER, query }
-          : { offset: providerCursor.grokOffset, limit, query }, activeId, authorized);
     const cached: SessionListEntry[] = [];
     const seenIds = new Set<string>();
     const take = (cache: Map<string, SessionListEntry[]> | undefined) => {
@@ -20943,39 +21046,39 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       if (adapter.some((entry) => entry.id === session.activeSessionId)) continue;
       adapter.push(this.liveSessionEntry(session, session.activeSessionId, this.sessionCwd(session), overrides));
     }
-    adapter.sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
-    const merged = query
-      ? mergeProviderSessionEntries(grok?.entries ?? [], adapter, adapterProviders, query)
-      : undefined;
-    const combinedPage = query ? undefined : mergeProviderHistoryPage(
-      grok,
-      adapter,
-      providerCursor,
-      limit,
-    );
-    const entries = (query
-      ? (merged ?? []).slice(offset, offset + limit)
-      : combinedPage?.entries ?? []
-    ).map((entry) => ({ ...entry }));
-    this.annotateWorktreeLabels(entries, overrides, cwd);
-    const dots: Record<string, Dot> = {};
-    for (const entry of entries) dots[entry.id] = this.dotForId(entry.id, overrides);
-    const nextOffset = query
-      ? offset + entries.length
-      : Math.max(offset + entries.length, combinedPage?.providerCursor.grokOffset ?? 0);
-    const total = query ? (merged?.length ?? 0) : (grok?.total ?? 0) + adapter.length;
-    return {
-      type: "sessions",
-      entries,
-      activeId,
-      dots,
-      offset,
-      total,
-      hasMore: query ? nextOffset < total : combinedPage?.hasMore ?? false,
-      nextOffset,
-      ...(!query && combinedPage ? { providerCursor: combinedPage.providerCursor } : {}),
-      query,
-    };
+    const high = providerCursor.codexHighWater;
+    const candidates = query
+      ? mergeProviderSessionEntries([], adapter, adapterProviders, query)
+      : adapter.filter(row => !high || compareHistoryEntries(row, high) > 0).sort(compareHistoryEntries);
+    const slots: GrokHistorySlot[] = [];
+    const grok = this.buildGrokSessionsList(cwd, query
+      ? { offset: 0, limit: Number.MAX_SAFE_INTEGER, query }
+      : { offset: providerCursor.grokOffset, limit, query }, activeId, authorized, slots, offset === 0);
+    return mapHistory(grok, disk => {
+      const page = runHistoryScan(this.scanHumanRecentRows(
+        candidates, overrides, now, query ? offset + limit + 1 : limit + 1,
+        undefined, this.historyExceptions(overrides, activeId), query ? undefined : slots,
+      ));
+      return mapHistory(page, rows => {
+        const matches = query ? mergeProviderSessionEntries(disk.entries, rows, adapterProviders, query) : undefined;
+        const result = matches
+          ? { entries: matches.slice(offset, offset + limit), hasMore: offset + limit < matches.length }
+          : mergeProviderHistoryPage({ ...disk, slots }, rows, providerCursor, limit);
+        const entries = result.entries.map(entry => ({ ...entry }));
+        this.annotateWorktreeLabels(entries, overrides, cwd);
+        const dots: Record<string, Dot> = {};
+        for (const entry of entries) dots[entry.id] = this.dotForId(entry.id, overrides);
+        const nextOffset = offset + entries.length;
+        const { hasMore } = result;
+        return {
+          type: "sessions", entries, activeId, dots, offset,
+          total: matches?.length ?? nextOffset + Number(hasMore),
+          hasMore, nextOffset,
+          ...("providerCursor" in result ? { providerCursor: result.providerCursor } : {}),
+          query: opts?.query ?? "",
+        };
+      });
+    });
   }
 
   private scheduleCodexHistoryRefresh(cwd: string): void {
@@ -21433,9 +21536,17 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     opts?: GrokSessionsListOptions,
     activeId: string | null | undefined = this.focused.activeSessionId,
     authorized = this.authorizedSessionCwds(),
-  ): GrokSessionsListMessage {
+    slots?: GrokHistorySlot[], firstPage = !opts?.offset,
+  ): HistoryResult<GrokSessionsListMessage> {
+    return runHistoryScan(this.scanGrokHistory(cwd, opts, activeId, authorized, slots, firstPage));
+  }
+
+  private *scanGrokHistory(
+    cwd: string, opts: GrokSessionsListOptions | undefined, activeId: string | null | undefined,
+    authorized: string[], slots: GrokHistorySlot[] | undefined, firstPage: boolean,
+  ): Generator<void, GrokSessionsListMessage> {
     const offset = Math.max(0, opts?.offset ?? 0);
-    const limit = opts?.limit ?? SESSION_PAGE_SIZE;
+    const limit = Math.max(1, opts?.limit ?? SESSION_PAGE_SIZE);
     const query = (opts?.query ?? "").trim().toLowerCase();
     // Stale per-tab / selected cwds must not scan a closed project's catalog.
     const listCwd = authorizedListCwd(cwd, authorized, pathsEqual);
@@ -21458,7 +21569,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const log = (m: string) => this.host.appendLine(m);
     const recent = this.backgroundHistoryGitRoots && !this.recentRemovedIds?.size
       && this.recentCatalog?.grokHome === grokHome ? this.recentCatalog : undefined;
-    const agentHostCatalog = recent?.agentHostCatalog ?? readAgentHostCatalog({ fs: defaultFs, grokHome, log });
+    const agentHostCatalog = recent?.agentHostCatalog ?? (yield* scanAgentHostCatalog({ fs: defaultFs, grokHome, log }));
 
     // Best-effort refresh so worktree sessions appear without a create this window.
     // Fire-and-forget: a late refresh just needs another list open to show up.
@@ -21473,54 +21584,63 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // costs one stat and is never parsed, paged or searched.
     const now = Date.now();
     const indexes = this.grokHistoryIndexes ??= new Map();
-    const index = mergeSessionIndexes(repoCwds.map((c) => {
+    const folders = [];
+    const catalogs = new Map<string, string[]>();
+    for (const c of repoCwds) {
       const deps = { fs: defaultFs, grokHome, cwd: c, log, agentHostCatalog };
       const key = path.join(grokHome, normalizeFsPath(c));
       const cached = recent?.legacyIndexes?.get(key);
-      const entries = cached ?? indexLegacySessions(deps);
+      const entries = cached ?? (yield* scanLegacySessionIndex(deps));
       if (!cached) indexes.set(key, { at: now, entries });
-      return { cwd: c, entries: indexSessions(deps, entries) };
-    })).filter((e) => withinHistoryHorizon(e.mtimeMs, now) && !this.isHelperSession(e.id));
+      folders.push({ cwd: c, entries: indexSessions(deps, entries) });
+    }
+    const index = mergeSessionIndexes(folders).filter((e) => withinHistoryHorizon(e.mtimeMs, now));
     const mtimeById = new Map(index.map((e) => [e.id, e.mtimeMs]));
     const cwdById = new Map(index.map((e) => [e.id, e.cwd]));
 
-    // Subagent child sessions (`session_kind: "subagent"` — grok persists every
-    // spawn_subagent delegation as a top-level sibling session) are grok's own
-    // working state, not user chats: hide them from history or every delegation
-    // adds a junk row. They still occupy index slots, so paging advances by ids
-    // CONSUMED (nextOffset), never by entries shown — a filtered-out id must not
-    // make the next page re-read the same slice.
-    let pageEntries: SessionListEntry[];
-    let total: number;
-    let nextOffset: number;
+    const keep = this.historyExceptions(overrides, activeId);
+    const visible = (entry: SessionListEntry) => entry.kind !== "subagent" && (!entry.automated || keep(entry));
+    let pageEntries: SessionListEntry[] = [];
+    let total = 0;
+    let nextOffset = offset;
+    let hasMore = false;
+    // The disk cursor counts consumed index slots. Only a visible successor
+    // proves there is another page, even after a long run of hidden slots.
+    for (let i = 0; i < index.length; i++) {
+      const { id, cwd: folder, mtimeMs } = index[i];
+      if (!query && i < offset) {
+        if (slots) continue; // Mixed pages already carry the number of visible rows sent.
+        const previous = this.sessionCache?.get(id)?.entry;
+        if (previous ? visible(previous) : !this.isHelperSession(id)) total++;
+        continue;
+      }
+      yield;
+      if (this.isHelperSession(id)) continue;
+      if (!agentHostCatalog.has(id) && !catalogs.has(folder)) {
+        catalogs.set(folder, sessionCatalogDirs({ fs: defaultFs, grokHome, cwd: folder }));
+      }
+      const entry = this.readEntriesCachedMulti([id], mtimeById, cwdById, overrides, grokHome, log, agentHostCatalog, catalogs)[0]
+        ?? sessionWithoutSummary(id, folder, overrides, mtimeMs);
+      if (!visible(entry)) continue;
+      if (query && !entry.displayName.toLowerCase().includes(query) && !entry.worktreeLabel?.toLowerCase().includes(query)) continue;
+      total++;
+      if (!query) slots?.push({ entry, offset: i });
+      if (!query && pageEntries.length >= limit) {
+        nextOffset = i;
+        hasMore = true;
+        break;
+      }
+      pageEntries.push({ ...entry });
+    }
+    pageEntries.sort((a, b) => b.updatedAt - a.updatedAt);
     if (query) {
-      // Search needs names for everything, so read (cache-backed) the whole list once, then filter.
-      const all = this.readEntriesCachedMulti(index.map((e) => e.id), mtimeById, cwdById, overrides, grokHome, log, agentHostCatalog)
-        .filter((e) => e.kind !== "subagent");
-      all.sort((a, b) => b.updatedAt - a.updatedAt);
-      const matched = all.filter(
-        (e) =>
-          e.displayName.toLowerCase().includes(query) ||
-          (e.worktreeLabel && e.worktreeLabel.toLowerCase().includes(query)),
-      );
-      total = matched.length;
-      pageEntries = matched.slice(offset, offset + limit);
+      pageEntries = pageEntries.slice(offset, offset + limit);
       nextOffset = offset + pageEntries.length;
-    } else {
-      total = index.length;
-      const pageIndex = index.slice(offset, offset + limit);
-      const pageIds = pageIndex.map((e) => e.id);
-      pageEntries = this.readEntriesCachedMulti(pageIds, mtimeById, cwdById, overrides, grokHome, log, agentHostCatalog)
-        .filter((e) => e.kind !== "subagent");
-      // mtime is an approximate sort key; re-order the loaded page by exact updated_at.
-      pageEntries.sort((a, b) => b.updatedAt - a.updatedAt);
-      nextOffset = offset + pageIds.length;
+      hasMore = nextOffset < total;
+    } else if (!hasMore) {
+      nextOffset = index.length;
     }
     this.annotateWorktreeLabels(pageEntries, overrides, cwd);
-
-    // hasMore is governed purely by what's on disk (load-more pages disk-only); compute it before
-    // injecting any live-only rows below so an injected entry can't be mistaken for another page.
-    const hasMore = nextOffset < total;
 
     // A brand-new live session has no summary.json yet, so the disk-scan index misses it. Without
     // this, opening history the moment a session goes live drops the active row entirely (and the
@@ -21534,7 +21654,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // not leak into this repo's list, or it masquerades as this repo's newest/active row and
     // the remote auto-open shim mistakes it for an already-open match, never resuming/starting
     // the session that actually belongs here.
-    if (!query && offset === 0) {
+    // On later Grok-only pages the raw cursor doesn't include live rows.
+    // Count those rows again without re-emitting them.
+    if (!query && (firstPage || !slots)) {
       const onDisk = new Set(index.map((e) => e.id));
       const seen = new Set(pageEntries.map((e) => e.id));
       const synthetic: SessionListEntry[] = [];
@@ -21551,6 +21673,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       for (const s of this.pool) {
         const id = s.activeSessionId;
         if (!id || onDisk.has(id) || seen.has(id) || agentHostCatalog.get(id)?.archived) continue;
+        if (slots && usesAdapterHistory(s.provider)) continue;
         if (s.provider === "deepseek" && !this.deepseekSessionInHistory(id, overrides)) continue;
         const sCwd = this.sessionCwd(s);
         if (!repoCwdKeys.has(normalizeFsPath(sCwd))) continue;
@@ -21559,7 +21682,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         synthetic.push(entry);
         seen.add(id);
       }
-      if (synthetic.length) {
+      total += synthetic.length;
+      if (firstPage && synthetic.length) {
         synthetic.sort((a, b) => b.updatedAt - a.updatedAt);
         pageEntries = [...synthetic, ...pageEntries];
       }
@@ -21786,7 +21910,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     for (const id of ids) {
       const cached = this.sessionCache.get(id);
       if (cached && !cached.agentHost && !agentHostCatalog.has(id) && cached.mtimeMs === (mtimeById.get(id) ?? -1)) continue;
-      if (cached?.agentHost) this.sessionCache.delete(id);
+      if (cached) this.sessionCache.delete(id);
       const c = cwdById.get(id) || this.workspaceRoot();
       const list = staleByCwd.get(c) ?? [];
       list.push(id);
@@ -22266,11 +22390,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // turn, drops the client and disposes it, so by the time the files go there
     // is nothing left that could write them again.
 
-    const visibleEntries = this.buildSessionsList(
-      cwd,
-      { limit: Number.MAX_SAFE_INTEGER },
-      undefined,
-    ).entries;
+    const visibleList = this.buildSessionsList(cwd, { limit: Number.MAX_SAFE_INTEGER }, undefined);
+    const visibleEntries = (visibleList instanceof Promise ? await visibleList : visibleList).entries;
     let replacementStarts: Promise<void> | undefined;
     if (usesAdapterHistory(provider)) {
       // A FAILED DELETE MUST STILL REMOVE THE ROW.
@@ -28343,14 +28464,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         : []
       : this.remoteClients.clientsForActiveValue(session);
     for (const clientId of clientIds) {
-      this.sendRemoteClient(
-        clientId,
-        this.buildSessionsList(
-          this.remoteClients.cwd(clientId),
-          undefined,
-          this.remoteActiveSessionId(clientId),
-        ),
-      );
+      const id = this.remoteActiveSessionId(clientId);
+      const list = this.buildSessionsList(this.remoteClients.cwd(clientId), undefined, id);
+      this.sendRemoteClient(clientId, this.remoteHistorySnapshot(clientId, list, id));
     }
   }
 
@@ -29723,7 +29839,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // its own targeted list instead of going through postSessionsList — so the
     // name has to be re-announced here or the header loses its rename affordance
     // until something unrelated refreshes it.
-    const catalog = this.buildSessionsList(cwd, undefined, this.remoteActiveSessionId(clientId));
+    const id = this.remoteActiveSessionId(clientId);
+    const catalog = this.remoteHistorySnapshot(clientId, this.buildSessionsList(cwd, undefined, id), id);
     const continued = !!this.continuationMeta(session.activeSessionId)?.continuedIn;
     if (continued) this.postSessionName(session);
     this.sendRemoteClient(clientId, catalog);
@@ -29811,7 +29928,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       resumeFailed: { id },
       ...(code ? { code } : {}),
     });
-    this.sendRemoteClient(clientId, this.buildSessionsList(selectedCwd, undefined, this.remoteActiveSessionId(clientId)));
+    const activeId = this.remoteActiveSessionId(clientId);
+    this.sendRemoteClient(clientId, this.remoteHistorySnapshot(clientId, this.buildSessionsList(selectedCwd, undefined, activeId), activeId));
   }
 
   private refuseUnboundRemoteSession(clientId: string): void {
@@ -29862,7 +29980,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       resumeFailed: { id },
       code: SESSION_SUPERSEDED_CODE,
     });
-    this.sendRemoteClient(clientId, this.buildSessionsList(selectedCwd, undefined, undefined));
+    this.sendRemoteClient(clientId, this.remoteHistorySnapshot(clientId, this.buildSessionsList(selectedCwd, undefined, undefined), undefined));
   }
 
   /**
@@ -31704,7 +31822,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     }
     // Scrubbed selected/active; entries are the open-folder catalog only.
     snap.push(this.buildRemoteReposMsg(clientId, entries));
-    const catalog = this.buildSessionsList(listCwd ?? "", undefined, sessionCwdOk ? this.remoteActiveSessionId(clientId) : null);
+    const activeId = sessionCwdOk ? this.remoteActiveSessionId(clientId) : null;
+    const catalog = this.remoteHistorySnapshot(clientId, this.buildSessionsList(listCwd ?? "", undefined, activeId), activeId);
     const continued = !!(session?.activeSessionId && overrides[session.activeSessionId]?.continuedIn);
     if (!continued) snap.push(catalog);
     if (demoted) {

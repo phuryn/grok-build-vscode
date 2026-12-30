@@ -172,6 +172,12 @@ Chats started in a terminal appear after the next 45-second poll and provider
 listing. Recent excludes automated runs and shows eligible pinned chats first,
 followed by **Recent sessions**, a single newest-first list. With nothing pinned
 the list has no heading.
+Projects and History, including History search, hide runs marked as automated by
+Claude Code, Codex or Grok. You can still open a hidden run from a link. It
+appears in those lists while open, or for as long as you keep it pinned or
+renamed. Recent skips marked runs even when pinned. If the host cannot read
+the marker, the chat stays visible.
+
 The agent leads each row, with its status badge. Below the title are the project's
 mark, name and time since last activity. Within a project group the title and
 time share one line. Worktree chats show their parent project.

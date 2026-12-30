@@ -919,7 +919,8 @@ describe("VS Code managed worktree routing", () => {
       pool: new Set([live]),
       liveSessionEntry: (s: Session, id: string, at: string) => ({ id, title: "Live", updatedAt: Date.now(), cwd: at, provider: s.provider }),
     });
-    const list = sidebar.buildSessionsList(project, { offset: 0, limit: 20 }, null);
+    vi.stubEnv("CODEX_HOME", path.join(project, ".codex"));
+    const list = await sidebar.buildSessionsList(project, { offset: 0, limit: 20 }, null);
     expect(list.entries.map((e: { id: string }) => e.id).sort()).toEqual(["codex-live", "codex-wt"]);
     expect(sidebar.scheduleAdapterHistoryRefresh).toHaveBeenCalledWith("codex", cwd);
   });

@@ -59,7 +59,7 @@ export interface SessionListEntry {
   /** Agent that owns this immutable session. Absent means Grok for compatibility. */
   provider?: AcpProvider;
   /** Started by automation, not a person (a headless Grok run; see
-   *  automated-sessions.ts for the others). Recent leaves it out. */
+   *  automated-sessions.ts for the others). Hidden from chat lists unless kept by the user. */
   automated?: boolean;
   /** The authorized parent project of a worktree row in a cross-project list. */
   projectCwd?: string;
@@ -1634,6 +1634,14 @@ export interface ReadEntriesDeps {
   platform?: NodeJS.Platform;
   now?: () => number;
   log?: (msg: string) => void;
+}
+
+/** A catalogued conversation may temporarily lack a readable summary. Keep
+ * its id and activity clock available to the history UI, and retry next time. */
+export function sessionWithoutSummary(
+  id: string, cwd: string, overrides: SessionMetaOverrides, mtimeMs: number,
+): SessionListEntry {
+  return buildEntry(id, undefined, cwd, overrides, mtimeMs);
 }
 
 /** Read the requested page in order. Unified metadata already read for indexing can be reused. */

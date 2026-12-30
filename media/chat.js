@@ -31104,6 +31104,16 @@ ${fullText}`
         break;
       }
       case "sessions": {
+        if (msg.historyPending) {
+          // A reconnect confirms the conversation before its first page is ready.
+          if (msg.activeId !== undefined) {
+            confirmComposerSession(msg.activeId || null);
+            state.activeSessionId = msg.activeId || null;
+            noteRailTransitionSessions(msg, []);
+            noteHostIdentityKnown(msg.activeId || null);
+          }
+          break;
+        }
         const entries = uniqueSessionRows(msg.entries);
         const offset = msg.offset || 0;
         const open = !historyPopover.hidden;
