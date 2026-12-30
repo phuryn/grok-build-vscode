@@ -9,9 +9,9 @@ If you want an agent to do a task and bring the result back to this chat, use
 
 ## What you need
 
-- **Two chats that are loaded.** A chat is loaded while it is open or working,
-  and for up to an hour after you last used it. AFK Pilot keeps about eight chats
-  loaded. Open an older chat once to load it again.
+- **A chat to message.** Type `@` to see your eight most recent chats or type
+  part of a title to search this computer's history. Pick a closed chat and
+  it reopens in the background when your agent sends the message.
 - **For another computer:** both computers linked to the same AFK Pilot account
   ([how to link](phone.md#link-your-computer)), switched on, connected, and on
   AFK Pilot 4.17.26 or later. A cloud machine counts as a computer.
@@ -22,13 +22,14 @@ It works in Knowledge work and in Coding.
 
 ## Try it
 
-1. Open both chats. Give them clear names, so that the agent finds the right one.
-2. In the first chat, say what to pass on, and to which chat:
+1. In the first chat, type `@` and select the other chat. If it's on another
+   computer, open it there first.
+2. Say what to pass on.
 
-   > Tell the Codex chat "Checkout totals" that the discount field is now called
+   > Tell @Checkout totals that the discount field is now called
    > promoCode.
 
-   If you aren't sure what is loaded, ask: "List my live conversations."
+   Your agent can list open chats. Only you can select a closed chat.
 3. The first chat shows a line that starts with **Messaged**. Open it to read
    what the agent wrote and to see if it arrived.
 
@@ -64,19 +65,18 @@ between can see.
 
 ## If it doesn't work
 
-- **The agent can't find the chat.** Open that chat once, then ask again. In VS
-  Code, an agent sees the chats of its own window, not those of another VS Code
-  window on the same computer.
+- **The agent can't find the chat.** Use `@` to select it by title. Check that
+  its project is available and its agent is connected.
 - **Chats on the other computer are missing.** Look in
   [your dashboard](https://afkpilot.com/dashboard). If the computer is marked
   **Offline**, open AFK Pilot there. In VS Code, open the AFK Pilot panel once
   after you start VS Code.
 - **The line has a clock.** The message waits for you in the other chat. Open it
   and press **Run message**.
-- **The line has a red ✕.** The message was not delivered. The chat was closed, or
-  it already has five messages waiting. A chat that you continued with another
+- **The line has a red ✕.** The message was not delivered. The chat may have
+  failed to load or already have five messages queued. A chat that you continued with another
   agent can't receive messages: use the newer chat.
-- **The agent says delivery is unknown.** The other computer didn't answer in time.
-  Look at that chat before you send it again, because it may have arrived.
+- **The agent says delivery is unknown.** Check the other chat. The message may
+  already have arrived.
 - **A cloud machine refuses messages** while it installs an update. Try again a
   few minutes later.

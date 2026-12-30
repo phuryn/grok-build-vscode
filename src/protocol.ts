@@ -837,7 +837,7 @@ export type HostMsg =
   // Reply to the webview's `mentionQuery` (the composer's `@` file popover):
   // workspace-relative paths (forward slashes), ranked by src/mention.ts. The
   // echoed `query` lets the webview drop stale replies after further typing.
-  | { type: "mentionResults"; query: string; files: string[]; chats?: ChatMentionRow[]; chatQueryId?: number }
+  | { type: "mentionResults"; query: string; files: string[]; chats?: ChatMentionRow[]; chatQueryId?: number; historyPending?: true }
   /**
    * Answer to `listProjectDir` (remote file browse). `cwd` echoes the scoped
    * root; `relPath` is the listed directory ("" = repo root). No absolute host

@@ -53,6 +53,7 @@ vi.mock("../src/acp", async (importOriginal) => {
   const { EventEmitter } = await import("node:events");
   const actual = await importOriginal<typeof import("../src/acp")>();
   class FakeAcpClient extends EventEmitter {
+    supportsTurnFork() { return false; }
     setHumanWaitActive = vi.fn();
     provider: "grok" | "codex" | "claude" | "muse" | "agy";
     pickerModes?: string[];
@@ -132,6 +133,7 @@ vi.mock("../src/acp", async (importOriginal) => {
         this.emit("modeChanged", this.currentModeId);
       }
       if (startControl.museFailsAfterReplay) throw new Error("On request requires the shell sandbox");
+      if (sessionId === "tagged-history") this.emit("messageChunk", "Prior answer");
       this.emit("session", { sessionId });
       this.emit("sessionLoaded", { sessionId });
       return { sessionId };
@@ -179,6 +181,8 @@ vi.mock("../src/acp", async (importOriginal) => {
 });
 
 import { GrokSidebar } from "../src/sidebar";
+import { ChatMentionTargets } from "../src/chat-mentions";
+import { AgentSessionDirectory } from "../src/agent-session-directory";
 
 function makeSidebar(cwd: string): any {
   const sidebar = Object.create(GrokSidebar.prototype) as any;
@@ -1570,6 +1574,40 @@ describe("startSession bounded spawn retry", () => {
       text: "Failed to start Grok: Internal error",
     });
     expect(onboardings(sidebar)).toEqual([]);
+  });
+
+  it.each(["grok", "codex", "claude", "muse"] as const)("reopens a tagged %s chat through startup without taking the draft", async provider => {
+    const cwd = await fs.mkdtemp(path.join(tmpdir(), "mention-start-"));
+    try {
+      vi.stubEnv("GROK_HOME", cwd);
+      vi.stubEnv("CODEX_HOME", cwd);
+      vi.stubEnv("CLAUDE_CONFIG_DIR", cwd);
+      const sidebar = makeSidebar(cwd);
+      const sender = sidebar.focused;
+      sender.activeSessionId = "lead";
+      sender.client = { sessionId: "lead" };
+      sidebar.pool.add(sender);
+      const id = "tagged-history";
+      const recipient = Object.assign(new Session(), { cwd, activeSessionId: id, provider, hasHistory: true });
+      sidebar.pool.add(recipient);
+      Object.assign(sidebar, {
+        chatTargets: new ChatMentionTargets(), sessionLoadReservations: new Map(), openingForMessage: new Map(),
+        agentSessionDirectory: new AgentSessionDirectory(), agentMessageCounts: new Map([[id, 2]]),
+        connectedProviders: () => [provider], usableProviders: () => [provider], providerConnectionState: { [provider]: true },
+        authorizedSessionCwds: () => [cwd], resolveLocalRepoTarget: () => undefined,
+      });
+      const handle = sidebar.chatTargets.suggest({ id, cwd, provider });
+      sidebar.chatTargets.authorize("lead", `@Saved<afk-chat-mention handle="${handle}" length="6"/>`);
+      const result = await sidebar.agentMessaging().call(sender, "send_message", { handle, text: "Check" });
+      expect(result.text).toMatch(/^queued:/);
+      expect(recipient.client?.sessionId).toBe(id);
+      expect(recipient.agentMessages.consecutive).toBe(3);
+      expect(recipient.agentMessages.takeReady(false)?.text).toBe("Check");
+      expect(recipient.agentMessages.hasApproved).toBe(false);
+      expect(startControl.starts).toBe(1);
+      expect(sidebar.focused).toBe(sender);
+      expect(sidebar.restorePersistedDraft).not.toHaveBeenCalled();
+    } finally { await fs.rm(cwd, { recursive: true, force: true }); }
   });
 
   it("does not retry a plain failure once resume replay has begun", async () => {

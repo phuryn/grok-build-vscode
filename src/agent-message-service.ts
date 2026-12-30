@@ -44,7 +44,11 @@ export function callAgentMessagingTool<T extends { agentMessages: AgentMessageIn
     id, senderHandle: from.handle, title: from.title, harness: from.harness, machine: from.machine, text,
   });
   if (!delivery) return unavailable;
-  inboxChanged(target.session);
+  try {
+    inboxChanged(target.session);
+  } catch {
+    return { text: `delivery unknown: the message may already have run. Do not send it again.\nReceipt: ${id}` };
+  }
   return formatAgentDelivery(delivery, id, target.row);
 }
 

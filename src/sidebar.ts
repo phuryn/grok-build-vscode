@@ -61,10 +61,11 @@ import { parseSkillPackSelection } from "./skill-pack-wire";
 import { agentMcpEntry, HELPER_ROSTER_TOOL } from "./agent-mcp";
 import { agentMessageInboxFrame, agentMessagePrompt } from "./agent-message-inbox";
 import { AgentPeerMessaging } from "./agent-peer-messaging";
-import { AgentSessionDirectory, type AgentSessionCandidate } from "./agent-session-directory";
-import { isAgentMessageId, supportsAgentMessagingMcp } from "./agent-tools";
+import { AgentSessionDirectory, cleanAgentLabel, type AgentSessionCandidate, type AgentSessionRow } from "./agent-session-directory";
+import { AGENT_MESSAGE_UNAVAILABLE, callAgentMessagingTool } from "./agent-message-service";
+import { isAgentMessageId, supportsAgentMessagingMcp, type AgentToolReply } from "./agent-tools";
 import { helperApprovalStatus, resetHelperApprovals, type HelperApprovalStatus } from "./helper-consent";
-import { chatMentionDisplayText, matchChatMentions, presentChatMentions } from "./chat-mentions";
+import { ChatMentionTargets, chatMentionDisplayText, matchChatMentions, presentChatMentions, type ChatTarget, type LocalMention } from "./chat-mentions";
 import type { AcpProvider, BackendSessionListEntry } from "./acp-backend";
 import { usesAdapterHistory, isInternalProvider, INTERNAL_PROVIDERS, supportsSessionDeletion, supportsHistoryDeletion, supportsModeSwitching, supportsAutoAccept, supportsClientMcpServers, usesPerCallContextOccupancy, supportsFork, usesTextFork, supportsStopAndSend } from "./acp-backend";
 import { CODEX_ACP_ADAPTER_VERSION, CodexBackend, isCodexCredentialError } from "./codex-backend";
@@ -1044,6 +1045,7 @@ type NewChatSpawn = {
   deepseekHarness?: DeepSeekHarness; textFork?: { name: string; prompt: string };
 };
 type StartSessionOptions = {
+  backgroundMessage?: boolean;
   silent?: boolean; canReplace?: () => boolean; modelId?: string; deepseekHarness?: DeepSeekHarness;
   museMode?: MuseDefaultMode;
   agyRemoteClientId?: string; remoteStart?: boolean; continuation?: SessionContinuation;
@@ -1136,6 +1138,11 @@ export class GrokSidebar {
    */
   private pool = new Set<Session>();
   private readonly agentSessionDirectory = new AgentSessionDirectory<Session>();
+  private readonly chatTargets = new ChatMentionTargets();
+  private mentionFolders?: { epoch: number; at: number; cwds: string[] };
+  private mentionHistory?: { scope: string; at: number; rows: Promise<Map<string, SessionListEntry>> };
+  private readonly openingForMessage = new Map<string, Promise<Session | "missing-folder" | undefined>>();
+  private readonly agentMessageCounts = new Map<string, number>();
   private agentPeerMessaging?: AgentPeerMessaging<Session>;
   private agentBridge?: AgentBridge<{ session: Session; client: AcpClient; gen: number }>;
   private readonly helperToolClients = new WeakSet<AcpClient>();
@@ -4868,25 +4875,14 @@ export class GrokSidebar {
         this.revealConversationEditor(opened);
         return;
       }
-      const held = this.liveSessionById(id) ?? this.remoteClients.clients()
-        .map(clientId => this.remoteClients.active(clientId))
-        .find(session => session?.activeSessionId === id);
-      const session = held ?? this.newLocalSession();
-      if (!held && !this.configureLocalResumeSession(session, id, cwd)) {
+      const session = this.sessionForResume(id, cwd);
+      if (!session) {
         void this.host.showInformationMessage(this.l10n("Could not open this conversation."));
         return;
       }
-      if (!held) {
-        session.activeSessionId = id;
-        session.hasHistory = true;
-      }
       const tab = this.showEditorConversation(session, this.reusableEditor(reuse), id);
       if (!tab) return;
-      if (!session.client) {
-        this.pool.add(session);
-        this.bindSessionLoad(id, claim.reservation, session);
-        await this.startSession(id, session, "ensure", clock);
-      }
+      if (!session.client) await this.resumeReservedSession(id, claim.reservation, session, clock);
       if (tab.session === session && this.editorChats.has(tab)) {
         tab.targetId = undefined;
         if (tab.panel.visible) this.markRead(session);
@@ -8356,6 +8352,7 @@ Only continue if you trust this code.`,
 
       let result: Awaited<ReturnType<AcpClient["interject"]>>;
       try {
+        if (activeSessionId && !session.fromRoutine) this.chatTargets?.authorize(activeSessionId, displayText);
         const receipt = client.interject(rpcText, () => acknowledge(), images.length ? content : undefined, retire => {
           dispatched = true;
           retireReceipt = retire;
@@ -12820,14 +12817,47 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     }).catch((error) => this.logRecentHistoryError(error));
   }
 
-  private async *scanRecentHistory(
+  /** Share both the in-flight scan and its results across keystrokes. Typing
+   * only consumes adapter listings, never schedules a provider process. */
+  private chatMentionHistory(authorized: string[]): Promise<Map<string, SessionListEntry>> {
+    const now = Date.now();
+    const grokHome = resolveGrokHome(process.env);
+    const providers = this.adapterHistoryProviders();
+    const scope = JSON.stringify([grokHome, authorized, providers, this.recentHistoryRevision]);
+    if (this.mentionHistory?.scope === scope && now - this.mentionHistory.at < GrokSidebar.RECENT_POLL_MS) {
+      return this.mentionHistory.rows;
+    }
+    const rows = (async () => {
+      const catalogs = await recentSessionCatalogDirs(grokHome, authorized);
+      const scan = this.scanHistoryCatalog(authorized, providers, grokHome, now, catalogs, true);
+      let deadline = performance.now() + 2;
+      while (!this.recentHistoryStopped) {
+        const step = await scan.next();
+        if (step.done) {
+          const { byId } = step.value;
+          await this.learnAutomationMarkers([...byId.values()], "all");
+          return byId;
+        }
+        if (performance.now() >= deadline) {
+          await yieldToHost();
+          deadline = performance.now() + 2;
+        }
+      }
+      return new Map<string, SessionListEntry>();
+    })();
+    this.mentionHistory = { scope, at: now, rows };
+    return rows;
+  }
+
+  private async *scanHistoryCatalog(
     authorized: string[], providers: AcpProvider[], grokHome: string, now: number,
-    catalogs: Map<string, string[]>,
-  ): AsyncGenerator<void, Omit<RecentCatalog, "scope" | "grokHome" | "at">> {
+    catalogs: Map<string, string[]>, allAges: boolean,
+  ) {
     const log = (msg: string) => this.host.appendLine(msg);
     const disk = { fs: defaultFs, grokHome, log };
-    const agentHostCatalog = await readRecentAgentHostCatalog(grokHome, log);
-    const authorizedKeys = new Set(authorized.map(normalizeFsPath));
+    const recent = allAges && this.recentCatalog?.grokHome === grokHome
+      && now - this.recentCatalog.at < GrokSidebar.RECENT_POLL_MS ? this.recentCatalog : undefined;
+    const agentHostCatalog = recent?.agentHostCatalog ?? await readRecentAgentHostCatalog(grokHome, log);
     const indexes = this.grokHistoryIndexes ??= new Map();
     const legacyIndexes = new Map<string, SessionIndexEntry[]>();
     const perFolder = [];
@@ -12835,38 +12865,52 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       yield;
       const key = path.join(grokHome, normalizeFsPath(cwd));
       const cached = indexes.get(key);
-      const legacy = cached && now - cached.at < 2_000
+      const legacy = recent?.legacyIndexes.get(key) ?? (cached && now - cached.at < 2_000
         ? cached.entries
-        : await indexRecentLegacySessions(catalogs.get(cwd) ?? [], log);
+        : await indexRecentLegacySessions(catalogs.get(cwd) ?? [], log));
       legacyIndexes.set(key, legacy);
       perFolder.push({ cwd, entries: indexSessions({ ...disk, cwd, agentHostCatalog }, legacy) });
     }
     const index = mergeSessionIndexes(perFolder).filter(entry => !this.isHelperSession(entry.id));
     const indexedIds = new Set(index.map((entry) => entry.id));
-    const inHorizon = index.filter((entry) => withinHistoryHorizon(entry.mtimeMs, now));
-    const mtimeById = new Map(inHorizon.map((entry) => [entry.id, entry.mtimeMs]));
-    const cwdById = new Map(inHorizon.map((entry) => [entry.id, entry.cwd]));
+    const included = allAges ? index : index.filter((entry) => withinHistoryHorizon(entry.mtimeMs, now));
+    const mtimeById = new Map(included.map((entry) => [entry.id, entry.mtimeMs]));
+    const cwdById = new Map(included.map((entry) => [entry.id, entry.cwd]));
     const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
     const byId = new Map<string, SessionListEntry>();
-    for (let offset = 0; offset < inHorizon.length; offset += 2) {
+    for (let offset = 0; offset < included.length; offset += 2) {
       yield;
-      const ids = inHorizon.slice(offset, offset + 2).map((entry) => entry.id);
+      const ids = included.slice(offset, offset + 2).map((entry) => entry.id);
       for (const entry of this.readEntriesCachedMulti(ids, mtimeById, cwdById, overrides, grokHome, log, agentHostCatalog, catalogs)) {
         byId.set(entry.id, entry);
       }
     }
     for (const provider of providers) {
       const history = this.adapterHistory(provider)?.cache;
+      // On first use the rail may still be filling this cache. Join that
+      // listing only when needed. A warm picker never waits for a refresh.
+      if (allAges && authorized.some(cwd => !history?.has(projectProviderKey(cwd)))) {
+        await this.adapterHistoryRuns?.get(provider);
+      }
       for (const cwd of authorized) {
         yield;
         const rows = history?.get(projectProviderKey(cwd));
-        if (!rows) this.scheduleAdapterHistoryRefresh(provider, cwd, authorized, true);
+        if (!rows && !allAges) this.scheduleAdapterHistoryRefresh(provider, cwd, authorized, true);
         const key = normalizeFsPath(cwd);
         for (const entry of rows ?? []) {
           if (normalizeFsPath(entry.cwd) === key) byId.set(entry.id, entry);
         }
       }
     }
+    return { byId, indexedIds, agentHostCatalog, legacyIndexes, overrides };
+  }
+
+  private async *scanRecentHistory(
+    authorized: string[], providers: AcpProvider[], grokHome: string, now: number, catalogs: Map<string, string[]>,
+  ): AsyncGenerator<void, Omit<RecentCatalog, "scope" | "grokHome" | "at">> {
+    const { byId, indexedIds, agentHostCatalog, legacyIndexes, overrides } =
+      yield* this.scanHistoryCatalog(authorized, providers, grokHome, now, catalogs, false);
+    const authorizedKeys = new Set(authorized.map(normalizeFsPath));
     for (const [id, meta] of Object.entries(overrides)) {
       if (!meta.promptHandoff || meta.sentAt !== undefined || !meta.providerCwd || byId.has(id) || indexedIds.has(id)
         || agentHostCatalog.has(id) || !authorizedKeys.has(normalizeFsPath(meta.providerCwd))) continue;
@@ -16663,7 +16707,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           } catch (e) {
             // Claude and Codex may publish an id before there is anything on
             // disk. A continuation that has never sent can safely get a new id.
-            if (unsentContinuation && !session.historyEventCount && !session.userMessageCount && !client.isCredentialError(e)) {
+            if (!opts.backgroundMessage && unsentContinuation && !session.historyEventCount && !session.userMessageCount && !client.isCredentialError(e)) {
               const { sessionId } = await client.newSession(defaultModel || undefined);
               await this.replaceUnsentContinuation(resumeId, sessionId);
               replacedUnsent = true;
@@ -16835,6 +16879,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       }
       // Session is live — unlock the composer and flush anything typed during
       // the startup window (#37).
+      if (resumeId && session.activeSessionId === resumeId) this.restoreAgentMessageCount(session, resumeId);
       session.priming = false;
       session.needsProvider = false;
       if (!resumeId && compactAt !== undefined && session.provider === "grok") {
@@ -16855,7 +16900,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.emit(session, { type: "setBusy", value: false });
       // A draft this conversation lost to a provider sign-out comes back with
       // it, before the queue flushes — the composer is where it was typed.
-      this.restorePersistedDraft(session);
+      if (!opts.backgroundMessage) this.restorePersistedDraft(session);
       if (session.queuedSends.length) this.emitQueuedSends(session);
       if (gen === session.gen) void this.maybeFlushQueuedSends(session);
       // A spontaneous death during startup detaches the pipe (see the exit
@@ -16960,7 +17005,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
               // which is the slowest part of the open it was meant to explain.
               // `startSessionBody` clears the phases on entry, so the second
               // pass writes one set of names, not two.
-              return await this.startSessionBody(resumeId, session, intent, clock); // same exclusive; do not re-enter the tail
+              return await this.startSessionBody(resumeId, session, intent, clock, opts); // same exclusive; do not re-enter the tail
             }
           } finally {
             this.reactiveDowngradeInFlight = false;
@@ -19216,6 +19261,14 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           && (!this.cloudHostUpdate || this.cloudHostUpdate.admitting)
           && (origin === "local" || (remoteBound && allowFromRemote("send", GrokSidebar.REMOTE_TIER)));
         const peerRows = eligible ? this.agentMessaging().chatMentionPeers().catch(() => []) : undefined;
+        // VS Code discovers project folders from history too. Reuse that
+        // lookup for a burst of typing. A folder close invalidates it at once.
+        const now = Date.now();
+        if (eligible && (!this.mentionFolders || this.mentionFolders.epoch !== this.authEpoch || now - this.mentionFolders.at >= 1_000)) {
+          this.mentionFolders = { epoch: this.authEpoch, at: now, cwds: this.authorizedSessionCwds() };
+        }
+        const folders = eligible ? this.mentionFolders : undefined;
+        const history = folders ? this.chatMentionHistory(folders.cwds).catch(() => new Map<string, SessionListEntry>()) : undefined;
         let files: string[] = [];
         try {
           if (chatQueryId === undefined || !/\s/.test(msg.query)) {
@@ -19225,22 +19278,23 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         } catch (e) {
           this.host.appendLine(`[mention] index failed: ${(e as Error).message}`);
         }
-        const reply = (peers: Awaited<NonNullable<typeof peerRows>> = []) => {
+        let peers: AgentSessionRow[] = [];
+        let entries: Map<string, SessionListEntry> | undefined;
+        const reply = () => {
           if (attachmentOwner() !== session || session.client !== owner || (!tab && !requester && this.focused !== session)) return;
-          const live = eligible ? this.liveAgentSessions() : [];
-          const canSend = live.some(entry => entry.session === session && !entry.readOnly);
-          const chats = canSend ? matchChatMentions(
-            live.filter(entry => entry.session !== session && !entry.readOnly && entry.session.agentMessages.canReceive).map(entry => entry.row),
-            peers, msg.query,
-          ) : undefined;
+          const chats = folders && folders.epoch === this.authEpoch
+            ? this.chatMentionRows(session, msg.query, peers, folders.cwds, entries) : undefined;
           const frame: HostMsg = { type: "mentionResults", query: msg.query, files,
-            ...(chatQueryId !== undefined ? { chatQueryId, chats } : {}) };
+            ...(chatQueryId !== undefined ? { chatQueryId, chats } : {}),
+            ...(chats && !entries ? { historyPending: true } : {}) };
           if (requester) this.sendRemoteRequester(requester, frame);
           else replyLocal(frame);
         };
         reply();
-        const peers = await peerRows;
-        if (peers?.length) reply(peers);
+        await Promise.all([
+          history?.then(rows => { entries = rows; reply(); }),
+          peerRows?.then(rows => { if (rows.length) { peers = rows; reply(); } }),
+        ]);
         break;
       }
       case "addMentionFile": {
@@ -20349,17 +20403,145 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     return this.agentPeerMessaging ??= new AgentPeerMessaging(
       () => this.liveAgentSessions(),
       () => this.uplink?.peerConnection,
-      (target) => {
-        this.emit(target, agentMessageInboxFrame(target));
-        // A message that went straight in runs now if the recipient is idle, else when its turn ends.
-        void this.maybeFlushQueuedSends(target);
-      },
+      target => this.agentInboxChanged(target),
       () => !this.cloudHostUpdate || this.cloudHostUpdate.admitting,
+      (sender, from, handle, text) => {
+        const target = sender.activeSessionId && this.chatTargets.resolve(sender.activeSessionId, handle);
+        return target ? this.sendChatMention(sender, from, handle, target, text) : undefined;
+      },
     );
   }
 
-  private liveAgentSessions() {
-    const authorized = this.authorizedSessionCwds();
+  private agentInboxChanged(target: Session): void {
+    this.emit(target, agentMessageInboxFrame(target));
+    void this.maybeFlushQueuedSends(target);
+  }
+
+  private async sendChatMention(sender: Session, from: string, handle: string, target: ChatTarget, text: string): Promise<AgentToolReply> {
+    const { id, cwd, provider } = target;
+    const failed = (reason: string): AgentToolReply => ({ text: reason, isError: true });
+    const loadFailed = "Could not load the tagged chat. The message was not queued.";
+    const disconnected = "The tagged chat's agent is not connected. The message was not queued.";
+    const allowed = () => {
+      const meta = this.continuationMeta(id);
+      return (!this.cloudHostUpdate || this.cloudHostUpdate.admitting)
+        && !this.recentRemovedIds?.has(id) && !this.automatedSessionCache?.get(id)
+        && !this.isHelperSession(id) && !isRoutineRun(meta) && !meta?.continuedIn
+        && (!meta?.provider || meta.provider === provider)
+        && !!sender.activeSessionId && this.chatTargets.resolve(sender.activeSessionId, handle) === target;
+    };
+    if (!allowed()) return AGENT_MESSAGE_UNAVAILABLE;
+    if (!this.usableProviders().includes(provider)) return failed(disconnected);
+
+    // Only the open is shared and timed. A late completion has no message
+    // to deliver. Leave headroom for the MCP caller's 30-second deadline.
+    let opening = this.openingForMessage.get(id);
+    if (!opening) {
+      opening = this.openChatMention(target);
+      this.openingForMessage.set(id, opening);
+    }
+    let ready: Session | "missing-folder" | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      ready = await Promise.race([opening, new Promise<undefined>(resolve => {
+        timer = setTimeout(() => resolve(undefined), 20_000);
+      })]);
+      if (ready === "missing-folder") return failed("The tagged chat's folder is missing. The message was not queued.");
+      if (!this.usableProviders().includes(provider)) return failed(disconnected);
+      if (!ready) return failed(loadFailed);
+    } catch {
+      return failed(loadFailed);
+    } finally {
+      clearTimeout(timer);
+      if (this.openingForMessage.get(id) === opening) this.openingForMessage.delete(id);
+    }
+
+    // No await from the last identity checks through the single inbox commit.
+    if (!allowed()) return AGENT_MESSAGE_UNAVAILABLE;
+    const live = this.liveAgentSessions();
+    if (!live.some(entry => entry.session === sender && entry.row.handle === from && !entry.readOnly)) return AGENT_MESSAGE_UNAVAILABLE;
+    const recipient = live.find(({ session }) => session === ready && session.activeSessionId === id && session.provider === provider
+      && pathsEqual(this.sessionCwd(session), cwd) && !session.replaying && !session.fromRoutine && session.hasHistory);
+    if (!recipient) return failed(loadFailed);
+    return callAgentMessagingTool(live, sender, "send_message", { handle: recipient.row.handle, text },
+      session => this.agentInboxChanged(session));
+  }
+
+  private async openChatMention({ id, cwd, provider }: ChatTarget): Promise<Session | "missing-folder" | undefined> {
+    const claim = this.reserveSessionLoad(id);
+    if (!claim) {
+      // Join a desk or phone load, including its failure. Never retry a load
+      // just because another view released its reservation.
+      await this.sessionLoadReservations.get(id)?.completion;
+      return this.liveSessionById(id);
+    }
+    const { reservation } = claim;
+    try {
+      if (!await fs.promises.stat(cwd).then(stat => stat.isDirectory(), () => false)) return "missing-folder";
+      if (!cwdIsAuthorized(cwd, this.authorizedSessionCwds(), pathsEqual)) return;
+      const session = this.sessionForResume(id, cwd, provider);
+      if (!session || session.deleted || session.provider !== provider || !pathsEqual(this.sessionCwd(session), cwd)) return;
+      if (session.client || this.sessionStartTails?.has(session)) {
+        await this.waitForSessionStart(session);
+        return session;
+      }
+      const held = this.pool.has(session);
+      try {
+        const client = await this.resumeReservedSession(id, reservation, session, undefined, {
+          silent: true, backgroundMessage: true,
+          canReplace: () => !session.deleted && session.activeSessionId === id && this.sessionLoadReservations.get(id) === reservation,
+        });
+        if (client && session.client === client) return session;
+      } finally {
+        if (!held && !session.client) this.pool.delete(session);
+      }
+    } finally {
+      this.releaseSessionLoad(id, reservation);
+    }
+  }
+
+  private chatMentionRows(sender: Session, query: string, peers: AgentSessionRow[], authorized: string[], history?: Map<string, SessionListEntry>) {
+    const live = this.liveAgentSessions(authorized);
+    if (!live.some(entry => entry.session === sender && !entry.readOnly)) return;
+    const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
+    const folders = new Set(authorized.map(normalizeFsPath));
+    const open = new Map(live.map(entry => [entry.session.activeSessionId!, entry]));
+    const deleted = new Set([...this.pool].filter(session => session.deleted).map(session => session.activeSessionId));
+    const matches: { at: number; row: LocalMention }[] = [];
+    const search = query.toLowerCase();
+    const add = (id: string, entry?: SessionListEntry) => {
+      const current = open.get(id);
+      const session = current?.session;
+      const meta = overrides[id];
+      if (id === sender.activeSessionId || deleted.has(id) || meta?.continuedIn || isRoutineRun(meta) || session?.fromRoutine
+        || this.recentRemovedIds?.has(id) || entry?.kind === "subagent" || entry?.automated || this.automatedSessionCache?.get(id)
+        || (session && (!session.agentMessages.canReceive || !session.hasHistory || this.isHelperSession(id)))) return;
+      const cwd = session ? this.sessionCwd(session) : entry!.cwd;
+      const provider = session?.provider ?? entry?.provider ?? "grok";
+      if (!folders.has(normalizeFsPath(cwd)) || (meta?.provider && meta.provider !== provider)) return;
+      if (!session && !meta?.sentAt && !entry?.numMessages && !entry?.rawSummary.trim()) return;
+      const title = cleanAgentLabel(meta?.customName?.trim() || session?.agentTitle || entry?.displayName
+        || meta?.autoName || session?.firstUserMessageForTitle, "New session");
+      if (!title.toLowerCase().includes(search)) return;
+      const at = Math.max(entry?.updatedAt ?? 0, meta?.activeAt ?? 0, meta?.sentAt ?? 0);
+      matches.push({ at: at || session?.lastActiveAt || 0, row: {
+        handle: () => this.chatTargets.suggest({ id, cwd, provider }),
+        title, harness: providerDisplayName(provider), machine: "", state: current?.row.state ?? "idle",
+        project: current?.row.project ?? cleanAgentLabel(path.basename(meta?.managedWorktreeProject || cwd), "No project"),
+      } });
+    };
+    for (const id of open.keys()) add(id, this.recentSends?.get(id) ?? history?.get(id)
+      ?? this.recentCatalog?.byId.get(id) ?? this.sessionCache.get(id)?.entry);
+    if (history) {
+      for (const [id, entry] of history) if (!open.has(id)) add(id, this.recentSends?.get(id) ?? entry);
+      for (const [id, entry] of this.recentSends ?? []) if (!open.has(id) && !history.has(id)) add(id, entry);
+    }
+    matches.sort((a, b) => b.at - a.at);
+    return matchChatMentions(matches.slice(0, 8).map(match => match.row), peers, query);
+  }
+
+  private liveAgentSessions(mentionFolders?: string[]) {
+    const authorized = mentionFolders ?? this.authorizedSessionCwds();
     const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
     const candidates: AgentSessionCandidate<Session>[] = [];
     for (const session of this.pool) {
@@ -20367,7 +20549,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       if (!id || session.deleted || !sessionReadyForPrompt(session) || session.client?.sessionId !== id) continue;
       const cwd = this.sessionCwd(session);
       if (!cwdIsAuthorized(cwd, authorized, pathsEqual)) continue;
-      const project = this.resolveLocalRepoTarget(cwd);
+      const project = mentionFolders
+        ? this.railCatalogRows?.find(row => pathsEqual(row.cwd, session.worktree?.project ?? cwd))
+        : this.resolveLocalRepoTarget(cwd);
       candidates.push({
         session, sessionId: id, lifetime: session.client,
         title: overrides[id]?.customName?.trim() || session.agentTitle || overrides[id]?.autoName,
@@ -21313,8 +21497,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const listed = new Map<string, BackendSessionListEntry[]>();
     if (provider === "agy") {
       const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
-      const pinned = new Set(Object.entries(overrides).filter(([, meta]) => typeof meta?.pinnedAt === "number").map(([id]) => id));
-      const scan = scanAgyCatalog(process.platform, { since: Date.now() - HISTORY_HORIZON_MS, keepIds: pinned });
+      const scan = scanAgyCatalog(process.platform, {});
       let step = scan.next();
       let deadline = performance.now() + 3;
       while (!step.done) {
@@ -21795,6 +21978,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   }
 
   private forgetRecentSessions(ids: string[]): void {
+    this.chatTargets?.forget(new Set(ids));
+    for (const id of ids) this.agentMessageCounts?.delete(id);
     this.grokHistoryIndexes?.clear();
     this.recentHistoryRevision = (this.recentHistoryRevision ?? 0) + 1;
     const removed = this.recentRemovedIds ??= new Set();
@@ -25381,6 +25566,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const gen = session.gen;
     // Anything but an agent message is the person (or their routine) speaking: agent messages may go straight in again.
     if (!agentMessage) {
+      if (session.activeSessionId && !session.fromRoutine) this.chatTargets?.authorize(session.activeSessionId, text);
       session.agentMessages.personSent();
       this.agentHelpers?.personSent(session);
     }
@@ -28901,7 +29087,19 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     return client;
   }
 
+  private restoreAgentMessageCount(session: Session, id: string): void {
+    const count = this.agentMessageCounts?.get(id);
+    if (count) {
+      session.agentMessages.restoreConsecutive(count);
+      this.agentMessageCounts.delete(id);
+    }
+  }
+
   private clearAgentMessages(session: Session): void {
+    const id = session.activeSessionId;
+    if (id && !session.deleted && session.agentMessages.consecutive) {
+      this.agentMessageCounts.set(id, session.agentMessages.consecutive);
+    }
     if (session.agentMessages.clear()) this.emit(session, agentMessageInboxFrame(session));
   }
 
@@ -28959,7 +29157,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       (session) => this.remoteClients.isActiveValueVisible(session),
       (session) => !!this.editorChatFor(session),
     ).map(candidate => ({
-      ...candidate, hasRunningBackgroundCommand: candidate.session.client?.hasRunningBackgroundCommand?.(),
+      ...candidate,
+      hasPendingMessage: candidate.session.agentMessages.hasApproved || candidate.session.priming
+        || !!(candidate.session.activeSessionId && this.openingForMessage?.has(candidate.session.activeSessionId)),
+      hasRunningBackgroundCommand: candidate.session.client?.hasRunningBackgroundCommand?.(),
       hasLiveDelegatedWork: this.keepsDelegatedWork(candidate.session),
     }));
     const doomed = selectReapable(candidates, {
@@ -30555,14 +30756,34 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     this.postRepoCatalog();
   }
 
-  private configureLocalResumeSession(session: Session, id: string, sessionCwd?: string): boolean {
+  private sessionForResume(id: string, cwd?: string, provider?: AcpProvider): Session | undefined {
+    const held = this.liveSessionById(id) ?? this.remoteClients.clients()
+      .map(clientId => this.remoteClients.active(clientId))
+      .find(session => session?.activeSessionId === id);
+    if (held) return held;
+    const session = this.newLocalSession();
+    if (!this.configureLocalResumeSession(session, id, cwd, provider)) return;
+    session.activeSessionId = id;
+    session.hasHistory = true;
+    return session;
+  }
+
+  private resumeReservedSession(
+    id: string, reservation: SessionLoadReservation, session: Session, clock?: OpenClock, options?: StartSessionOptions,
+  ) {
+    this.pool.add(session);
+    this.bindSessionLoad(id, reservation, session);
+    return this.startSession(id, session, "ensure", clock, options);
+  }
+
+  private configureLocalResumeSession(session: Session, id: string, sessionCwd?: string, catalogProvider?: AcpProvider): boolean {
     if (this.isHelperSession(id)) return false;
     // Session cwd is resolved host-side from the on-disk catalog. The message
     // may name an id (and optionally a look-first cwd that must already be
     // trusted); it never supplies the process root.
     const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
     const o = overrides[id];
-    session.provider = o?.provider ?? "grok";
+    session.provider = o?.provider ?? catalogProvider ?? "grok";
     const trustedCwds = this.localTrustedSessionCwds(overrides);
     const candidates = orderedResumeCwdCandidates({
       messageCwd: sessionCwd,

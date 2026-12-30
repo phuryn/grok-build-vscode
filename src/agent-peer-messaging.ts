@@ -65,6 +65,7 @@ export class AgentPeerMessaging<T extends { agentMessages: AgentMessageInbox }> 
     private readonly inboxChanged: (target: T) => void,
     /** False while this host is about to exit (a cloud machine updating itself): an accepted message would be lost. */
     private readonly accepting: () => boolean = () => true,
+    private readonly sendMention?: (sender: T, from: string, handle: string, text: string) => Promise<AgentToolReply> | undefined,
   ) {}
 
   async call(sender: T, name: string, args: unknown): Promise<AgentToolReply> {
@@ -100,6 +101,9 @@ export class AgentPeerMessaging<T extends { agentMessages: AgentMessageInbox }> 
             this.rememberReceipt(sender, from.handle, id, target);
           }
           return response;
+        }
+        if (!live.some(entry => entry.row.handle === handle)) {
+          return this.sendMention?.(sender, from.handle, handle, text) ?? unavailable;
         }
       }
     }

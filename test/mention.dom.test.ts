@@ -27,6 +27,25 @@ function key(h: Harness, k: string): void {
 
 const mentionQueries = (h: Harness) => h.posted.filter((p) => p.type === "mentionQuery");
 
+it("waits for closed chats across a space and an empty first reply", () => {
+  const h = bootWebview({ vscode: true });
+  dispatch(h.window, { type: "initialState", capabilities: { chatMentions: true } });
+  dispatch(h.window, { type: "session", sessionId: "lead", provider: "grok", models: [] });
+  dispatch(h.window, { type: "setBusy", value: false });
+  typeInComposer(h, "Ask @Old");
+  dispatch(h.window, { type: "mentionResults", query: "Old", historyPending: true, chats: [], files: [] });
+  typeInComposer(h, "Ask @Old ch");
+  expect(mentionQueries(h).at(-1)?.query).toBe("Old ch");
+  dispatch(h.window, { type: "mentionResults", query: "Old ch", historyPending: true, chats: [], files: [] });
+  key(h, "Enter");
+  expect(h.posted.some(msg => msg.type === "send")).toBe(false);
+  const handle = "11111111-1111-4111-8111-111111111111";
+  dispatch(h.window, { type: "mentionResults", query: "Old ch", chats: [{ title: "Old chat", handle, harness: "Grok" }] });
+  key(h, "Enter");
+  key(h, "Enter");
+  expect(h.posted.find(msg => msg.type === "send")?.text).toContain(handle);
+});
+
 it("keeps the chosen chat when Enter follows removal of the trailing space", () => {
   const h = bootWebview({ vscode: true });
   dispatch(h.window, { type: "initialState", capabilities: { chatMentions: true } });

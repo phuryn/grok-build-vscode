@@ -25279,7 +25279,8 @@ ${fullText}`
     }
     let q = getMentionQuery(input.value, caret);
     let anchor = q === null ? -1 : caret - q.length - 1;
-    if (q === null && mentionAnchor >= 0 && state.mentionFiles.some(row => typeof row !== "string")) {
+    if (q === null && mentionAnchor >= 0 && (state.mentionFiles.some(row => typeof row !== "string")
+        || (state.hostCaps?.chatMentions && Date.now() < mentionPendingUntil))) {
       const phrase = input.value.slice(mentionAnchor, caret);
       if (/^@[^@\r\n\t]{1,100}$/.test(phrase)
           && (phrase.slice(1).startsWith(state.mentionQuery) || state.mentionQuery?.startsWith(phrase.slice(1)))) {
@@ -29894,7 +29895,7 @@ ${fullText}`
         // moved on) while this reply was in flight.
         if (!mentionPopover || state.mentionQuery === null || msg.query !== state.mentionQuery
             || (msg.chatQueryId !== undefined && msg.chatQueryId !== mentionQueryId)) break;
-        mentionPendingUntil = 0;
+        if (!msg.historyPending || msg.chats?.length) mentionPendingUntil = 0;
         const active = state.mentionFiles[state.mentionActive];
         state.mentionFiles = [...(chatMentions && Array.isArray(msg.chats) ? msg.chats : []), ...(msg.files || [])];
         if (!state.mentionFiles.length) {

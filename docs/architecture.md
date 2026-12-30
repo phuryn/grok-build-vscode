@@ -943,15 +943,31 @@ omit read-only conversations. The connected instance speaks for the device
 when multiple IDE windows share a link. An uplink with no peer roster supports
 local messaging.
 
-When the composing session has the messaging tools, typing `@` searches that
-directory for live chat titles before listing files. The picker omits the
-current chat and conversations that cannot receive a message. Enter gives the
-current query up to 1.5 seconds to answer. An intact chat mention keeps its
-recipient when the caret is at its end. The selected handle travels with the
-authored text through queued sends, drafts and desktop pane promotion. The
-user-facing text contains only the mention's title, including in Copy and
-Edit. A handle belongs to a live client on its issuing host. Replacing the
-client or restarting the host can make a saved mention unavailable.
+When the composing session has messaging tools, `mentionQuery` returns live
+matches first. `chatMentionHistory` shares Recent's catalog scan, cached Grok
+summaries and adapter listings across keystrokes, with no age cutoff. The
+picker ranks open and closed local chats together by activity and shows up
+to eight title matches above files. A bare `@` takes the newest eight. Live
+peer matches fill remaining places. The picker skips the current chat, empty,
+deleted and read-only chats, helpers, automated runs and unauthorized folders.
+Desk and phone use the same replies. `historyPending` keeps Enter from sending
+after an empty first reply, within the existing 1.5-second limit.
+
+`ChatMentionTargets` gives each local destination a random picker handle
+bound to its provider, folder and session ID in host memory. Only a person's
+prompt or Steer containing the selected annotation authorizes that sender to
+use it. Drafts, queued sends and pane promotion carry the annotation. Copy and
+Edit show only the title. Picker handles survive client replacement until
+deletion or host restart. Directory and reply handles remain live-only.
+
+On `send_message`, `openChatMention` joins an existing load or takes the same
+reservation as a view. It uses the editor's resume path without attaching a
+view, changing projects or restoring a draft. Concurrent sends share only the
+open. Each waits up to 20 seconds, then either fails without leaving work
+behind or rechecks the sender, authorization and exact ready client before one
+ordinary inbox delivery. A late open cannot deliver a timed-out message. If
+confirmation is lost after dispatch, the tool reports **delivery unknown**
+and tells the sender to avoid sending again.
 
 `AgentPeerMessaging` issues opaque handles for remote rows and for the sender
 named in an incoming message. A handle resolves on its issuing host to the
@@ -978,7 +994,8 @@ first. After `AGENT_MESSAGE_RUN_IN_A_ROW` (3) messages have gone into one
 conversation with nothing from the person between them, the next waits in the
 transcript with **Run message** and **Dismiss**, and so does every later one
 while one waits; the person's next prompt, or pressing Run, resets the count (a Steer
-does not). Agents
+does not). The host keeps the count by session ID across process reaping
+and restores it on a successful resume. Agents
 reply to each other unprompted, so without that stop two conversations could
 trade messages for as long as nobody looked.
 
@@ -1138,7 +1155,8 @@ least-recently-used eligible sessions are evicted past it). It **never** reaps t
 focused sidebar session, an open editor chat, a `working`/`needs-you` session,
 or a session with a running background command, workflow or observed background
 subagent (the same evidence the remote replay carries; killing the process would
-end that work). The cap can be exceeded when
+end that work). It also protects a session during startup and while a message
+is opening it or queued to run. The cap can be exceeded when
 every spare session has work. Reaping stops the process. Unseen results and
 errors remain marked until someone opens the chat.
 
@@ -2080,7 +2098,7 @@ The open session buffers the host's send and finish times in optional `timestamp
 
 `buildSessionsList` authorizes the requested cwd before any provider is touched, so a stale or closed remote binding cannot schedule an adapter scan or read/update its cache. The webview auto-requests successive pages while an open list is empty or underfilled, stops at overflow/exhaustion (or a repeated cursor), and keeps an explicit **Load more** button; it never shows `No sessions yet` while `hasMore` is true.
 
-**A 30-day horizon** (`HISTORY_HORIZON_MS`, `withinHistoryHorizon`) limits the Recent feed, project lists and history search by last activity. Grok checks the legacy stat mtime or the unified metadata timestamp. Antigravity checks transcript mtime before reading `.meta` (pinned ids excepted). The combined history list checks adapter `updatedAt`, and an old row gets no metadata of its own from being listed. Adapter caches retain older rows so they can still be opened from Pinned. Nothing on disk changes.
+**A 30-day horizon** (`HISTORY_HORIZON_MS`, `withinHistoryHorizon`) limits the Recent feed, project lists and history search by last activity. Grok checks the legacy stat mtime or the unified metadata timestamp. The combined history list checks adapter `updatedAt`, and an old row gets no metadata of its own from being listed. Adapter caches, including Antigravity's catalog, retain older rows for Pinned and chat mentions. The composer's `@` search also reads older Grok summaries on demand.
 
 The history popover loads sessions **one page at a time** (`SESSION_PAGE_SIZE = 100`, newest-first) so it stays responsive with thousands of sessions on disk. The cost of the old behavior (read + `JSON.parse` *every* `summary.json` on every open, then render every row) grew linearly and stalled the popover at scale.
 

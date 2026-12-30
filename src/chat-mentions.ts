@@ -1,5 +1,7 @@
+import { randomUUID } from "node:crypto";
 import type { AgentSessionRow } from "./agent-session-directory";
 import type { HostMsg } from "./protocol";
+import type { SessionListEntry } from "./sessions";
 
 export interface ChatMentionRow {
   handle: string;
@@ -10,15 +12,17 @@ export interface ChatMentionRow {
   working: boolean;
 }
 
+export type LocalMention = Omit<AgentSessionRow, "handle"> & { handle: string | (() => string) };
+
 export function matchChatMentions(
-  local: readonly AgentSessionRow[], peers: readonly AgentSessionRow[], query: string,
+  local: readonly LocalMention[], peers: readonly AgentSessionRow[], query: string,
 ): ChatMentionRow[] {
   const search = query.toLowerCase();
   return [...local.map(row => ({ row, remote: false })), ...peers.map(row => ({ row, remote: true }))]
     .filter(({ row }) => row.title.toLowerCase().includes(search))
     .slice(0, 8)
     .map(({ row, remote }) => ({
-      handle: row.handle,
+      handle: typeof row.handle === "function" ? row.handle() : row.handle,
       title: row.title,
       harness: row.harness,
       project: row.project,
@@ -28,8 +32,48 @@ export function matchChatMentions(
 }
 
 const { decodeChatMentions } = require("../media/chat-mentions.js") as {
-  decodeChatMentions(text: string): { text: string };
+  decodeChatMentions(text: string): { text: string; mentions: { handle: string }[] };
 };
+
+export type ChatTarget = Required<Pick<SessionListEntry, "id" | "cwd" | "provider">>;
+
+/** Picker handles are never directory or reply handles. Even a suggestion is
+ * inert until the person includes its annotation in a prompt to this sender. */
+export class ChatMentionTargets {
+  private readonly handles = new Map<string, string>();
+  private readonly targets = new Map<string, { target: ChatTarget; senders: Set<string> }>();
+
+  suggest(target: ChatTarget): string {
+    const key = JSON.stringify([target.provider, target.cwd, target.id]);
+    const existing = this.handles.get(key);
+    if (existing) return existing;
+    const handle = randomUUID();
+    this.handles.set(key, handle);
+    this.targets.set(handle, { target, senders: new Set() });
+    return handle;
+  }
+
+  authorize(senderId: string, text: string): void {
+    for (const { handle } of decodeChatMentions(text).mentions) this.targets.get(handle)?.senders.add(senderId);
+  }
+
+  resolve(senderId: string, handle: string): ChatTarget | undefined {
+    const pick = this.targets.get(handle);
+    if (pick?.senders.has(senderId) && pick.target.id !== senderId) return pick.target;
+  }
+
+  forget(ids: ReadonlySet<string>): void {
+    for (const [key, handle] of this.handles) {
+      const { target, senders } = this.targets.get(handle)!;
+      if (ids.has(target.id)) {
+        this.handles.delete(key);
+        this.targets.delete(handle);
+      } else {
+        for (const sender of senders) if (ids.has(sender)) senders.delete(sender);
+      }
+    }
+  }
+}
 export const chatMentionDisplayText = (text: string): string => decodeChatMentions(text).text;
 
 /** Some provider catalogs derive a clipped title directly from the prompt. */

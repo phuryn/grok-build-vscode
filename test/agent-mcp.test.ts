@@ -32,6 +32,13 @@ describe("AFK Pilot MCP protocol", () => {
     expect(reply).toMatchObject({ result: { isError: true, content: [{ type: "text", text: "unavailable" }] } });
   });
 
+  it("does not invite a second send when the delivery reply was lost", async () => {
+    const reply = await handleAgentMcpMessage({
+      jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "send_message", arguments: { text: "hello" } },
+    }, async () => { throw new Error("reply lost"); });
+    expect(reply).toMatchObject({ result: { content: [{ text: expect.stringMatching(/^delivery unknown:.*Do not send/) }] } });
+  });
+
   it("reads split stdio lines and survives malformed JSON and invalid requests", async () => {
     const input = new PassThrough();
     const output = new PassThrough();

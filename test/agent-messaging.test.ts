@@ -159,6 +159,21 @@ it("delivers straight in as the bound sender, holds after three in a row, and ke
   expect(send({ receipt: evicted })).toEqual(agentMessageNotPending(evicted));
 });
 
+it("reports unknown delivery with a receipt after an inbox notification failure, without retrying", () => {
+  const live = new AgentSessionDirectory<{ agentMessages: AgentMessageInbox }>().list(["sender", "recipient"].map(sessionId => ({
+    sessionId, session: { agentMessages: new AgentMessageInbox() }, harness: "Grok", projectCwd: "/repo", waiting: false,
+  })), "Desk");
+  const id = randomUUID();
+  const notify = vi.fn(() => { throw new Error("view closed"); });
+  const result = callAgentMessagingTool(live, live[0].session, "send_message",
+    { handle: live[1].row.handle, text: "Only once" }, notify, () => id);
+  expect(result.text).toMatch(/^delivery unknown:.*Do not send/);
+  expect(result.text).toContain(id);
+  expect(notify).toHaveBeenCalledOnce();
+  expect(live[1].session.agentMessages.takeReady(false)?.id).toBe(id);
+  expect(live[1].session.agentMessages.hasApproved).toBe(false);
+});
+
 it("offers the messaging server to every supported harness", () => {
   expect(["grok", "codex", "claude", "muse", "agy", "deepseek"].filter((p) =>
     supportsAgentMessagingMcp(p as Parameters<typeof supportsAgentMessagingMcp>[0]))).toEqual(["grok", "codex", "claude", "muse", "agy", "deepseek"]);

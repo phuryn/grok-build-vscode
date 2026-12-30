@@ -43,6 +43,12 @@ export class AgentMessageInbox {
   private readonly approved: AgentMessage[] = [];
   private sincePerson = 0;
 
+  get consecutive(): number { return this.sincePerson; }
+
+  restoreConsecutive(count: number): void {
+    this.sincePerson = count;
+  }
+
   snapshot(): AgentMessageCard[] {
     return [...this.pending.values()].map(({ id, harness, title, machine, text }) => ({ id, harness, title, machine, text }));
   }

@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { AgentSessionDirectory } from "../src/agent-session-directory";
+import { ChatMentionTargets } from "../src/chat-mentions";
 import { AGENT_MESSAGE_RUN_IN_A_ROW, agentMessageInboxFrame, agentMessagePrompt } from "../src/agent-message-inbox";
 import { hostToolCaller } from "../src/agent-mcp";
 import { parseWebviewMsg } from "../src/desktop/webview-msg-validate";
@@ -366,7 +367,12 @@ describe("phone handoff through the host", () => {
     try {
       const env = Object.fromEntries(entry.env.map(({ name, value }: { name: string; value: string }) => [name, value]));
       const tool = hostToolCaller(env.AFKPILOT_MCP_URL, fs.readFileSync(env.AFKPILOT_MCP_TOKEN_FILE, "utf8"));
-      const running = h.runPreparedPrompt(target, target.client, "Already working", [{ type: "text", text: "Already working" }], { origin: "local" });
+      h.chatTargets = new ChatMentionTargets();
+      const pick = h.chatTargets.suggest({ id: "history", cwd: root, provider: "grok" });
+      const text = `Ask @Review<afk-chat-mention handle="${pick}" length="7"/>`;
+      const running = h.runPreparedPrompt(target, target.client, text, [{ type: "text", text }], { origin: "local" });
+      expect(h.chatTargets.resolve("client", pick)?.id).toBe("history");
+      expect((await tool("send_message", { handle: pick, text: "From another sender" })).isError).toBe(true);
       // Three agent messages already went straight in here, so the next ones are held as cards.
       (target.agentMessages as unknown as { sincePerson: number }).sincePerson = AGENT_MESSAGE_RUN_IN_A_ROW;
       const live = JSON.parse((await tool("list_sessions", {})).text);

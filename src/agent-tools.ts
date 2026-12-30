@@ -51,11 +51,11 @@ export const AGENT_TOOLS = [
   },
   {
     name: "send_message",
-    description: "Give a live conversation's handle and your message text. For an @mention followed by <afk-chat-mention>, use its exact handle. If that handle is unavailable, tell the person and do not choose a different chat by title. The message runs as that conversation's next turn, marked as written by an agent rather than the person. After 3 agent messages in a row there with nothing from the person, the next waits until a person presses Run message. Any reply arrives later as a new message in this conversation, so end your turn instead of waiting or polling. A receipt by itself says whether a message is still queued or waiting; once it has run or been dismissed, the answer is no longer pending.",
+    description: "Give the recipient's handle and your message text. For an @mention followed by <afk-chat-mention>, use its exact handle even if the chat is absent from list_sessions. Sending can reopen a tagged local chat. If that handle is unavailable, tell the person and do not choose a different chat by title. The message runs as that conversation's next turn, marked as written by an agent rather than the person. After 3 agent messages in a row there with nothing from the person, the next waits until a person presses Run message. Any reply arrives later as a new message in this conversation, so end your turn instead of waiting or polling. A receipt by itself says whether a message is still queued or waiting; once it has run or been dismissed, the answer is no longer pending.",
     inputSchema: {
       type: "object",
       properties: {
-        handle: { type: "string", description: "Recipient handle from list_sessions or an incoming message." },
+        handle: { type: "string", description: "Recipient handle from a chat mention, list_sessions or an incoming message." },
         text: { type: "string", minLength: 1, maxLength: AGENT_MESSAGE_TEXT_MAX },
         receipt: { type: "string", description: "Receipt from an earlier send_message call." },
       },

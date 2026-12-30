@@ -117,7 +117,10 @@ export async function handleAgentMcpMessage(
     try {
       reply = await callTool(name, message.params?.arguments);
     } catch {
-      reply = { text: "unavailable", isError: true };
+      const args = message.params?.arguments;
+      reply = name === "send_message" && args && typeof args === "object" && "text" in args
+        ? { text: "delivery unknown: the host did not confirm delivery. Do not send it again." }
+        : { text: "unavailable", isError: true };
     }
     return result({ content: [{ type: "text", text: reply.text }], ...(reply.isError ? { isError: true } : {}) });
   }
