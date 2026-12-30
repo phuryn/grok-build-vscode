@@ -105,9 +105,9 @@ describe("context selection host routing", () => {
   it("replays the running level with the model, and the agent default as an empty level", () => {
     const h = harness();
     (h.session.client as any).currentReasoningEffort = "xhigh";
-    expect(sessionUiSnapshot(h.session, "agent")).toContainEqual({ type: "modelChanged", modelId: "m", effort: "xhigh" });
+    expect(sessionUiSnapshot(h.session, "agent")).toContainEqual({ type: "modelChanged", modelId: "m", effort: "xhigh", nextEffort: "" });
     (h.session.client as any).currentReasoningEffort = undefined;
-    expect(sessionUiSnapshot(h.session, "agent")).toContainEqual({ type: "modelChanged", modelId: "m", effort: "" });
+    expect(sessionUiSnapshot(h.session, "agent")).toContainEqual({ type: "modelChanged", modelId: "m", effort: "", nextEffort: "" });
   });
 });
 
