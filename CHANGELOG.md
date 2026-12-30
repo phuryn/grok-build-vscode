@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 5.6.1 — 2026-12-30
+
+**Quieter workflow and subagent cards.**
 
 ### Changed
 
