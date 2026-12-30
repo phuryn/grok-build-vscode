@@ -266,6 +266,7 @@ export function configStateFromCodexOptions(response: any, fallback: BackendConf
     modelId: typeof model === "string" ? model : fallback.modelId,
     reasoningEffort: typeof effort === "string" ? effort : fallback.reasoningEffort,
     modeId: codexEffectiveModeId(byId.get("collaboration_mode"), byId.get("mode"), fallback.modeId),
+    permissionModeId: codexEffectiveModeId(undefined, byId.get("mode")),
   };
 }
 

@@ -151,6 +151,8 @@ export interface BackendConfigState {
   modelId?: string;
   reasoningEffort?: string;
   modeId?: string;
+  /** Permission preset when collaboration mode can mask it in modeId. */
+  permissionModeId?: string;
 }
 
 export interface SessionGoal {

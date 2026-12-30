@@ -813,7 +813,7 @@ interface SessionLoadReservation {
   token: symbol;
   ownerTabToken?: string;
   session?: Session;
-  started?: boolean;
+  started?: "wake" | "session";
   completion: Promise<void>;
   resolve: () => void;
   reject: (error: unknown) => void;
@@ -15270,6 +15270,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       if (target.provider === "muse") await this.museCliChange;
       if (this.providerCliUpdate?.provider === target.provider) await this.providerCliUpdate.done;
       return this.runExclusiveSessionStart(target, async () => {
+        // A cold wake on this object has finished its exclusive start but
+        // may still be releasing the id. Only that owner is safe to wait
+        // for here. A view can itself be waiting for this start.
+        const prior = resumeId && this.sessionLoadReservations?.get(resumeId);
+        if (prior && prior.session === target && prior.started === "wake") await prior.completion;
         // In-place restarts clear activeSessionId until replay. Hold the same
         // id lock as a cold open so other views and messages join that start.
         // A different object might already have finished while we waited.
@@ -15281,7 +15286,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           // Its owner could release it while the second start is running.
           const reservation = this.sessionLoadReservations.get(resumeId);
           if (reservation?.session !== target || reservation.started) return undefined;
-          reservation.started = true;
+          reservation.started = opts.backgroundMessage ? "wake" : "session";
         }
         try {
           const client = await this.startSessionBody(resumeId, target, intent, clock, opts);
@@ -20499,38 +20504,45 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   }
 
   private async openChatMention({ id, cwd, provider }: ChatTarget): Promise<Session | "missing-folder" | undefined> {
+    // Let Stop or sign-in restart a live client while we check the folder.
+    // If that restart fails, the message must not attempt a second load.
+    const currentLoad = () => this.isSessionLoadReserved(id) ? this.sessionLoadReservations.get(id) : undefined;
+    const pending = currentLoad();
+    const wasLive = !!this.liveSessionById(id)?.client;
+    const meta = this.continuationMeta(id);
+    if (meta?.managedWorktreeId) {
+      if (!meta.worktreePath || !pathsEqual(cwd, meta.worktreePath)
+        || !await this.managedWorktrees.hasCheckout(meta.managedWorktreeId, meta.worktreePath).catch(() => false)) return "missing-folder";
+    } else if (!await fs.promises.stat(cwd).then(stat => stat.isDirectory(), () => false)) return "missing-folder";
+    if (this.isOtherWorktreeWindowSession(id)) return;
+    if (!cwdIsAuthorized(cwd, this.authorizedSessionCwds(), pathsEqual)) return;
+    // Join a load we observed on either side of the asynchronous checks.
+    const load = pending ?? currentLoad();
+    if (load) {
+      await load.completion;
+      return this.liveSessionById(id);
+    }
+    const session = wasLive ? this.liveSessionById(id) : this.sessionForResume(id, cwd, provider);
+    if (!session || session.deleted || session.provider !== provider || !pathsEqual(this.sessionCwd(session), cwd)) return;
+    if (wasLive || session.client || this.sessionStartTails?.has(session)) {
+      await this.waitForSessionStart(session);
+      return session;
+    }
+    // Only a cold load needs a reservation. Bind it and start in this turn.
     const claim = this.reserveSessionLoad(id);
+    if (!claim) return;
+    const { reservation } = claim;
+    const held = this.pool.has(session);
     try {
-      // Join an existing load, including its failure. Never retry it.
-      if (!claim) await this.sessionLoadReservations.get(id)?.completion;
-      const meta = this.continuationMeta(id);
-      if (meta?.managedWorktreeId) {
-        if (!meta.worktreePath || !pathsEqual(cwd, meta.worktreePath)
-          || !await this.managedWorktrees.hasCheckout(meta.managedWorktreeId, meta.worktreePath).catch(() => false)) return "missing-folder";
-      } else if (!await fs.promises.stat(cwd).then(stat => stat.isDirectory(), () => false)) return "missing-folder";
-      if (this.isOtherWorktreeWindowSession(id)) return;
-      if (!cwdIsAuthorized(cwd, this.authorizedSessionCwds(), pathsEqual)) return;
-      if (!claim) return this.liveSessionById(id);
-      const { reservation } = claim;
-      const session = this.sessionForResume(id, cwd, provider);
-      if (!session || session.deleted || session.provider !== provider || !pathsEqual(this.sessionCwd(session), cwd)) return;
-      if (session.client || this.sessionStartTails?.has(session)) {
-        await this.waitForSessionStart(session);
-        return session;
-      }
-      const held = this.pool.has(session);
-      try {
-        const client = await this.resumeReservedSession(id, reservation, session, undefined, {
-          silent: true, backgroundMessage: true,
-          canReplace: () => !session.deleted && session.activeSessionId === id && this.sessionLoadReservations.get(id) === reservation
-            && !this.isOtherWorktreeWindowSession(id),
-        });
-        if (client && session.client === client) return session;
-      } finally {
-        if (!held && !session.client) this.pool.delete(session);
-      }
+      const client = await this.resumeReservedSession(id, reservation, session, undefined, {
+        silent: true, backgroundMessage: true,
+        canReplace: () => !session.deleted && session.activeSessionId === id && this.sessionLoadReservations.get(id) === reservation
+          && !this.isOtherWorktreeWindowSession(id),
+      });
+      if (client && session.client === client) return session;
     } finally {
-      if (claim) this.releaseSessionLoad(id, claim.reservation);
+      if (!held && !session.client) this.pool.delete(session);
+      this.releaseSessionLoad(id, reservation);
     }
   }
 
@@ -20596,7 +20608,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         // A failed Ask restore can leave Codex connected in a looser mode.
         // Block every delivery route, including a live handle after the wake.
         readOnly: !!overrides[id]?.continuedIn || (session.provider === "codex"
-          && !!overrides[id]?.codexAskApproval && session.client.currentModeId !== "askApproval"),
+          && !!overrides[id]?.codexAskApproval && session.client.currentPermissionModeId !== "askApproval"),
         turnToken: session.turnToken,
         waiting: session.status === "needs-you" || !!(
           agentAwaitsPermission(session) || session.pendingQuestions.size || session.pendingExitPlans.size),

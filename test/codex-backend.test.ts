@@ -202,7 +202,7 @@ describe("Codex config response state", () => {
       { configId: "reasoning_effort", value: "max" },
       { id: "mode", currentValue: "agent-full-access" },
       { id: "collaboration_mode", currentValue: "plan" },
-    ] }, {})).toEqual({ modelId: "gpt-5.6-terra", reasoningEffort: "max", modeId: "plan" });
+    ] }, {})).toEqual({ modelId: "gpt-5.6-terra", reasoningEffort: "max", modeId: "plan", permissionModeId: "agent-full-access" });
   });
 
   it("keeps permission mode when collaboration is default so full-access is not Agent", () => {

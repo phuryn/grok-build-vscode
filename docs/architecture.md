@@ -954,7 +954,9 @@ and managed worktrees that belong in another VS Code window. Desk and phone
 use the same replies. Later replies for the same query preserve the highlighted
 handle, including the default selection. If it falls outside the newest eight,
 it keeps the last place. `historyPending` keeps Enter from sending
-after an empty first reply, within the existing 1.5-second limit.
+after an empty first reply, within the existing 1.5-second limit. When the
+composer unlocks, it repeats an unanswered query from the same `@` anchor
+and renews the Enter guard, including for titles with spaces.
 
 `ChatMentionTargets` gives each local destination a random picker handle
 bound to its provider, folder and session ID in host memory. Only a person's
@@ -963,18 +965,24 @@ use it. Drafts, queued sends and pane promotion carry the annotation. Copy and
 Edit show only the title. Picker handles survive client replacement until
 deletion or host restart. Directory and reply handles remain live-only.
 
-On `send_message`, `openChatMention` joins an existing load or takes the same
-reservation as a view. It uses the editor's resume path without attaching a
-view, changing projects or restoring a draft. The host checks a managed
-checkout with `hasCheckout` and refuses a handoff to another window. If a
-wake fails, existing viewers see the load error and keep the conversation ID
+On `send_message`, `openChatMention` joins an existing load and checks the
+folder before taking any reservation of its own. It checks managed checkouts
+with `hasCheckout` and refuses a handoff to another window. A live recipient
+needs no reservation, so Stop and sign-in recovery can restart it during
+those checks. Only a cold open takes and binds a reservation. It uses the
+editor's resume path without attaching a view, changing projects or restoring
+a draft. A start queued on the same session waits for the wake to release
+the ID before it can reuse the client or start its own. If a wake fails,
+existing viewers see the load error and keep the conversation ID
 for their next prompt. Concurrent sends share only the open. Each waits up
 to 20 seconds and rechecks the original sender turn, authorization and exact
 ready client before one ordinary inbox delivery. A stopped or finished turn
 cannot deliver after the wait. A Codex chat saved with Ask must have that
-preset active to receive a message, even through a live handle. A late open
-cannot deliver a timed-out message. If
-confirmation is lost after dispatch, the tool reports **delivery unknown**
+preset active to receive a message, even through a live handle. The check
+uses the permission preset (`currentPermissionModeId`) independently of Plan,
+which takes precedence in the displayed mode. Each new session or load clears
+the previous permission preset. A late open cannot deliver a timed-out message.
+If confirmation is lost after dispatch, the tool reports **delivery unknown**
 and tells the sender to avoid sending again.
 
 `AgentPeerMessaging` issues opaque handles for remote rows and for the sender

@@ -25283,7 +25283,7 @@ ${fullText}`
     mentionAnchor = -1;
   }
 
-  function updateMention() {
+  function updateMention(refresh = false) {
     if (!mentionPopover) return;
     const caret = input.selectionStart || 0;
     if (chatMentionDraft?.mentions.some(({ start, end }) => start < caret && caret <= end)) {
@@ -25292,7 +25292,7 @@ ${fullText}`
     }
     let q = getMentionQuery(input.value, caret);
     let anchor = q === null ? -1 : caret - q.length - 1;
-    if (q === null && mentionAnchor >= 0 && (state.mentionFiles.some(row => typeof row !== "string")
+    if (q === null && mentionAnchor >= 0 && (refresh || state.mentionFiles.some(row => typeof row !== "string")
         || (state.hostCaps?.chatMentions && Date.now() < mentionPendingUntil))) {
       const phrase = input.value.slice(mentionAnchor, caret);
       if (/^@[^@\r\n\t]{1,100}$/.test(phrase)
@@ -25302,7 +25302,7 @@ ${fullText}`
       }
     }
     if (q === null) { hideMention(); return; }
-    if (q === state.mentionQuery && anchor === mentionAnchor) return;
+    if (!refresh && q === state.mentionQuery && anchor === mentionAnchor) return;
     mentionPopover.hidden = true;
     input.removeAttribute("aria-activedescendant");
     mentionPendingUntil = Date.now() + 1500;
@@ -30974,8 +30974,7 @@ ${fullText}`
         if (!contextPopover.hidden) renderContextPopover();
         // An @ typed while the chat was opening went unanswered: ask again.
         if (state.busyLocked && !state.busy && mentionPopover?.hidden && document.activeElement === input) {
-          hideMention();
-          updateMention();
+          updateMention(true);
         }
         state.busyLocked = !!msg.locked;
         if (state.subagentCards.size) syncWorkflowPin();

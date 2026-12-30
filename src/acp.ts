@@ -58,7 +58,7 @@ import { filterAdvertisedCommands } from "./slash-filter";
 import { grokCliNeedsShell } from "./cli-process";
 import { compareVersionTuple, parseGrokVersion } from "./cli-locator";
 import { resolvedTerminalShellDialect } from "./terminal-manager";
-import type { AcpBackend, AcpProvider, BackendSessionListEntry, BackendSessionListResult, BackendSteeringCapabilities } from "./acp-backend";
+import type { AcpBackend, AcpProvider, BackendConfigState, BackendSessionListEntry, BackendSessionListResult, BackendSteeringCapabilities } from "./acp-backend";
 import { isInternalProvider } from "./acp-backend";
 import { buildGrokAgentArgs, grokBackend } from "./grok-backend";
 import {
@@ -457,6 +457,7 @@ export class AcpClient extends EventEmitter {
   currentGoal?: SessionGoal | null;
   currentModelId?: string;
   currentModeId?: string;
+  currentPermissionModeId?: string;
   availableModels: ModelInfo[] = [];
   availableCommands: SlashCommand[] = [];
   lastMeta?: PromptResultMeta;
@@ -855,6 +856,7 @@ export class AcpClient extends EventEmitter {
   async newSession(modelId?: string): Promise<{ sessionId: string }> {
     this.delegatedStops.clear();
     if (this.contextWindowChanging) throw new Error("Wait for the context-window change to finish.");
+    this.currentPermissionModeId = undefined;
     this.backgroundCommands.reset();
     this.liveCommandOutput.reset();
     this.museFollowUpId = undefined;
@@ -1001,6 +1003,7 @@ export class AcpClient extends EventEmitter {
   async loadSession(sessionId: string, modelId?: string, resumeOnly = false): Promise<{ sessionId: string }> {
     this.delegatedStops.clear();
     if (this.contextWindowChanging) throw new Error("Wait for the context-window change to finish.");
+    this.currentPermissionModeId = undefined;
     this.backgroundCommands.reset();
     this.liveCommandOutput.reset();
     this.museFollowUpId = undefined;
@@ -1162,9 +1165,17 @@ export class AcpClient extends EventEmitter {
     this.emit("modeChanged", modeId);
   }
 
+  private readConfigState(response: unknown, fallback: BackendConfigState): BackendConfigState {
+    const state = this.backend.configState(response, fallback);
+    // Permission can change while the displayed mode stays Plan. Partial
+    // updates to other options leave the last reported preset intact.
+    if (state.permissionModeId !== undefined) this.currentPermissionModeId = state.permissionModeId;
+    return state;
+  }
+
   private readCodexMode(response: unknown, fallback = this.currentModeId): void {
     if (this.provider !== "codex") return;
-    const { modeId } = this.backend.configState(response, { modeId: fallback });
+    const { modeId } = this.readConfigState(response, { modeId: fallback });
     if (!modeId || modeId === this.currentModeId) return;
     this.currentModeId = modeId;
     this.emit("modeChanged", modeId);
@@ -1191,7 +1202,7 @@ export class AcpClient extends EventEmitter {
     const level = restore ?? (offered(before) ? before : undefined);
     const call = this.backend.setModel(this.sessionId, modelId, level);
     const res = await this.request(call.method, call.params);
-    const state = this.backend.configState(res, {
+    const state = this.readConfigState(res, {
       modelId,
       reasoningEffort: level,
       modeId: this.currentModeId,
@@ -1263,7 +1274,7 @@ export class AcpClient extends EventEmitter {
     const res = await this.request(call.method, call.params);
     const accepted = this.backend.modelSetSucceeded(res);
     if (accepted && this.provider !== "grok") {
-      const state = this.backend.configState(res, {
+      const state = this.readConfigState(res, {
         modelId: this.currentModelId,
         reasoningEffort: level,
         modeId: this.currentModeId,
@@ -2588,7 +2599,7 @@ export class AcpClient extends EventEmitter {
           reasoningEfforts: offeredEffortValues(model._meta?.reasoningEfforts),
         }));
       }
-      const state = this.backend.configState({ configOptions: r.configOptions }, {
+      const state = this.readConfigState({ configOptions: r.configOptions }, {
         modelId: this.currentModelId,
         reasoningEffort: this.currentReasoningEffort,
         modeId: this.currentModeId,

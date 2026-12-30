@@ -53,6 +53,7 @@ vi.mock("../src/acp", async (importOriginal) => {
   const { EventEmitter } = await import("node:events");
   const actual = await importOriginal<typeof import("../src/acp")>();
   class FakeAcpClient extends EventEmitter {
+    prompt = vi.fn(async (_blocks: unknown) => ({}));
     supportsTurnFork() { return false; }
     setHumanWaitActive = vi.fn();
     provider: "grok" | "codex" | "claude" | "muse" | "agy";
@@ -1617,6 +1618,86 @@ describe("startSession bounded spawn retry", () => {
     expect(sidebar.restorePersistedDraft).not.toHaveBeenCalled();
   });
 
+  it.each(["Stop", "sign-in"])("keeps %s recovery while a tagged message checks a live chat's folder", async recovery => {
+    const { sidebar, recipient, id, cwd, send } = await taggedChat();
+    const original = await sidebar.ensureClient(recipient);
+    expect(original?.sessionId).toBe(id);
+    sidebar.focused = recipient;
+    const turn = beginTurn(recipient);
+    let release!: () => void;
+    const check = new Promise<boolean>(resolve => { release = () => resolve(true); });
+    await sidebar.state.update("grok.sessionMeta", { [id]: { managedWorktreeId: "tree", worktreePath: cwd } });
+    sidebar.managedWorktrees = { hasCheckout: vi.fn(() => check) };
+    const message = send();
+    await vi.waitFor(() => expect(sidebar.managedWorktrees.hasCheckout).toHaveBeenCalledOnce());
+    try {
+      if (recovery === "Stop") {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const recover = vi.spyOn(sidebar, "recoverUnansweredCancel");
+        original.cancel = vi.fn(async () => {});
+        await sidebar.onMessage({ type: "cancel" }, "local");
+        expect(turn.stopRequested).toBe(true);
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(recover).toHaveBeenCalledOnce();
+        await recover.mock.results[0].value;
+        expect(recipient.turnToken).toBeUndefined();
+      } else {
+        Object.assign(sidebar, {
+          startTurnDiffBaseline: vi.fn(), setStatus: vi.fn(), noteLiveTurnEnded: vi.fn(),
+          maybeGenerateTitle: vi.fn(), scheduleStarPrompt: vi.fn(),
+        });
+        const blocks = [{ type: "text", text: "My prompt" }];
+        expect(await sidebar.recoverAuthAndResend(recipient, new Error("Authentication required"), "My prompt", [], blocks)).toBe(true);
+        expect(recipient.client?.prompt).toHaveBeenCalledTimes(1);
+        expect(recipient.client?.prompt).toHaveBeenCalledWith(blocks);
+      }
+      expect(startControl.disposes).toBe(1);
+      expect(startControl.starts).toBe(2);
+      expect(recipient.client !== original).toBe(true);
+      expect(recipient.client?.sessionId).toBe(id);
+    } finally {
+      vi.useRealTimers();
+      release();
+      await message;
+    }
+    expect((await message).text).toMatch(/^queued:/);
+    expect(recipient.agentMessages.takeReady(false)?.text).toBe("Check");
+    expect(recipient.agentMessages.hasMessages).toBe(false);
+    expect(startControl.starts).toBe(2);
+  });
+
+  it("does not retry a live recipient's failed restart after the folder check", async () => {
+    const { sidebar, recipient, id, cwd, send } = await taggedChat();
+    await sidebar.ensureClient(recipient);
+    await sidebar.state.update("grok.sessionMeta", { [id]: { managedWorktreeId: "tree", worktreePath: cwd } });
+    startControl.loadFailuresRemaining = 1;
+    sidebar.managedWorktrees = { hasCheckout: async () => {
+      await sidebar.startSession(id, recipient);
+      return true;
+    } };
+    sidebar.configureLocalResumeSession = (session: Session) => { session.cwd = cwd; return true; };
+    expect((await send()).text).toContain("not queued");
+    expect(startControl.starts).toBe(2);
+    expect(recipient.agentMessages.hasMessages).toBe(false);
+  });
+
+  it.each([false, true])("an in-place start behind a cold wake gets a client even if the wake fails (%s)", async fails => {
+    const { sidebar, recipient, id, send } = await taggedChat();
+    let release!: () => void;
+    startControl.startWait = new Promise<void>(resolve => { release = resolve; });
+    startControl.loadFailuresRemaining = Number(fails);
+    const message = send();
+    await vi.waitFor(() => expect(recipient.priming && !!recipient.client).toBe(true));
+    const start = sidebar.startSession(id, recipient, "ensure");
+    release();
+    const [reply, client] = await Promise.all([message, start]);
+    expect(client?.sessionId).toBe(id);
+    expect(client === recipient.client).toBe(true);
+    expect(startControl.starts).toBe(fails ? 2 : 1);
+    expect(reply.text).toContain(fails ? "not queued" : "queued:");
+    expect(recipient.agentMessages.hasMessages).toBe(!fails);
+  });
+
   it("joins a restart from a message, the desk and a phone while the active id is cleared", async () => {
     const { sidebar, recipient, id, cwd, send } = await taggedChat();
     Object.assign(sidebar, {
@@ -1689,7 +1770,7 @@ describe("startSession bounded spawn retry", () => {
     startControl.startWait = new Promise<void>(resolve => { release = resolve; });
     const message = send();
     await vi.waitFor(() => expect(!!recipient.client).toBe(true));
-    recipient.client!.currentModeId = "agent";
+    recipient.client!.currentPermissionModeId = recipient.client!.currentModeId = "agent";
     const mode = vi.spyOn(recipient.client!, "setMode").mockRejectedValue(new Error("refused"));
     release();
     expect((await message).text).toContain("approval mode. The message was not queued.");
@@ -1698,7 +1779,7 @@ describe("startSession bounded spawn retry", () => {
     const retry = await sidebar.agentMessaging().call(sender, "send_message", { handle: row.handle, text: "Check" });
     expect(retry.isError).toBe(true);
     expect(recipient.agentMessages.hasMessages).toBe(false);
-    recipient.client!.currentModeId = "askApproval";
+    recipient.client!.currentPermissionModeId = recipient.client!.currentModeId = "askApproval";
     expect((await send()).text).toMatch(/^queued:/);
   });
 

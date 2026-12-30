@@ -3,7 +3,9 @@ import { AcpClient, type PermissionRequest } from "../src/acp";
 import { CodexBackend } from "../src/codex-backend";
 import { CODEX_ASK_APPROVAL_PREF_KEY } from "../src/mode-prefs";
 import { GrokSidebar } from "../src/sidebar";
-import { Session } from "../src/session";
+import { beginTurn, Session } from "../src/session";
+import { AgentSessionDirectory } from "../src/agent-session-directory";
+import { ChatMentionTargets } from "../src/chat-mentions";
 
 function adapter(rejectPlan = false) {
   const client = new AcpClient({ cliPath: "unused", cwd: "/workspace", backend: new CodexBackend(), log: () => {} });
@@ -73,6 +75,65 @@ function pickerHost(client: AcpClient) {
 }
 
 describe("Codex picker through its ACP config and prompt routes", () => {
+  it("tracks permission changes within Plan and starts each load without a presumed preset", async () => {
+    const { client, config } = adapter();
+    await client.newSession();
+    await client.setMode("askApproval");
+    await client.setMode("plan");
+    expect(client.currentPermissionModeId).toBe("askApproval");
+    config.mode = "agent";
+    await client.prompt("/plan");
+    expect(client.currentModeId).toBe("plan");
+    expect(client.currentPermissionModeId).toBe("agent");
+    await client.setMode("askApproval");
+    delete config.mode;
+    await client.prompt("/plan");
+    expect(client.currentPermissionModeId).toBe("askApproval");
+    await client.loadSession("session");
+    expect(client.currentPermissionModeId).toBeUndefined();
+  });
+
+  it("allows a tagged chat in Plan only while its remembered Ask preset is active", async () => {
+    const { client } = adapter();
+    await client.newSession();
+    const { host, session } = pickerHost(client);
+    const cwd = process.cwd();
+    Object.assign(session, { activeSessionId: client.sessionId, hasHistory: true, cwd, agentTitle: "Review" });
+    const sender = Object.assign(new Session(), { activeSessionId: "lead", client: { sessionId: "lead" }, cwd });
+    beginTurn(sender);
+    Object.assign(host, {
+      pool: new Set([session, sender]), agentSessionDirectory: new AgentSessionDirectory(),
+      chatTargets: new ChatMentionTargets(), sessionCache: new Map(), sessionLoadReservations: new Map(),
+      openingForMessage: new Map(), authorizedSessionCwds: () => [cwd], usableProviders: () => ["codex"],
+      resolveLocalRepoTarget: () => undefined, maybeFlushQueuedSends: vi.fn(),
+    });
+    const rows = () => host.chatMentionRows(sender, "Review", [], [cwd]);
+    await host.setMode("askApproval", session);
+    await host.setMode("plan", session);
+    expect(client.currentModeId).toBe("plan");
+    expect(rows()).toHaveLength(1);
+    const handle = rows()[0].handle;
+    host.chatTargets.authorize("lead", `@Review<afk-chat-mention handle="${handle}" length="7"/>`);
+    const send = () => host.agentMessaging().call(sender, "send_message", { handle, text: "Check" });
+    expect((await send()).text).toMatch(/^queued:/);
+    expect(session.agentMessages.takeReady(false)?.text).toBe("Check");
+
+    // A fresh client may report the same Plan mode but fail to restore Ask.
+    const reopened = adapter();
+    reopened.config.collaboration_mode = "plan";
+    await reopened.client.loadSession(client.sessionId!);
+    session.client = reopened.client;
+    vi.spyOn(reopened.client, "setMode").mockRejectedValueOnce(new Error("refused"));
+    await host.restoreCodexApproval(session, reopened.client, client.sessionId);
+    expect(reopened.client.currentModeId).toBe("plan");
+    expect(rows()).toHaveLength(0);
+    expect((await send()).text).toContain("not queued");
+    expect(session.agentMessages.hasMessages).toBe(false);
+    await host.restoreCodexApproval(session, reopened.client, client.sessionId);
+    expect(reopened.client.currentModeId).toBe("plan");
+    expect(rows()).toHaveLength(1);
+  });
+
   it.each([["agent", "agent"], ["yolo", "agent-full-access"], ["askApproval", "read-only"]] as const)(
     "gets the same review from the picker and /plan, then exits to %s", async (mode, approvalPreset) => {
     const { client, config } = adapter();

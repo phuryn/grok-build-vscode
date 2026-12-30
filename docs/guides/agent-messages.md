@@ -29,7 +29,10 @@ It works in Knowledge work and in Coding.
    > Tell @Checkout totals that the discount field is now called
    > promoCode.
 
-   Your agent can list open chats. Only you can select a closed chat.
+   Your agent can list open chats. In VS Code, it sees the local chats open
+   in its own window. Only you can select a closed chat. If a managed worktree
+   chat belongs to another window, it won't appear in this window's `@` list
+   and a message from here can't reopen it.
 3. The first chat shows a line that starts with **Messaged**. Open it to read
    what the agent wrote and to see if it arrived.
 

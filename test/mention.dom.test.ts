@@ -39,6 +39,27 @@ it("asks again once the chat is ready when an @ was typed while it opened", () =
   expect(mentionQueries(h)).toHaveLength(2);
 });
 
+it("reissues a multiword chat query on ready and keeps Enter from sending an unfinished tag", () => {
+  const h = bootWebview({ vscode: true });
+  dispatch(h.window, { type: "initialState", capabilities: { chatMentions: true } });
+  dispatch(h.window, { type: "session", sessionId: "lead", provider: "grok", models: [] });
+  dispatch(h.window, { type: "setBusy", value: true, locked: true });
+  typeInComposer(h, "Ask @Old").focus();
+  typeInComposer(h, "Ask @Old ch");
+  const previous = mentionQueries(h).at(-1)?.chatQueryId;
+  dispatch(h.window, { type: "setBusy", value: false });
+  key(h, "Enter");
+  expect(h.posted.some(msg => msg.type === "send")).toBe(false);
+  expect(mentionQueries(h).map(q => q.query)).toEqual(["Old", "Old ch", "Old ch"]);
+  const chatQueryId = mentionQueries(h).at(-1)?.chatQueryId;
+  expect(chatQueryId).not.toBe(previous);
+  const handle = "11111111-1111-4111-8111-111111111111";
+  dispatch(h.window, { type: "mentionResults", query: "Old ch", chatQueryId, chats: [{ title: "Old chat", handle, harness: "Grok" }] });
+  key(h, "Enter");
+  key(h, "Enter");
+  expect(h.posted.find(msg => msg.type === "send")?.text).toContain(handle);
+});
+
 it("waits for closed chats across a space and an empty first reply", () => {
   const h = bootWebview({ vscode: true });
   dispatch(h.window, { type: "initialState", capabilities: { chatMentions: true } });
