@@ -5,7 +5,6 @@
 ### Changed
 
 - Workflow and subagent cards use a neutral background. Finished helpers show **done** and their duration when known. Pause or Resume sits beside Stop in the workflow row.
-- On Windows, the desktop app keeps the computer awake without starting a separate PowerShell program. In our test this saved about 45 MB of memory while an agent works.
 
 ### Fixed
 

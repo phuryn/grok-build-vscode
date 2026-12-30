@@ -282,6 +282,11 @@ it("shows an effort picked during a turn on every open view", async () => {
   expect(emit).toHaveBeenCalledWith(h.session, expect.objectContaining({
     type: "modelChanged", modelId: h.modelId, effort: h.client.currentReasoningEffort ?? "", nextEffort: "low",
   }));
+  // Another pick after the turn drops the waiting one, on every view too.
+  h.finish();
+  emit.mockClear();
+  await h.receive({ type: "setEffort", level: "" });
+  expect(emit).toHaveBeenCalledWith(h.session, expect.objectContaining({ type: "modelChanged", nextEffort: "" }));
 });
 
 it("keeps the queued effort if a model switch cannot run during the turn", async () => {

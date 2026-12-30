@@ -6066,6 +6066,7 @@ export class GrokSidebar {
     const pending = session.nextEffort;
     if (pending) {
       session.nextEffort = undefined;
+      if (client) this.emitEffort(session, client);
       await (pending.applying ?? pending.saved);
       if (session.gen !== gen || session.client !== client || session.activeSessionId !== sessionId
         || session.provider !== provider || client?.currentModelId !== modelId || session.nextEffort || turnIsInFlight(session)) return;

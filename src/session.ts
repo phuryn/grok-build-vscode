@@ -901,7 +901,7 @@ export function sessionUiSnapshot(
     const pending = session.nextEffort;
     messages.push({ type: "modelChanged", modelId: session.client.currentModelId, effort: session.client.currentReasoningEffort ?? "",
       ...(session.provider === "deepseek" && session.client.acceptsImageAttachments ? { imageAttachments: true } : {}),
-      ...(pending && effortTargetMatches(session, pending) ? { nextEffort: pending.level } : {}) });
+      nextEffort: pending && effortTargetMatches(session, pending) ? pending.level : "" });
   }
   if (session.client?.provider === "grok") messages.push({ type: "contextWindowSelection", selection: session.client.contextWindowSelection });
   messages.push(sessionModeMessage(session, modeId));

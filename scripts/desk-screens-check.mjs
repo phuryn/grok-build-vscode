@@ -289,7 +289,11 @@ try {
   };
   const assertBarIcons = async (where) => {
     // Send shows a larger spinner until the agent has started.
-    await page.waitForFunction(() => !document.querySelector(".composer-toolbar .send.initializing"), null, { timeout: 30000 });
+    // The page's CSP blocks the second poll of waitForFunction.
+    for (const end = Date.now() + 30000; await page.evaluate(() => !!document.querySelector(".composer-toolbar .send.initializing"));) {
+      assert.ok(Date.now() < end, `${where}: the agent never started`);
+      await page.waitForTimeout(100);
+    }
     const { bad, members, touch } = await page.evaluate(`(${BAR_ICONS})()`);
     assert.equal(touch, false, `${where}: desk Chromium reports (hover: none)`);
     assert.ok(members.length > 0, `${where}: bar-icon gate measured nothing`);
