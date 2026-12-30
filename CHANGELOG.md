@@ -1,5 +1,24 @@
 # Changelog
 
+## 5.6.4 — 2026-12-31
+
+**Tag any chat with `@`, and clearer tool names.**
+
+### Added
+
+- **Closed chats in the `@` list.** Type `@` for your eight most recent chats, open or closed, or part of a title to search this computer's history. A closed chat reopens in the background when your agent sends it a message; tagging it alone starts nothing. On other linked computers, only open chats are listed.
+
+### Changed
+
+- Tool names from connectors and MCP servers read as words, such as **Gmail: search threads**. Point at one to see its exact name.
+- While a tool runs, the line at the bottom shows only the total time, such as **19s total**.
+- Selected rows, panels and chosen answers use neutral grays in the light and dark themes. Links, main buttons, tags and file names keep their color.
+
+### Fixed
+
+- An `@` typed while a chat is still opening shows its list once the chat is ready.
+- A chat with agent messages waiting for **Run message** stays loaded, so the messages are no longer lost when you open other chats.
+
 ## 5.6.3 — 2026-12-30
 
 **Press Enter while a chat opens, and a shorter skill menu.**
