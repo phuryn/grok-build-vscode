@@ -7,7 +7,8 @@ function host() {
   const session = new Session();
   const sidebar = Object.create(GrokSidebar.prototype) as any;
   let command = false;
-  session.client = { hasRunningBackgroundCommand: () => command } as any;
+  let reply = false;
+  session.client = { hasRunningBackgroundCommand: () => command, hasPendingBackgroundReply: () => reply } as any;
   sidebar.pool = new Set([session]);
   sidebar.deviceLoginWork = new Set();
   sidebar.terminalManager = { anyRunning: () => false };
@@ -20,7 +21,7 @@ function host() {
     expect(sidebar.host.appendLine).not.toHaveBeenCalled();
     return sidebar.keepAwake.start.mock.calls.length === 1 && !sidebar.keepAwake.stop.mock.calls.length;
   };
-  return { session, sidebar, awake, runCommand: (on: boolean) => { command = on; } };
+  return { session, sidebar, awake, runCommand: (on: boolean) => { command = on; }, oweReply: (on: boolean) => { reply = on; } };
 }
 
 describe("an unlinked computer whose turn has ended", () => {
@@ -49,6 +50,26 @@ describe("an unlinked computer whose turn has ended", () => {
     expect(awake()).toBe(true);
     session.lastActiveAt = Date.now() - BACKGROUND_WORK_AWAKE_MS;
     expect(awake()).toBe(false);
+  });
+
+  it("stays awake until the reply a finished command starts has come", () => {
+    const { session, awake, oweReply } = host();
+    session.lastActiveAt = Date.now();
+    oweReply(true);
+    expect(awake()).toBe(true);
+    oweReply(false);
+    expect(awake()).toBe(false);
+  });
+
+  it("takes the lock when a workflow reports itself after the turn has ended", () => {
+    const { session, sidebar } = host();
+    session.lastActiveAt = Date.now();
+    sidebar.remoteClients = { clientsForActiveValue: () => [] };
+    sidebar.editorChats = new Map();
+    sidebar.focused = undefined;
+    try { sidebar.emit(session, { type: "runProgress", update: { kind: "workflow", id: "w1", title: "Research", done: false } }); }
+    catch { /* the surfaces after the buffer are not under test */ }
+    expect(sidebar.keepAwake.start).toHaveBeenCalled();
   });
 
   it("does not hold a rented cloud machine for the same work", () => {

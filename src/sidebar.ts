@@ -4384,6 +4384,23 @@ export class GrokSidebar {
     return matches.length === 1 ? matches[0] : fallback;
   }
 
+  /** Periodic idle-TTL sweep over the live-session pool (the LRU cap is enforced
+   *  eagerly on each new start; this catches sessions that simply went stale).
+   *  Every surface that can hold a chat starts it: an editor chat can be open
+   *  without the sidebar. */
+  private startPoolSweep(): void {
+    if (this.reaper) return;
+    this.reaper = setInterval(() => {
+      this.reapPool();
+      // The only thing that re-evaluates keep-awake on the CLOCK rather than
+      // on an event. `needs-you` holds a cloud machine awake for a bounded
+      // window, and nothing else would ever notice that window closing —
+      // the heartbeat would run until the next status change, which on an
+      // abandoned permission card is never.
+      this.refreshKeepAwake();
+    }, GrokSidebar.REAP_INTERVAL_MS);
+  }
+
   resolveWebviewView(view: HostWebviewView): void {
     this.cancelStarPrompt();
     this.stopSplitSidebarVoice();
@@ -4424,19 +4441,7 @@ export class GrokSidebar {
     });
     this.restorePersistedDraft(this.focused);
     this.watchActiveEditor();
-    // Periodic idle-TTL sweep over the live-session pool (the LRU cap is enforced
-    // eagerly on each new start; this catches sessions that simply went stale).
-    if (!this.reaper) {
-      this.reaper = setInterval(() => {
-        this.reapPool();
-        // The only thing that re-evaluates keep-awake on the CLOCK rather than
-        // on an event. `needs-you` holds a cloud machine awake for a bounded
-        // window, and nothing else would ever notice that window closing —
-        // the heartbeat would run until the next status change, which on an
-        // abandoned permission card is never.
-        this.refreshKeepAwake();
-      }, GrokSidebar.REAP_INTERVAL_MS);
-    }
+    this.startPoolSweep();
     this.watchView(view);
     this.applyTerminalShellPref();
     void this.maybeStartUplink();
@@ -5288,6 +5293,7 @@ export class GrokSidebar {
   }
 
   private attachEditorChat(tab: EditorChatTab): void {
+    this.startPoolSweep();
     const { panel } = tab;
     tab.launchId = tab.targetId ?? tab.session.activeSessionId;
     this.editorChats.add(tab);
@@ -15944,7 +15950,6 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       if (gen !== session.gen || session.replaying) return;
       this.touch(session);
       this.emit(session, snapshot);
-      this.refreshKeepAwake();
     });
     client.on("liveCommandOutput", (frame: Extract<HostMsg, { type: "liveCommandOutput" }>) => {
       if (gen !== session.gen || session.replaying) return;
@@ -27915,6 +27920,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (message.type === "agentStart" || message.type === "clearMessages") retireAlert(session);
     if (message.type === "runProgress" || message.type === "subagentUpdate" || message.type === "toolCallUpdate"
       || message.type === "backgroundCommands" || message.type === "toolCall") alertWorkChanged(session);
+    // Background work can report itself, or finish, after its turn has ended.
+    if (!session.replaying && !turnIsInFlight(session) && (message.type === "runProgress"
+      || message.type === "subagentUpdate" || message.type === "backgroundCommands")) this.refreshKeepAwake();
     if (message.type === "runProgress") this.cloudHostUpdate?.considerApply();
     // Muse's command list is replayed from the session snapshot (museCommandSnapshot), not from the buffer.
     if (session.provider === "muse" && message.type === "commandsUpdate" && session.buffer.at(-1) === message) session.buffer.pop();
@@ -29018,7 +29026,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const now = Date.now();
     for (const s of this.pool) {
       if (!s.client) continue;
-      const running = !!s.client.hasRunningBackgroundCommand?.() || hasLiveDelegatedWork(s.buffer);
+      // A finished command may still owe the agent's reply, which starts by itself.
+      const running = !!s.client.hasRunningBackgroundCommand?.() || !!s.client.hasPendingBackgroundReply?.()
+        || hasLiveDelegatedWork(s.buffer);
       if (backgroundWorkNeedsAwake(running, s.lastActiveAt, now)) return true;
     }
     return false;
@@ -31297,7 +31307,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         enabled,
         linked: !!this.uplink,
         turnInFlight,
-        backgroundWork: this.anyBackgroundWork(),
+        backgroundWork: !turnInFlight && !this.uplink && this.anyBackgroundWork(),
         cloudHost: isCloudEnvironment(),
       })) {
         this.keepAwake.start();
