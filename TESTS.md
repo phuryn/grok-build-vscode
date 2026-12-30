@@ -292,7 +292,8 @@ The DOM test downloads Markdown from a linked replay with a follow-up.
 
 `test/background-work-strip.dom.test.ts` checks that the launch line and live
 panel row travel together on desk and linked replay. It checks in-place
-settlement, the first helper's permission question, older host frames and a
+settlement, saved durations on replay, missing durations on older hosts,
+the first helper's permission question and a
 foreground child that finishes before either live surface appears. It covers
 both Vibe and DeepSeek receipts through the owning turn's settlement.
 `test/delegation-cards.dom.test.ts` checks that Find opens live task details in
@@ -300,6 +301,7 @@ the panel and that settled cards still disclose their results in the transcript.
 
 `test/agent-helpers.test.ts` covers the helper lifecycle, consent, phone Stop,
 scoped helper listings with restored cards, and hidden tool and report rows.
+It checks that a restored **done** card retains its `reported` state and duration.
 It sends long task files to build, read and correction calls and checks the
 card's long-task disclosure and refusal notice. Real Git tests cover
 absolute build paths in the first task and a correction, build working
@@ -955,6 +957,8 @@ The operator runs `npm run smoke:acp -- --provider=<claude|muse> --scenario=<sto
 
 ### Background work strip
 
+- `test/run-progress-card.dom.test.ts` checks that Pause or Resume works beside
+  Stop with the workflow open or closed and that only closed rows show dots.
 - `test/background-work-strip.dom.test.ts` drives the real shared renderer
   with workflow, command and subagent frames. It covers the collapsed summary,
   independent disclosures, ordering, attention, the Stop token and row navigation,

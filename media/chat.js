@@ -19955,6 +19955,8 @@ ${fullText}`
   function setDelegationExpandable(header, expandable, expanded) {
     header.classList.toggle("expandable", expandable);
     header.setAttribute("aria-expanded", String(!!expandable && !!expanded));
+    const dots = header.querySelector(".workflow-dots");
+    if (dots) dots.hidden = !dots.childElementCount || expanded;
     header.setAttribute("aria-disabled", String(!expandable));
     header.tabIndex = expandable ? 0 : -1;
     let chevron = header.querySelector(".delegation-chevron");
@@ -19977,11 +19979,11 @@ ${fullText}`
     let text = failed ? "failed"
       : el.classList.contains("subagent-cancelled") ? "stopped"
       : live ? l10n("running") : el._deepseekLaunchReceipt ? (done ? "finished" : "started")
-      : done ? (el._afkPilotHelper ? "reported" : "done")
+      : done ? l10n("done")
       : background ? "in background" : l10n("Status unavailable");
     if (el._helperCard) {
       text = el._helperCard.state === "asked the person" ? l10n("waiting for you")
-        : el._helperCard.state === "reported" ? l10n("reported") : el._helperCard.state === "failed" ? l10n("failed")
+        : el._helperCard.state === "reported" ? l10n("done") : el._helperCard.state === "failed" ? l10n("failed")
         : el._helperCard.state === "stopped" ? l10n("stopped")
         : live ? l10n("running") : l10n("Status unavailable");
       status.dataset.state = el._helperCard.state;
@@ -19997,9 +19999,8 @@ ${fullText}`
     const background = el.classList.contains("subagent-background");
     const ms = background ? undefined : el._subagentDurationMs;
     const time = el.querySelector(".subagent-time");
-    const startTime = el._helperStartedAt;
-    time.hidden = !Number.isFinite(ms) && !Number.isFinite(startTime);
-    time.textContent = time.hidden ? "" : Number.isFinite(ms) ? workflowElapsed(ms) : formatTime(startTime);
+    time.hidden = !Number.isFinite(ms) || ms < 0;
+    time.textContent = time.hidden ? "" : workflowElapsed(ms);
     const meta = el.querySelector(".delegation-meta");
     if (!el._helperCard) meta.textContent = Number.isFinite(el._subagentTokens) ? `${compactTokens(el._subagentTokens)} tokens` : "";
     wireSubagentExpand(el);
@@ -20061,7 +20062,7 @@ ${fullText}`
     el.classList.remove("subagent-background");
     if (!el.classList.contains("subagent-done")) {
       flushChildStream(el);
-      if (el._liveStartedAt != null) el._subagentDurationMs = Date.now() - el._liveStartedAt;
+      if (!el._afkPilotHelper && el._liveStartedAt != null) el._subagentDurationMs = Date.now() - el._liveStartedAt;
       el.classList.add("subagent-done");
     }
     if (Number.isFinite(info.durationMs)) el._subagentDurationMs = info.durationMs;
@@ -20513,7 +20514,6 @@ ${fullText}`
     el.classList.toggle("subagent-failed", card.state === "failed");
     el.classList.toggle("subagent-cancelled", card.state === "stopped");
     el._stopToken = call.stopToken;
-    el._helperStartedAt = call._meta.startedAt;
     el._liveStartedAt = card.state === "running" ? call._meta.startedAt : undefined;
     el._subagentDurationMs = card.durationMs;
     const row = el.querySelector(".subagent-row");
@@ -21139,7 +21139,7 @@ ${fullText}`
       const body = workflowText(el, "workflow-expanded", "");
       body.innerHTML = `<section class="workflow-steps"><ol class="workflow-phases"></ol></section>` +
         `<section class="workflow-agents"><ul class="workflow-roster"></ul></section>` +
-        `<div class="run-progress-detail" hidden></div><div class="workflow-spend delegation-meta" hidden></div><div class="run-progress-actions"></div>`;
+        `<div class="run-progress-detail" hidden></div><div class="workflow-spend delegation-meta" hidden></div>`;
     }
     const toggle = reportHeader || el.querySelector(".delegation-header");
     const body = el.querySelector(".workflow-expanded");
@@ -21157,7 +21157,6 @@ ${fullText}`
     const hasPhases = Array.isArray(u.phases) && u.phases.length;
     strip.hidden = !hasPhases;
     el.querySelector(".workflow-steps").hidden = !hasPhases;
-    dots.hidden = !hasPhases;
     strip.setAttribute("aria-label", "Reported workflow phases");
     dots.setAttribute("aria-label", "Reported workflow steps");
     const steps = workflowPhaseStates(u);
@@ -21195,7 +21194,6 @@ ${fullText}`
       windowWorkflowSteps(strip, steps, record);
     }
     if (!hasPhases && u.agentProgressDots && Array.isArray(u.agents)) {
-      dots.hidden = !u.agents.length;
       for (const agent of u.agents) {
         const dot = workflowText(dots, "workflow-dot workflow-agent-dot workflow-state-marker", "", "span");
         const state = agent.state || "unknown";
@@ -21294,11 +21292,19 @@ ${fullText}`
     for (const child of [...roster.children]) if (!listed.includes(child)) child.remove();
     listed.forEach((item, i) => { if (roster.children[i] !== item) roster.insertBefore(item, roster.children[i] || null); });
 
-    const actions = el.querySelector(".run-progress-actions");
+    if (pinned) renderWorkflowControls(el.querySelector(".workflow-pin-task-actions"), u);
+    const expandable = !!(hasPhases || u.agents?.length || detailText || outputText || totals.length);
+    setDelegationExpandable(toggle, expandable, reportHeader ? toggle.parentElement.open : expanded);
+    if (!reportHeader) toggle.onclick = () => {
+      if (!expandable) return;
+      el._expanded = !el._expanded;
+      record.expanded = el._expanded;
+      renderWorkflowSurface(el, record);
+    };
+  }
+
+  function renderWorkflowControls(actions, u) {
     const paused = /paus/i.test(u.phase || "");
-    // In the strip Stop sits on the row, like every other running item. Pause stays
-    // with the details: both on the row cut a long name to pieces on a phone.
-    const stopActions = pinned ? el.querySelector(".workflow-pin-task-actions") : actions;
     const live = !u.done && !u.launchOnly;
     const controlsAvailable = live && u.controlsAvailable !== false && /^[\w.:-]+$/.test(u.displayName || "");
     // Deliberately NOT gated on `receivedAt`. The handle is what a control
@@ -21310,10 +21316,10 @@ ${fullText}`
     if (actions.dataset.controlsKey !== controlsKey) {
       actions.dataset.controlsKey = controlsKey;
       actions.replaceChildren();
-      stopActions.replaceChildren();
       if (controlsAvailable) {
         for (const action of [paused ? "resume" : "pause", "stop"]) {
-          const button = workflowText(action === "stop" ? stopActions : actions, "run-progress-btn", action[0].toUpperCase() + action.slice(1), "button");
+          const label = action === "stop" ? l10n("Stop") : paused ? l10n("Resume") : l10n("Pause");
+          const button = workflowText(actions, "run-progress-btn", label, "button");
           button.type = "button";
           button.title = `${button.textContent} ${u.displayName}`;
           button.onclick = () => {
@@ -21322,16 +21328,7 @@ ${fullText}`
         }
       }
     }
-    syncDelegatedStop(stopActions, "workflow", u.id, live && u.controlsAvailable === false ? u.stopToken : undefined);
-    actions.hidden = !actions.childElementCount;
-    const expandable = !!(hasPhases || u.agents?.length || !actions.hidden || detailText || outputText || totals.length);
-    setDelegationExpandable(toggle, expandable, reportHeader ? toggle.parentElement.open : expanded);
-    if (!reportHeader) toggle.onclick = () => {
-      if (!expandable) return;
-      el._expanded = !el._expanded;
-      record.expanded = el._expanded;
-      renderWorkflowSurface(el, record);
-    };
+    syncDelegatedStop(actions, "workflow", u.id, live && u.controlsAvailable === false ? u.stopToken : undefined);
   }
 
   function workflowName(u) {
@@ -21513,15 +21510,15 @@ ${fullText}`
       row = document.createElement("div");
       row.className = "workflow-pin-entry workflow-pin-task delegation-header";
       workflowText(row, "delegation-icon", "", "span");
-      const body = workflowText(row, "workflow-pin-task-body", "");
-      const jump = workflowText(body, "workflow-pin-jump delegation-name", "", "button");
+      const jump = workflowText(row, "workflow-pin-jump workflow-pin-task-body", "", "button");
       jump.type = "button";
+      workflowText(jump, "delegation-name", "", "span");
       jump.onclick = () => {
         const task = row._backgroundTask;
         if (task.command) revealBackgroundCommand(task.id);
         else revealSubagentLaunch(task.card);
       };
-      const meta = workflowText(body, "workflow-pin-task-meta", "");
+      const meta = workflowText(jump, "workflow-pin-task-meta", "", "span");
       workflowText(meta, "workflow-pin-task-agent", "", "span");
       workflowText(meta, "delegation-time", "", "span");
       if (item.card) {
@@ -21549,7 +21546,9 @@ ${fullText}`
     agentText.textContent = model.toLowerCase().startsWith(agent.toLowerCase()) ? model : [agent, model].filter(Boolean).join(" · ");
     const name = row.querySelector(".delegation-name");
     name.textContent = item.name;
-    name.title = l10n("Go to step: {0}", item.name);
+    const jump = row.querySelector(".workflow-pin-task-body");
+    jump.title = l10n("Go to step: {0}", item.name);
+    jump.setAttribute("aria-label", item.name);
     syncDelegatedStop(row.querySelector(".workflow-pin-task-actions"), item.kind, item.id, item.stopToken);
     if (item.card) {
       showSubagentTranscript(item.card, "trace", provider, item.name);

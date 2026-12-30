@@ -147,7 +147,7 @@ describe("background command chrome", () => {
     expect(times()).toEqual(["1:05", "1:05"]);
     expect(h.doc.activeElement).toBe(stop);
     expect(h.doc.querySelector(".workflow-pin-task .delegated-stop")).toBe(stop);
-    const jump = [...h.doc.querySelectorAll<HTMLButtonElement>(".workflow-pin-jump")].find(button => button.textContent === "new");
+    const jump = [...h.doc.querySelectorAll<HTMLButtonElement>(".workflow-pin-jump")].find(button => button.getAttribute("aria-label") === "new");
     jump!.click();
     expect(h.doc.activeElement?.querySelector(".tool-item-label")?.textContent).toBe("new");
     dispatch(h.window, { type: "clearMessages" });

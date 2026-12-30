@@ -442,7 +442,8 @@ it.each([false, true])("uses the same consent card and Stop action on desk and p
   click(window, stop!);
   expect(posted).toContainEqual({ type: "stopDelegatedWork", kind: "subagent", id: handle, stopToken: token });
   dispatch(window, { type: "subagentUpdate", snapshot: { ...snapshot, status: "completed", rawOutput: { output: "Tests passed.", duration_ms: 21 } } });
-  expect(doc.querySelector(".subagent-status")?.textContent).toBe("reported");
+  expect(doc.querySelector(".subagent-status")?.textContent).toBe("done");
+  expect(doc.querySelector(".subagent-time")?.textContent).toBe("0:00");
   click(window, doc.querySelector(".subagent-row")!);
   expect(doc.querySelector(".subagent-stream")?.textContent).toBe("Write tests");
   expect(doc.querySelector(".subagent-result")?.textContent).toContain("Tests passed.");
@@ -543,7 +544,8 @@ it("restores finished and interrupted cards to their owner and replays them to a
   expect(restored.load("lead-b")).toEqual([]);
   const snapshots = restored.load("lead-a").map(card => card.frame);
   expect(snapshots).toHaveLength(2);
-  expect(snapshots[0].snapshot._meta.helperCard).toMatchObject({ state: "reported", answer: '["write refused"]' });
+  const result = snapshots[0].snapshot._meta.helperCard;
+  expect(result).toMatchObject({ state: "reported", answer: '["write refused"]', durationMs: expect.any(Number) });
   expect(snapshots[1].snapshot).toMatchObject({ status: "cancelled", _meta: { helperCard: { reason: HELPER_APP_CLOSED } } });
   expect(snapshots[1].snapshot.stopToken).toBeUndefined();
   const sidebar = Object.create(GrokSidebar.prototype);
@@ -565,7 +567,12 @@ it("restores finished and interrupted cards to their owner and replays them to a
     ({ type: "userMessage", text: "Later message" }))], false);
   const phone = bootWebview({ remote: true });
   for (const frame of late) dispatch(phone.window, frame);
-  expect([...phone.doc.querySelectorAll(".helper-card .subagent-status")].map(node => node.textContent)).toEqual(["reported", "stopped"]);
+  const cards = [...phone.doc.querySelectorAll(".helper-card")];
+  expect(cards.map(card => card.querySelector(".subagent-status")?.textContent)).toEqual(["done", "stopped"]);
+  expect(cards[0].querySelector(".subagent-status")?.getAttribute("data-state")).toBe("reported");
+  const seconds = Math.floor(result.durationMs! / 1000);
+  expect(cards[0].querySelector(".subagent-time")?.textContent).toBe(`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`);
+  expect(cards[1].querySelector(".subagent-time")?.hasAttribute("hidden")).toBe(true);
   expect(phone.doc.querySelector(".workflow-pin")).toBeNull();
   sidebar.storeHelperMarker("denied", "lead-a");
   const refusal = sidebar.helperMarker("denied", "lead-a");

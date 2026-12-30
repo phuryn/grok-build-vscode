@@ -275,6 +275,15 @@ it("keeps Grok's command palette switch from restarting an active turn", async (
   h.uninterrupted();
 });
 
+it("shows an effort picked during a turn on every open view", async () => {
+  const h = effortHost();
+  const emit = vi.spyOn(h.sidebar, "emit");
+  await h.receive({ type: "setEffort", level: "low" });
+  expect(emit).toHaveBeenCalledWith(h.session, expect.objectContaining({
+    type: "modelChanged", modelId: h.modelId, effort: h.client.currentReasoningEffort ?? "", nextEffort: "low",
+  }));
+});
+
 it("keeps the queued effort if a model switch cannot run during the turn", async () => {
   const h = effortHost();
   await h.receive({ type: "setEffort", level: "low" });

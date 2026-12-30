@@ -5992,9 +5992,9 @@ export class GrokSidebar {
     }
   }
 
-  private emitEffort(session: Session, client: AcpClient): void {
+  private emitEffort(session: Session, client: AcpClient, nextEffort = ""): void {
     if (!client.currentModelId) return;
-    this.emit(session, { type: "modelChanged", modelId: client.currentModelId, effort: client.currentReasoningEffort ?? "", nextEffort: "",
+    this.emit(session, { type: "modelChanged", modelId: client.currentModelId, effort: client.currentReasoningEffort ?? "", nextEffort,
       ...(session.provider === "deepseek" && client.acceptsImageAttachments ? { imageAttachments: true } : {}) });
   }
 
@@ -6059,6 +6059,7 @@ export class GrokSidebar {
         ? Promise.all([preference, this.saveCodexPick(session, client, sessionId, modelId, newLevel)]).then(() => {})
         : preference;
       session.nextEffort = { client, gen, sessionId, provider, modelId, level: newLevel, saved };
+      this.emitEffort(session, client, newLevel);
       await saved;
       return;
     }

@@ -298,7 +298,7 @@ describe("quiet delegation card contract", () => {
     h.tick(150000);
     expect(card.querySelector(".delegation-time")!.hasAttribute("hidden")).toBe(true);
     expect(card.querySelector(".delegation-status")!.textContent).toBe("paused");
-    expect(card.querySelector(".run-progress-actions")!.closest(".workflow-expanded")).not.toBeNull();
+    expect([...card.querySelectorAll(".workflow-heading .workflow-pin-task-actions > button")].map(b => b.textContent)).toEqual(["Resume", "Stop"]);
     workflow(h, "grok", "running", { elapsedMs: 16000, phase: "running" });
     expect(card.querySelector(".delegation-time")!.textContent).toBe("0:16");
   });

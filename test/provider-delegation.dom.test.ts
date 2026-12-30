@@ -201,7 +201,7 @@ describe("trimmed remote delegation", () => {
       expect(h.doc.querySelector(".workflow-pin-summary .delegation-kind")?.textContent).toBe("1 running");
       expect(h.doc.querySelectorAll(".workflow-pin .workflow-agent")).toHaveLength(latest.update.agents.length);
       expect([...h.doc.querySelectorAll(".workflow-pin .run-progress-btn")].map(el => el.textContent))
-        .toEqual(provider === "grok" ? ["Stop", "Pause"] : ["Stop"]);
+        .toEqual(provider === "grok" ? ["Pause", "Stop"] : ["Stop"]);
     }
     const card = s.phone.doc.querySelector(".workflow-card");
     if (provider === "grok") s.client.emit("xaiNotification", grokWorkflowWire.at(-1));
@@ -218,7 +218,7 @@ describe("trimmed remote delegation", () => {
     for (const raw of grokWorkflowWire.slice(0, -1)) s.client.emit("xaiNotification", raw);
     prompts(s);
     expect(reconnect(s).doc.querySelector(".workflow-pin-summary .delegation-kind")?.textContent).toBe("1 paused");
-    expect([...s.phone.doc.querySelectorAll(".workflow-pin .run-progress-btn")].map(el => el.textContent)).toEqual(["Stop", "Resume"]);
+    expect([...s.phone.doc.querySelectorAll(".workflow-pin .run-progress-btn")].map(el => el.textContent)).toEqual(["Resume", "Stop"]);
     expect(bracketRemoteSnapshot(s.buffer, false)[1]).toMatchObject({ messages: expect.not.arrayContaining([expect.objectContaining({ type: "runProgress" })]) });
     s.emit({ type: "exit", code: 1 });
     prompts(s);

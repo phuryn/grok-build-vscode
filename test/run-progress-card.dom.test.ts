@@ -155,21 +155,21 @@ describe("one live workflow surface", () => {
     const row = pin(h).querySelector(".workflow-pin-toggle")!;
     expect(row.getAttribute("aria-disabled")).toBe("true");
     expect(row.querySelector(".delegation-chevron")).toBeNull();
-    expect(hidden(pin(h).querySelector(".run-progress-actions"))).toBe(true);
+    expect(pin(h).querySelector(".workflow-pin-task-actions")!.childElementCount).toBe(0);
     expect(card(h).classList.contains("workflow-trace")).toBe(true);
   });
 
   it("routes Pause, Resume and Stop from the live workflow in the strip", () => {
     const h = boot(); send(h); expand(h);
     const controls = () => [...pin(h).querySelectorAll<HTMLButtonElement>(".run-progress-btn")];
-    click(h.window, controls()[1]);
+    click(h.window, controls()[0]);
     send(h, { status: "user_paused" });
-    expect(controls().map(button => button.textContent)).toEqual(["Stop", "Resume"]);
+    expect(controls().map(button => button.textContent)).toEqual(["Resume", "Stop"]);
     controls().forEach(button => click(h.window, button));
     expect(h.posted.filter(m => m.type === "workflowControl")).toEqual([
       { type: "workflowControl", action: "pause", displayName: "deep-research" },
-      { type: "workflowControl", action: "stop", displayName: "deep-research" },
       { type: "workflowControl", action: "resume", displayName: "deep-research" },
+      { type: "workflowControl", action: "stop", displayName: "deep-research" },
     ]);
     expect(card(h).querySelector(".run-progress-actions")).toBeNull();
     expect(h.doc.querySelectorAll(".run-progress-btn")).toHaveLength(2);
@@ -264,11 +264,8 @@ describe("approved workflow states", () => {
     // sits underneath both of them.
     expect(pin(h).parentElement).toBe(h.doc.querySelector(".composer"));
     expect(pin(h).previousElementSibling).toBeNull();
-    // Stop is on the row, like every running item's. The other controls are the
-    // card's last row: sharing the heading broke a long name apart on a phone.
-    expect([...pin(h).querySelectorAll(".workflow-heading .run-progress-btn")].map(button => button.textContent)).toEqual(["Stop"]);
-    expect([...pin(h).querySelectorAll(".run-progress-actions .run-progress-btn")].map(button => button.textContent)).toEqual(["Pause"]);
-    expect(pin(h).querySelector(".run-progress-actions")!.closest(".workflow-expanded")).not.toBeNull();
+    expect([...pin(h).querySelectorAll(".workflow-heading .workflow-pin-task-actions > button")]
+      .map(button => button.textContent)).toEqual(["Pause", "Stop"]);
     expect(pin(h).querySelector(".workflow-pin-toggle")!.getAttribute("aria-expanded")).toBe("false");
     expect(summary(h)).toContain("deep-research");
     expect(summary(h)).toContain("running");
@@ -339,7 +336,7 @@ describe("approved workflow states", () => {
     const agents = [base.agents[0], { ...base.agents[0], agent_id: "b", label: "Verifier", phase: "Verify", state: "pending", tokens_used: 19638 }];
     send(h, { agents }); expand(h);
     expect(hidden(pin(h).querySelector(".workflow-expanded"))).toBe(false);
-    expect(hidden(pin(h).querySelector(".workflow-dots"))).toBe(false);
+    expect(hidden(pin(h).querySelector(".workflow-dots"))).toBe(true);
     expect([...pin(h).querySelectorAll(".workflow-phase")].map((p) => p.textContent)).toEqual(base.phases.map((p) => p.title));
     const rows = [...pin(h).querySelectorAll(".workflow-agent")];
     expect(rows).toHaveLength(2);
@@ -534,7 +531,7 @@ describe("workflow evidence", () => {
     expect(activity(h)).toBe("");
     // The handle is what a control needs; the host owns the run either way.
     const buttons = [...pin(h).querySelectorAll<HTMLButtonElement>(".run-progress-btn")];
-    expect(buttons.map(b => b.textContent)).toEqual(["Stop", "Pause"]);
+    expect(buttons.map(b => b.textContent)).toEqual(["Pause", "Stop"]);
     expect(buttons.every(b => b.disabled)).toBe(false);
     expect(pin(h).querySelector(".delegation-status")!.textContent).toBe("running");
     expect(card(h).querySelector("summary")).toBeNull();
@@ -826,19 +823,21 @@ describe("reachable controls and tool fallback", () => {
     click(h.window, button());
     expect.soft(indicator()?.querySelector("svg path")?.getAttribute("d")).toBe("m9 18 6-6-6-6");
   });
-  it("keeps Pause and Stop in both states and Resume follows the reported state", () => {
+  it("keeps Pause or Resume beside Stop while the row is closed and open", () => {
     const h = boot(); send(h);
-    const controls = () => [...pin(h).querySelectorAll<HTMLButtonElement>(".run-progress-btn")];
-    for (let i = 0; i < 2; i++) {
-      expect(controls().map((b) => b.textContent)).toEqual(["Stop", "Pause"]);
+    const controls = () => [...pin(h).querySelectorAll<HTMLButtonElement>(".workflow-heading .workflow-pin-task-actions > button")];
+    click(h.window, pin(h).querySelector(".workflow-pin-summary")!);
+    for (const expanded of [false, true]) {
+      expect(hidden(pin(h).querySelector(".workflow-dots"))).toBe(expanded);
+      expect(controls().map((b) => b.textContent)).toEqual(["Pause", "Stop"]);
       controls().forEach((b) => b.click()); expand(h);
     }
     expect(h.posted.filter((m) => m.type === "workflowControl")).toEqual([
-      { type: "workflowControl", action: "stop", displayName: "deep-research" }, { type: "workflowControl", action: "pause", displayName: "deep-research" },
-      { type: "workflowControl", action: "stop", displayName: "deep-research" }, { type: "workflowControl", action: "pause", displayName: "deep-research" },
+      { type: "workflowControl", action: "pause", displayName: "deep-research" }, { type: "workflowControl", action: "stop", displayName: "deep-research" },
+      { type: "workflowControl", action: "pause", displayName: "deep-research" }, { type: "workflowControl", action: "stop", displayName: "deep-research" },
     ]);
     send(h, { status: "user_paused" });
-    expect(controls()[1].textContent).toBe("Resume");
+    expect(controls()[0].textContent).toBe("Resume");
     expect(pin(h).querySelector(".run-progress-phase")!.textContent).toBe("paused");
     h.advance(60000); send(h, { status: "user_paused" });
     expect(summary(h)).not.toContain("12:08");
@@ -861,7 +860,7 @@ describe("reachable controls and tool fallback", () => {
     const h = boot(); send(h, { name });
     const buttons = [...pin(h).querySelectorAll<HTMLButtonElement>(".run-progress-btn")];
     expect(buttons).toHaveLength(0);
-    expect(hidden(pin(h).querySelector(".run-progress-actions"))).toBe(true);
+    expect(pin(h).querySelector(".workflow-pin-task-actions")!.childElementCount).toBe(0);
     expect(pin(h).querySelector(".workflow-pin-pref")).toBeNull();
     buttons.forEach((b) => b.click());
     expect(h.posted.filter((m) => m.type === "workflowControl")).toEqual([]);

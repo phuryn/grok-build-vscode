@@ -38,13 +38,42 @@ const snapshot = (h: Harness, ...commands: object[]) => send(h, { type: "backgro
 const commandCall = { toolCallId: "serve", kind: "execute", title: "npm run dev", rawInput: { description: server.purpose, command: "npm run dev" } };
 const helper = (state: string, extra = {}) => ({ type: "subagentUpdate", snapshot: {
   toolCallId: "helper", child_session_id: "helper", kind: "subagent", title: "Review paging",
-  status: state === "failed" ? "failed" : "in_progress", rawInput: { prompt: "Check the last page in detail." },
+  status: state === "failed" ? "failed" : state === "reported" ? "completed" : state === "stopped" ? "cancelled" : "in_progress",
+  rawInput: { prompt: "Check the last page in detail." },
   stopToken: state === "running" ? "helper-stop" : undefined,
   _meta: { afkPilotHelper: true, startedAt: Date.now() - 10_000,
     helperCard: { agent: "codex", name: "Codex", title: "Review paging", state, ...extra } },
 } });
 
 describe("background work strip", () => {
+  it.each(["reported", "failed", "stopped"])("shows the saved duration for a %s helper live and on replay", state => {
+    const h = boot();
+    const finished = helper(state, { durationMs: 94_000 });
+    send(h, helper("running"));
+    send(h, finished);
+    const time = () => query(h, "#messages .helper-card .subagent-time");
+    expect(time().textContent).toBe("1:34");
+    send(h, { type: "clearMessages" });
+    send(h, { type: "historyReplay", active: true });
+    send(h, finished);
+    send(h, { type: "historyReplay", active: false });
+    expect(time().hidden).toBe(false);
+    expect(time().textContent).toBe("1:34");
+  });
+
+  it.each([true, false])("does not time a replayed helper from its start timestamp (legacy %s)", legacy => {
+    const h = boot();
+    send(h, { type: "historyReplay", active: true });
+    for (const { snapshot } of [helper("running"), helper("reported")]) {
+      const meta = legacy ? { afkPilotHelper: true, startedAt: 1 } : snapshot._meta;
+      send(h, { type: "subagentUpdate", snapshot: { ...snapshot, _meta: meta } });
+    }
+    send(h, { type: "historyReplay", active: false });
+    expect(query(h, "#messages .subagent-status").textContent).toBe("done");
+    expect(query(h, "#messages .subagent-time").hidden).toBe(true);
+    expect(query(h, "#messages .subagent-time").textContent).toBe("");
+  });
+
   it("keeps the task in the strip during a run and replaces the line in place with a failure", () => {
     const h = boot();
     send(h, { type: "agentStart" });
@@ -247,7 +276,7 @@ describe("background work strip", () => {
     send(h, { type: "toolCall", call: commandCall });
     snapshot(h, server);
     toggle(h).click();
-    query(h, ".workflow-pin-runs button.delegation-name").click();
+    query(h, ".workflow-pin-runs button.workflow-pin-jump .delegation-name").click();
     expect(h.doc.activeElement).toBe(query(h, "#messages .background-command-row"));
     const stop = query<HTMLButtonElement>(h, ".workflow-pin .delegated-stop");
     stop.focus();

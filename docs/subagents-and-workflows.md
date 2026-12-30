@@ -46,8 +46,9 @@ agent as a helper. A finished helper card includes its agent, task and report.
 Markdown export keeps one entry at the card’s position, with the latest
 report or reason and any declined requests. It includes the agent, model
 when known, task title and state. The long task stays in the card.
-It reads **reported** when the helper hands its work back to the lead for
-review. The permission or question card stands on its own while the helper
+The card reads **done** when the helper hands its work back to the lead for
+review. Finished, failed and stopped cards show the saved duration when
+known. The permission or question card stands on its own while the helper
 waits for you. See
 [Cross-agent helpers](architecture.md#cross-agent-helpers).
 
@@ -276,12 +277,9 @@ conversation stopped showing its history.
 
 - **One header for both kinds:** icon (a robot or the workflow glyph), kind
   ("Subagent" or "Workflow"), name, step dots (workflows only), status, time,
-  and a chevron. The two cards used to be built separately, and each dropped a
-  different part of its header depending on state and provider. Both now use
-  one blue accent, with a warning triangle on failure; a separate colour for subagents was one more
-  meaning to learn and carried no information.
-  The live workflow row in the shared strip shows its icon, full name, dots
-  and clock. The count above conveys ordinary running state, while the row
+  and a chevron. Both cards use a neutral background from the current theme.
+  The live workflow row in the shared strip shows its icon, full name and clock.
+  Only a collapsed workflow shows the small dots. The count above conveys ordinary running state, while the row
   shows a pause, attention or stale status when applicable. Needs attention
   takes precedence over the two-minute stale label.
 - **Closed by default, with a chevron only when there is something to open.**
@@ -347,7 +345,8 @@ conversation stopped showing its history.
   after their parent turn ends. The card starts closed with a count and
   the names of the work. A workflow waiting for the person gets an attention label
   and priority in the summary. Opening shows a row for each in start order.
-  The workflow row opens its own steps, agents and supported controls. A
+  The workflow row shows Pause or Resume beside Stop when supported.
+  Opening the row reveals its steps and agents. A
   command's name takes the person to the step in the conversation. Stop for
   background commands and eligible subagents lives in the strip when the host supplies a token. Codex and Claude Code use native AIR shell tasks, Muse uses its native shell tasks, and Grok can stop commands whose host terminals are confidently attributed.
 - **One transcript trace.** While a workflow runs, the transcript shows the
@@ -364,7 +363,7 @@ conversation stopped showing its history.
 - **The process on top, as rings on a track.** An open card draws its steps
   in their own band under the header: a ring per step, green filled for done,
   a blue ring for the step in progress, a hollow grey ring for what comes
-  next and a neutral warning triangle for a failed one, with the track green up to the step
+  next and a red warning triangle for a failed one, with the track green up to the step
   in progress. The step in progress is bold, a stopped one struck through.
   Drawn as a row, the steps read as the first item of the agent list rather
   than a picture of the run. A long run folds like the header dots: the step
