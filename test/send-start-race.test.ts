@@ -213,6 +213,17 @@ describe("send vs concurrent startSession", () => {
   beforeEach(resetPromptControl);
   afterEach(resetPromptControl);
 
+  it.each(["a", "b"])("checks a local send addressed to A with focus on %s", async focused => {
+    const sidebar = makeSidebar("/repo");
+    sidebar.focused.activeSessionId = focused;
+    sidebar.handleSend = vi.fn();
+    await sidebar.onMessage({ type: "send", text: "For A", sessionId: "a" }, "local");
+    expect(sidebar.handleSend).toHaveBeenCalledTimes(focused === "a" ? 1 : 0);
+    expect(sidebar.posted).toEqual(focused === "a" ? [] : [
+      { type: "restoreComposer", sessionId: "a", text: "For A" },
+    ]);
+  });
+
   it.each(["same", "project", "model", "effort", "mode", "agent", "session", "generation"])(
     "checks the desktop launch selection through prompt admission (%s)", async change => {
       const sidebar = makeSidebar("/repo");

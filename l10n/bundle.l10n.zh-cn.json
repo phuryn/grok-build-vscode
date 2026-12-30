@@ -959,6 +959,7 @@
   "Sending correction…": "正在发送更正…",
   "Sending…": "正在发送…",
   "Sends when the agent finishes": "在 agent 完成后发送",
+  "Sends when the conversation opens": "对话打开后自动发送",
   "Sends when {0} finishes": "在 {0} 完成后发送",
   "Sent as the first message of a new session.": "作为新会话的第一条消息发送。",
   "Sent while AFK Pilot is closed or in the background.": "在 AFK Pilot 已关闭或在后台运行时发送。",

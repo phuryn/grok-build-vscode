@@ -6672,24 +6672,19 @@
       message = { type: "setEffort", level };
     }
     if (!message || !commit) return false;
-    postComposerPick(message);
-    return true;
-  }
-
-  function postComposerPick(message) {
     // activeSessionId can still name the chat being left.
     if (localOpening) {
       localOpening.send = null;
       localOpening.pickProvider = state.activeProvider;
-      if (message.type === "setMode") localOpening.modePick = message;
-      else if (message.type === "setEffort" && localOpening.modelPick?.type === "setModel") {
+      if (message.type === "setEffort" && localOpening.modelPick?.type === "setModel") {
         localOpening.modelPick.effort = message.level;
       } else localOpening.modelPick = message;
       updateSendButton();
-      return;
+      return true;
     }
     if (state.activeSessionId) message.sessionId = state.activeSessionId;
     vscode.postMessage(message);
+    return true;
   }
 
   /** Show a model as chosen without committing it. The chip and the strip both
@@ -6877,7 +6872,7 @@
     return JSON.stringify([offeredModeIds(), state.activeProvider, state.currentModeId, state.disabledModes,
       state.busy, state.busyLocked, state.startingPhase, state.planModeAvailable, state.planModeRecheckable,
       state.planModeUnavailableReason, state.autoReviewUnsandboxed, modeAvailable,
-      modelPending, effortPending, visibleUserBubbleCount(), effectiveEffort(), effortSelectionLocked()]);
+      modelPending, effortPending, visibleUserBubbleCount(), effectiveEffort(), effortSelectionLocked(), modeSelectionLocked()]);
   }
 
   function refreshPickerState() {
@@ -6897,7 +6892,7 @@
       const planRecheckable = planUnavailable && state.planModeRecheckable;
       const hostReason = Object.hasOwn(state.disabledModes, id) ? state.disabledModes[id] : "";
       const disabled = !!hostReason || !!meta.disabled || (planUnavailable && !planRecheckable) ||
-        (modeSelectionLocked() || (id === "autoReview" && (!!localOpening || !state.activeSessionId || state.busy ||
+        (modeSelectionLocked() || (id === "autoReview" && (!state.activeSessionId || state.busy ||
           visibleUserBubbleCount() > 0)));
       const disabledNote = hostReason || (planUnavailable ? state.planModeUnavailableReason : meta.disabledNote);
       const currentOnly = active && id === "autoReview" && disabled;
@@ -6934,7 +6929,7 @@
           }
           vscode.postMessage({ type: "setMode", modeId: id, sessionId: state.activeSessionId, ...(draftId ? { draftId } : {}) });
         } else {
-          postComposerPick({ type: "setMode", modeId: id });
+          vscode.postMessage({ type: "setMode", modeId: id, ...(state.activeSessionId ? { sessionId: state.activeSessionId } : {}) });
         }
         if (id === "autoReview") closePopovers();
       };
@@ -6943,10 +6938,8 @@
   }
 
   function modeSelectionLocked() {
-    // Startup is not a lock here: a phase that a conversation switch leaves
-    // uncleared would hold the picker until a reload. The host ignores mode
-    // and model changes while a session primes.
-    return !!(state.busyLocked || composerClosed());
+    // Permission changes need a bound chat. A stale startingPhase can outlive it.
+    return !!(localOpening || state.busyLocked || composerClosed());
   }
 
   function openModePopover(fromLabel = false) {
@@ -9848,7 +9841,8 @@
         knownIds: railKnownSessionIds(),
       };
     if (fields.kind === "new" && (IS_REMOTE || IS_DESKTOP_CLIENT)) {
-      newComposerHold = { identity: state.railExpectedIdentity, candidateId: null, targeted: false };
+      newComposerHold = { identity: state.railExpectedIdentity, candidateId: null, targeted: false,
+        shown: newComposerHold?.shown ?? composerChoices() };
     } else releaseNewComposerHold();
     if (fields.kind === "new") {
       const draftId = newRemoteTabToken();
@@ -10082,10 +10076,21 @@
     updateSendButton();
   }
 
+  function composerChoices() {
+    const model = currentModel();
+    return { provider: composerAgent(), mode: modeAvailable && state.currentModeId,
+      model: model?.modelId, effort: model && modelOffersEffort(model) && effectiveEffort() };
+  }
+
+  function openingChips() {
+    return JSON.stringify(state.chips.filter(c => !c.hidden).map(c => [c.id, c.path, c.relPath, c.selectionStart, c.selectionEnd]));
+  }
+
   function holdOpeningSend() {
     if (!canHoldOpeningSend() || localOpening.send || composerClosed()) return;
     flushPicker();
-    localOpening.send = { text: composerWireText(), chips: visibleChipIds(explicitVisibleChips(state.chips)) };
+    // During New the previous choices can still be on screen after sessionTarget.
+    localOpening.send = { text: composerWireText(), chips: openingChips(), ...(newComposerHold?.shown ?? composerChoices()) };
     updateSendButton();
     writeSavedComposerDrafts();
   }
@@ -10103,14 +10108,15 @@
     updateSendButton();
     if (state.busy || document.body.inert || composerClosed() || sessionId !== composerSessionId ||
         sessionId !== renderedSessionId || sessionId !== state.activeSessionId || sessionId !== named ||
-        (t.pickProvider && t.pickProvider !== state.activeProvider) ||
-        (t.modePick && (!offeredModeIds().includes(t.modePick.modeId) || state.disabledModes[t.modePick.modeId]))) return;
-    // The host waits on pickerChange before admitting the prompt. Commit model
-    // and effort first, since setMode also waits on the preceding pick.
+        (t.pickProvider && t.pickProvider !== state.activeProvider)) return;
+    // The host applies this pick before admitting the prompt.
     if (t.modelPick) vscode.postMessage({ ...t.modelPick, sessionId });
-    if (t.modePick) vscode.postMessage({ ...t.modePick, sessionId });
-    if (pending && !modelPending && effortPending === null && pending.text === composerWireText() &&
-        sameChipIds(explicitVisibleChips(state.chips), pending.chips)) sendOrStop(undefined, { sessionId });
+    if (!pending || modelPending || effortPending !== null || pending.text !== composerWireText() ||
+        pending.chips !== openingChips() || (pending.provider && pending.provider !== state.activeProvider) ||
+        (pending.mode && pending.mode !== state.currentModeId) ||
+        (pending.model && pending.model !== (t.modelPick?.modelId ?? state.currentModelId)) ||
+        (pending.effort && pending.effort !== (t.modelPick?.effort ?? t.modelPick?.level ?? effectiveEffort()))) return;
+    sendOrStop(undefined, { sessionId });
   }
 
   /** True when the selected-repo catalog (or a known preview) already lists id. */
@@ -25500,7 +25506,8 @@ ${fullText}`
       loading: count == null ? l10n("Loading messages") : l10n("Loading {0} messages", count),
     }[startup.stage];
     strip.classList.toggle("startup-slow", slow);
-    setRunningWorkLabel(strip, slow ? l10n("{0} is taking longer than usual.", label) : label);
+    setRunningWorkLabel(strip, localOpening?.send ? l10n("Sends when the conversation opens")
+      : slow ? l10n("{0} is taking longer than usual.", label) : label);
     const detail = strip.querySelector(".startup-detail");
     const detailText = !slow && startup.detail ? "· " + startup.detail : "";
     if (detail.textContent !== detailText) detail.textContent = detailText;
@@ -25512,8 +25519,8 @@ ${fullText}`
 
   function updateSendButton() {
     const pending = localOpening?.send;
-    if (pending && (pending.text !== composerWireText() || state.pendingPaste ||
-        !sameChipIds(explicitVisibleChips(state.chips), pending.chips))) localOpening.send = null;
+    if (pending && (pending.text !== composerWireText() || state.pendingPaste || pending.chips !== openingChips())) localOpening.send = null;
+    if (state.startupStatus) renderStartupStatus();
     if (inAtomicCommit) {
       atomicSendButtonDirty = true;
       return;
@@ -25561,8 +25568,7 @@ ${fullText}`
     // The mode page (Agent/Plan/Auto-accept) stays available DURING a running
     // turn (#64): flipping to Auto-accept mid-run is the whole point, and the host
     // setMode gate is client-side (autoApprove) so it takes effect immediately.
-    // Only the session-start window (busyLocked: spawn → session/new → priming) is
-    // locked, where a setMode would throw "no session"; that flag always clears.
+    // Wait for the destination chat before allowing any permission change.
     renderDeepSeekHarness();
     syncModeWarning();
     syncModelChipModeTitle();
@@ -33248,6 +33254,15 @@ ${fullText}`
     return true;
   }
 
+  window.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || !localOpening?.send || e.defaultPrevented || e.isComposing || state.composingIME ||
+        window.afkpilotLayers.modalAbove || window.afkpilotLayers.historyDepth || railMenuEl || find.open ||
+        !slashPopover.hidden || (mentionPopover && !mentionPopover.hidden) || Date.now() < mentionPendingUntil ||
+        document.querySelector("dialog[open], .toolbar-popover:not([hidden])")) return;
+    e.preventDefault();
+    cancelOpeningSend();
+  }, true);
+
   input.addEventListener("keydown", (e) => {
     composerCard?.classList.add("field-engaged");
     if (!["Tab", "Escape", "Shift", "Control", "Alt", "Meta"].includes(e.key)) engageCompactComposer();
@@ -33306,11 +33321,6 @@ ${fullText}`
         pickMention(state.mentionFiles[state.mentionActive]); return;
       }
       if (e.key === "Escape") { hideMention(); return; }
-    }
-    if (e.key === "Escape" && localOpening?.send && !railMenuEl && gearPopover.hidden && contextPopover.hidden && addPopover.hidden && historyPopover.hidden && repoPopover.hidden) {
-      e.preventDefault();
-      cancelOpeningSend();
-      return;
     }
     if (recallComposerPrompt(e)) return;
     if (sendKey) {

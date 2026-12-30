@@ -959,6 +959,7 @@
   "Sending correction…": "Sending correction…",
   "Sending…": "Sending…",
   "Sends when the agent finishes": "Sends when the agent finishes",
+  "Sends when the conversation opens": "Sends when the conversation opens",
   "Sends when {0} finishes": "Sends when {0} finishes",
   "Sent as the first message of a new session.": "Sent as the first message of a new session.",
   "Sent while AFK Pilot is closed or in the background.": "Sent while AFK Pilot is closed or in the background.",

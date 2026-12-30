@@ -1514,9 +1514,13 @@ Send waits during resume until the host confirms the requested conversation. Lin
 During New, Send waits when the host advertises `composerDraftSessionBound`
 and answers the view's draft id with `composerDraftSession` once the chat is
 bound. With both capabilities, VS Code and desktop keep one Enter or Send
-click on `localOpening` for New or resume. The draft stays editable. Once the
-composer, rendered session and active chat agree and startup has finished,
-`finishOpeningSend` posts pending picks and runs the normal Send checks once.
+click on `localOpening` for New or resume. The draft stays editable and permission
+changes wait until the chat opens. Once the composer, rendered session and active
+chat agree and startup has finished, `finishOpeningSend` posts pending model and
+effort picks. It runs the normal Send checks once if the agent, mode, model and
+effort shown at Enter still match, along with the draft and visible attachments
+including the editor selection. The host returns a local send addressed to a
+different conversation to that conversation's draft.
 Editing the draft or attachments, Escape, navigation, failure or timeout cancels
 the send. Only draft text survives a reload. Linked pages and older hosts
 keep their existing Send behaviour. With `queueSubmit`, Remote Queue and Steer name their conversation;

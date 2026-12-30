@@ -285,6 +285,102 @@ it.each(["setup", "unsupported image", "worktree", "remove before reply"])(
   },
 );
 
+it.each(["same", "agent", "mode", "model", "effort", "loading", "empty"])(
+  "compares the choices still on screen at Enter with the ready chat (%s)", async change => {
+    const h = bootChat();
+    try {
+      const models = ["one", "two"].map(modelId => ({ modelId, name: modelId, reasoningEfforts: ["low", "high"] }));
+      const loading = change === "loading" || change === "empty";
+      h.frame({ type: "session", sessionId: "a", provider: "claude",
+        currentModelId: change === "empty" ? "" : "one", models: change === "loading" ? [] : models });
+      h.frame({ type: "modelChanged", modelId: change === "empty" ? "" : "one", effort: "low" });
+      h.frame({ type: "modeChanged", modeId: "agent" });
+      h.newHere();
+      const draftId = h.posted.find(msg => msg.type === "newSession")!.draftId;
+      const provider = change === "agent" ? "grok" : "claude";
+      const modelId = change === "model" || loading ? "two" : "one";
+      h.frame({ type: "clearMessages" });
+      h.frame({ type: "setBusy", value: true, locked: true });
+      h.frame({ type: "sessionTarget", provider, modelId, effort: change === "effort" ? "high" : "low" });
+      h.frame({ type: "modeChanged", modeId: change === "mode" ? "yolo" : "agent" });
+      expect(h.input.placeholder).toContain("Claude");
+      if (!loading) {
+        expect(h.doc.querySelector(".model-chip-name")?.textContent).toBe("one");
+        expect(h.doc.querySelector(".model-chip-effort")?.textContent).toBe("Low");
+      }
+      h.typeDraft();
+      h.expectWaiting();
+      h.frame({ type: "session", sessionId: "new", provider, currentModelId: modelId, models });
+      h.frame({ type: "modelChanged", modelId, effort: change === "effort" ? "high" : "low" });
+      h.frame({ type: "sessionName", sessionId: "new", cwd: alpha.cwd, newChat: true });
+      h.frame({ type: "setBusy", value: false });
+      h.frame({ type: "composerDraftSession", draftId, sessionId: "new" });
+      const send = loading || change === "same";
+      expect(h.requests()).toEqual(send ? [{ type: "send", text: prompt, sessionId: "new" }] : []);
+      expect(h.input.value).toBe(send ? "" : prompt);
+    } finally { await h.window.happyDOM.close(); }
+  },
+);
+
+it.each(["unchanged", "new selection", "range", "file", "hidden"])(
+  "checks visible editor context when sending in VS Code (%s)", async change => {
+    const h = bootChat({ vscode: true });
+    try {
+      click(h.window, h.doc.getElementById("new-btn")!);
+      const draftId = h.posted.find(msg => msg.type === "newSession")!.draftId;
+      const chip = { id: "implicit:/repo/a.ts", path: "/repo/a.ts", relPath: "a.ts", selectionStart: 2, selectionEnd: 4 };
+      if (change !== "new selection") h.frame({ type: "chips", chips: [chip] });
+      h.typeDraft();
+      h.expectWaiting();
+      h.identify("new", alpha.cwd);
+      h.frame({ type: "chips", chips: [{ ...chip, hidden: change === "hidden",
+        selectionEnd: change === "range" ? 7 : 4, ...(change === "file" ? { id: "implicit:/repo/b.ts", path: "/repo/b.ts", relPath: "b.ts" } : {}) }] });
+      h.frame({ type: "composerDraftSession", draftId, sessionId: "new" });
+      expect(h.requests()).toEqual(change === "unchanged" ? [{ type: "send", text: prompt, sessionId: "new" }] : []);
+      expect(h.input.value).toBe(change === "unchanged" ? "" : prompt);
+    } finally { await h.window.happyDOM.close(); }
+  },
+);
+
+it.each(["free", "menu", "dialog"])("handles Escape after a mouse Send with focus outside the input (%s)", async owner => {
+  const h = bootChat();
+  try {
+    h.newHere();
+    const draftId = h.posted.find(msg => msg.type === "newSession")!.draftId;
+    h.input.focus();
+    h.typeDraft();
+    h.button.focus();
+    h.button.click();
+    expect(h.doc.activeElement).not.toBe(h.input);
+    expect(h.button.title).toBe(waitingTitle);
+    if (owner === "menu") click(h.window, h.doc.getElementById("add-btn")!);
+    if (owner === "dialog") h.doc.body.dataset.modalAbove = "confirm";
+    h.doc.activeElement!.dispatchEvent(new h.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    delete h.doc.body.dataset.modalAbove;
+    h.identify("new", alpha.cwd);
+    h.frame({ type: "setBusy", value: false });
+    h.frame({ type: "composerDraftSession", draftId, sessionId: "new" });
+    expect(h.requests()).toEqual(owner === "free" ? [] : [{ type: "send", text: prompt, sessionId: "new" }]);
+    expect(h.input.value).toBe(owner === "free" ? prompt : "");
+  } finally { await h.window.happyDOM.close(); }
+});
+
+it.each([0, 45_000])("confirms Enter on the startup line until cancellation at %i ms", async elapsedMs => {
+  const h = bootChat();
+  try {
+    h.newHere();
+    h.frame({ type: "startupStatus", provider: "grok", stage: "opening", elapsedMs });
+    const line = () => h.doc.querySelector(".startup-stage")!.textContent;
+    const before = line();
+    expect(before).toContain("Opening the conversation");
+    h.typeDraft();
+    h.enter();
+    expect(line()).toBe("Sends when the conversation opens");
+    h.typeDraft("Changed");
+    expect(line()).toBe(before);
+  } finally { await h.window.happyDOM.close(); }
+});
+
 it("addresses the model and effort preview to the opening chat before sending", async () => {
   const h = bootChat({ vscode: true });
   try {
@@ -308,7 +404,7 @@ it("addresses the model and effort preview to the opening chat before sending", 
   } finally { await h.window.happyDOM.close(); }
 });
 
-it("keeps a permission choice with the opening chat", async () => {
+it("locks permissions during opening so a second click on Agent cannot leave Auto accept pending", async () => {
   const h = bootChat({ vscode: true });
   try {
     click(h.window, h.doc.getElementById("new-btn")!);
@@ -317,14 +413,19 @@ it("keeps a permission choice with the opening chat", async () => {
     h.frame({ type: "modeChanged", modeId: "agent", modes: ["agent", "yolo"] });
     h.frame({ type: "openModePopover" });
     click(h.window, h.doc.querySelector('[data-mode="yolo"]')!);
+    click(h.window, h.doc.querySelector('[data-mode="agent"]')!);
+    const mode = () => h.doc.querySelector<HTMLButtonElement>('[data-mode="yolo"]')!;
+    expect.soft(mode().disabled).toBe(true);
     h.typeDraft();
     h.enter();
     h.frame({ type: "sessionName", sessionId: "new", cwd: alpha.cwd, newChat: true });
     h.frame({ type: "composerDraftSession", draftId, sessionId: "new" });
     expect(h.posted.filter(m => ["setMode", "send"].includes(m.type))).toEqual([
-      { type: "setMode", modeId: "yolo", sessionId: "new" },
       { type: "send", text: prompt, sessionId: "new" },
     ]);
+    expect(mode().disabled).toBe(false);
+    mode().click();
+    expect(h.posted.filter(m => m.type === "setMode")).toEqual([{ type: "setMode", modeId: "yolo", sessionId: "new" }]);
   } finally { await h.window.happyDOM.close(); }
 });
 

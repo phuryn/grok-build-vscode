@@ -17165,6 +17165,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const requester = origin === "remote" && clientId
       ? this.captureRemoteRequester(clientId)
       : undefined;
+    if (origin === "local" && !tab && msg.type === "send" && msg.sessionId && msg.sessionId !== session.activeSessionId) {
+      this.postLocal({ type: "restoreComposer", sessionId: msg.sessionId, text: msg.text });
+      return;
+    }
     if (msg.type === "send" && requester && ((msg.sessionId && msg.sessionId !== session.activeSessionId) ||
         (msg.firstPrompt && this.sessionHasConversation(session)))) {
       this.sendRemoteRequester(requester, { type: "error", text: "This conversation changed or is still starting. Check it before sending again.",
