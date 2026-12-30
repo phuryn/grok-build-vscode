@@ -7,10 +7,8 @@
  * these markers in Recent, Projects and History.
  *
  * Neither adapter's `session/list` carries these, so they are read from the
- * CLI's own files -- only for candidates for display, and only
- * the first few kilobytes of one file each. Pure
- * apart from the injected reader; a file that cannot be read means "not
- * marked", never "automated".
+ * CLI's own files when listing recent chats or clearing history. Only the
+ * header is read. An unreadable marker stays unknown and can be retried.
  */
 
 import * as fs from "node:fs";
@@ -52,8 +50,7 @@ function firstLines(text: string, max: number): unknown[] {
 /**
  * Locate rollout files for Codex sessions in `ids`. Rollouts live at
  * `<codexHome>/sessions/YYYY/MM/DD/rollout-<ts>-<id>.jsonl`;
- * only the day directories of the last `days` days are read, since Recent only
- * considers conversations inside the history horizon.
+ * Clear all also checks day directories outside the history horizon.
  */
 export function codexRolloutPaths(
   codexHome: string,
@@ -68,11 +65,31 @@ export function codexRolloutPaths(
   return step.value;
 }
 
+function* rolloutDays(home: string, now: number, days: number | "all", io: MarkerFs) {
+  const root = path.join(home, "sessions");
+  if (days === "all") {
+    const folders = (dir: string, pattern: RegExp) => {
+      try { return io.readdirSync(dir).filter(name => pattern.test(name)).map(name => path.join(dir, name)); }
+      catch { return []; }
+    };
+    for (const year of folders(root, /^\d{4}$/)) {
+      for (const month of folders(year, /^\d{2}$/)) yield* folders(month, /^\d{2}$/);
+    }
+    return;
+  }
+  const pad = (n: number) => String(n).padStart(2, "0");
+  // One day of slack each way: the folder is the rollout's local date.
+  for (let back = -1; back <= days + 1; back++) {
+    const d = new Date(now - back * 24 * 60 * 60 * 1000);
+    yield path.join(root, String(d.getFullYear()), pad(d.getMonth() + 1), pad(d.getDate()));
+  }
+}
+
 export function* scanCodexRolloutPaths(
   codexHome: string,
   ids: ReadonlySet<string>,
   now: number,
-  days: number,
+  days: number | "all",
   io: MarkerFs = defaultMarkerFs,
 ): Generator<void, Map<string, string>> {
   const found = new Map<string, string>();
@@ -83,12 +100,9 @@ export function* scanCodexRolloutPaths(
     rank.set(id, rank.size);
     lengths.add(id.length);
   }
-  const pad = (n: number) => String(n).padStart(2, "0");
-  // One day of slack each way: the folder is the rollout's local date.
-  for (let back = -1; back <= days + 1 && found.size < ids.size; back++) {
+  for (const dir of rolloutDays(codexHome, now, days, io)) {
+    if (found.size === ids.size) break;
     yield;
-    const d = new Date(now - back * 24 * 60 * 60 * 1000);
-    const dir = path.join(codexHome, "sessions", String(d.getFullYear()), pad(d.getMonth() + 1), pad(d.getDate()));
     let names: string[];
     try { names = io.readdirSync(dir); } catch { continue; }
     for (let i = 0; i < names.length; i++) {
@@ -178,7 +192,7 @@ async function readMarkerHead(file: string): Promise<string | undefined> {
   }
 }
 
-/** Search asks only about matching candidates, and yields during transcript I/O. */
+/** Shared by adapter listings, Clear all and Recent search. */
 export async function recentAutomationMarker(
   provider: string | undefined, cwd: string, id: string, codexRollout: string | undefined,
 ): Promise<boolean | undefined> {

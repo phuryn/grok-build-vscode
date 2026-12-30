@@ -557,7 +557,7 @@ describe("buildRecentSessions", () => {
       sidebar.workspaceRoot = () => cwd;
       sidebar.sessionCwdsForRepo = () => [cwd];
       sidebar.refreshWorktreeCache = vi.fn();
-      await sidebar.buildSessionsList(cwd, undefined, null);
+      sidebar.buildSessionsList(cwd, undefined, null);
       sidebar.scheduleAdapterHistoryRefresh.mockClear();
       read.mockClear();
       const stat = vi.spyOn(defaultFs, "statSync");

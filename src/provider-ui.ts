@@ -300,7 +300,7 @@ export function mergeProviderSessionEntries(
     .sort(compareHistoryEntries);
 }
 
-export function compareHistoryEntries(a: CodexHistoryHighWater, b: CodexHistoryHighWater): number {
+export function compareHistoryEntries(a: SessionListEntry, b: SessionListEntry): number {
   return b.updatedAt - a.updatedAt || a.id.localeCompare(b.id);
 }
 

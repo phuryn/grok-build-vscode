@@ -348,7 +348,7 @@
   "Delete this session?": "Delete this session?",
   "Delete “session”?": "Delete “session”?",
   "Delete “{0}”?": "Delete “{0}”?",
-  "Deletes {0} conversations for:\n{1}\n\nOpen conversations are kept. This cannot be undone.": "Deletes {0} conversations for:\n{1}\n\nOpen conversations are kept. This cannot be undone.",
+  "Deletes {0} conversations for:\n{1}\n\nThis includes chats older than 30 days. Open conversations are kept. Hidden automated runs are also kept. This cannot be undone.": "Deletes {0} conversations for:\n{1}\n\nThis includes chats older than 30 days. Open conversations are kept. Hidden automated runs are also kept. This cannot be undone.",
   "Delivery unconfirmed": "Delivery unconfirmed",
   "Deny unmatched": "Deny unmatched",
   "Desk alerts": "Desk alerts",

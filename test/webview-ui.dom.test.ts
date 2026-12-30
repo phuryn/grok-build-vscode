@@ -609,6 +609,7 @@ describe("session rows (regression: only the label was clickable)", () => {
     expect(doc.querySelector(".confirm-title")?.textContent).toContain("project");
     expect(doc.querySelector(".confirm-body")?.textContent).toContain("/work/project");
     expect(doc.querySelector(".confirm-body")?.textContent).toContain("Deletes Grok, Codex, Claude conversations");
+    expect(doc.querySelector(".confirm-body")?.textContent).toContain("Hidden automated runs are also kept.");
     expect(doc.querySelector(".confirm-body")?.textContent).not.toContain("every session");
     click(window, okBtn);
     await Promise.resolve();

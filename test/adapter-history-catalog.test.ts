@@ -9,7 +9,10 @@
  * asks (the rail opening, Recent rebuilding) costs one listing, and the
  * rebuild a listing causes cannot arm another.
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import { GrokSidebar } from "../src/sidebar";
 import { AcpClient } from "../src/acp";
 import { CodexBackend, listAllCodexSessions } from "../src/codex-backend";
@@ -87,6 +90,15 @@ async function settle(): Promise<void> {
   for (let i = 0; i < 40; i++) await new Promise((resolve) => setImmediate(resolve));
 }
 
+beforeEach(() => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "adapter-catalog-"));
+  vi.stubEnv("CODEX_HOME", home);
+  vi.stubEnv("CLAUDE_CONFIG_DIR", home);
+  return () => {
+    vi.unstubAllEnvs();
+    fs.rmSync(home, { recursive: true, force: true });
+  };
+});
 afterEach(() => { vi.restoreAllMocks(); });
 
 it.each(["codex", "claude"] as const)("keeps %s's first-seen activity after a provider restamp", async (provider) => {
@@ -282,7 +294,7 @@ describe("claude: still asked per folder, but inside one listing", () => {
     };
     const sidebar = makeSidebar("claude", client(new ClaudeBackend(), request));
     for (const cwd of FOLDERS) sidebar.scheduleAdapterHistoryRefresh("claude", cwd);
-    await settle();
+    await sidebar.adapterHistoryRuns.get("claude");
     expect(asked).toEqual(FOLDERS);
     expect(sidebar.postSessionsList).toHaveBeenCalledTimes(1);
     for (const cwd of FOLDERS) {

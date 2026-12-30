@@ -47,7 +47,7 @@ your computer.
   A yellow dot means that a chat waits for you. Blue is working, green is finished,
   red ended with an error. **Projects** and **History** hide automated Claude Code,
   Codex and Grok runs unless they’re open, pinned or renamed. A link still opens
-  a hidden chat.
+  a hidden chat. **Clear all history** keeps hidden automated runs.
 - **Check the work.** The button at the top right opens **Files** and, in Coding,
   **Changes**. In Changes you can read each diff, then press
   **Commit and push**. A `.env` file shows no diff, so that its values stay hidden.

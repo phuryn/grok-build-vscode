@@ -28,6 +28,7 @@ it("clears only the project folder's own conversations, never a managed worktree
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "wt-clear-"));
   try {
     vi.stubEnv("GROK_HOME", temp);
+    vi.stubEnv("CODEX_HOME", temp);
     const cwd = path.join(temp, "repo");
     const checkout = path.join(temp, "worktrees", "abc", "repo");
     const grokSession = (at: string, id: string) => {

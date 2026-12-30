@@ -688,16 +688,6 @@ describe("projects rail", () => {
     expect(sessionNames(doc, repoNames(doc).indexOf("alpha"))).toEqual(["real history"]);
   });
 
-  it("keeps the previous rows while a remote snapshot confirms identity and scans history", () => {
-    const { window, doc } = boot();
-    const names = () => sessionNames(doc, repoNames(doc).indexOf("alpha"));
-    dispatch(window, sessionsFrame([row("a", "/work/alpha", "First")]));
-    dispatch(window, { ...sessionsFrame([]), activeId: "a", historyPending: true });
-    expect(names()).toEqual(["First"]);
-    dispatch(window, sessionsFrame([row("b", "/work/alpha", "Second")]));
-    expect(names()).toEqual(["Second"]);
-  });
-
   it("shows known provider glyphs and project ages before provider connection state arrives", () => {
     const h = boot("/work/alpha");
     dispatch(h.window, { ...sessionsFrame([

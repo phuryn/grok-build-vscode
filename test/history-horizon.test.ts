@@ -56,16 +56,16 @@ function grokListing(sessions: Array<[id: string, ageDays: number]>) {
 }
 
 describe("the Grok listing", () => {
-  it("drops old conversations on their stat mtime, before reading any of them, in pages and in search", async () => {
+  it("drops old conversations on their stat mtime, before reading any of them, in pages and in search", () => {
     const previousHome = process.env.GROK_HOME;
     const { instance, cwd, grokHome } = grokListing([["fresh", 1], ["month", 29], ["old", 45], ["ancient", 400]]);
     try {
       process.env.GROK_HOME = grokHome;
-      const page = await instance.buildGrokSessionsList(cwd, { offset: 0, limit: 10 }, null);
+      const page = instance.buildGrokSessionsList(cwd, { offset: 0, limit: 10 }, null);
       expect(page.entries.map((e: SessionListEntry) => e.id).sort()).toEqual(["fresh", "month"]);
       expect(page.total).toBe(2);
       expect(page.hasMore).toBe(false);
-      const search = await instance.buildGrokSessionsList(cwd, { offset: 0, limit: 10, query: "chat" }, null);
+      const search = instance.buildGrokSessionsList(cwd, { offset: 0, limit: 10, query: "chat" }, null);
       expect(search.entries.map((e: SessionListEntry) => e.id).sort()).toEqual(["fresh", "month"]);
       // Never read, in either pass: the horizon is applied to the index.
       const read = instance.readEntriesCachedMulti.mock.calls.flatMap((call: any[]) => call[0]);
@@ -82,13 +82,7 @@ describe("the Grok listing", () => {
 });
 
 describe("adapter rows", () => {
-  it("lists only the last 30 days of what the adapter reports, and keeps the cache whole for pins", async ({ onTestFinished }) => {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), "codex-horizon-"));
-    vi.stubEnv("CODEX_HOME", home);
-    onTestFinished(() => {
-      vi.unstubAllEnvs();
-      fs.rmSync(home, { recursive: true, force: true });
-    });
+  it("lists only the last 30 days of what the adapter reports, and keeps the cache whole for pins", () => {
     const now = Date.now();
     const row = (id: string, ageDays: number): SessionListEntry => ({
       id, cwd: "/repo", provider: "codex", displayName: id, rawSummary: "", updatedAt: now - ageDays * DAY, createdAt: 1, numMessages: 1,
@@ -105,7 +99,7 @@ describe("adapter rows", () => {
     instance.pool = new Set<Session>();
     instance.dotForId = vi.fn(() => "none");
     instance.focused = new Session();
-    const list = await instance.buildSessionsList("/repo", { offset: 0, limit: 10 }, null);
+    const list = instance.buildSessionsList("/repo", { offset: 0, limit: 10 }, null);
     expect(list.entries.map((e: SessionListEntry) => e.id)).toEqual(["codex-new"]);
     expect(list.total).toBe(1);
     expect(cache.get("/repo")!.map((e) => e.id)).toEqual(["codex-new", "codex-old"]);

@@ -382,7 +382,7 @@ Each collapsed workflow row shows its icon, name, elapsed time when known and a 
 <details>
 <summary><strong>Session history</strong> — see which chats need you; resume, rename, search & clear</summary>
 
-**History** lists this project's chats from the last 30 days, newest first. Search follows the same rules as the list. Older chats and hidden runs stay on disk and still open by link. Open it from the clock icon at the desk or from the header's **⋯** on a touch screen in a narrow window, where it opens as a page. Click a row to resume with its transcript intact. The row actions let you rename it or, where supported, delete it. The **search box** filters that whole list, older sessions load as you scroll, and **Clear all history** clears this project's supported provider histories while keeping open conversations. Muse history cannot be deleted here and is kept.
+**History** lists this project's chats from the last 30 days, newest first. Search follows the same rules as the list. You can still open older chats and hidden runs by link. Open History from the clock icon at the desk or from the header's **⋯** on a touch screen in a narrow window, where it opens as a page. Click a row to resume with its transcript intact. The row actions let you rename it or, where supported, delete it. Older chats load as you scroll. **Clear all history** deletes this project's chats for supported agents, including chats older than 30 days, and keeps open conversations and hidden automated runs. Muse history stays intact.
 
 Sessions run in **parallel**: start a new one from the header while another is mid-turn and switch between them from this list — the one you leave keeps working in the background, and switching back is instant, with no reload.
 

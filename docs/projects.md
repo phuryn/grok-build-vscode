@@ -178,6 +178,10 @@ appears in those lists while open, or for as long as you keep it pinned or
 renamed. Recent skips marked runs even when pinned. If the host cannot read
 the marker, the chat stays visible.
 
+**Clear all history** keeps open chats and hidden automated runs. It can delete
+older chats, including those outside the 30-day window. Pinning or renaming a
+run makes it visible and subject to clearing like any other chat.
+
 The agent leads each row, with its status badge. Below the title are the project's
 mark, name and time since last activity. Within a project group the title and
 time share one line. Worktree chats show their parent project.

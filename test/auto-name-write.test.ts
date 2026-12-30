@@ -79,6 +79,7 @@ function makeSidebar(cwd: string): any {
   sidebar.sessionMetaWrites = Promise.resolve();
   sidebar.sessionCache = new Map();
   sidebar.codexSessionCache = new Map();
+  sidebar.automatedSessionCache = new Map([["codex-1", false]]);
   // The shared per-provider history process. Listings reuse one process
   // across repos, so a double that reaches them needs it.
   sidebar.adapterHistoryClients = new Map();

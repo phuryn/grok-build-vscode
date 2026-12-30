@@ -61,6 +61,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "provider-consent-"));
   vi.stubEnv("GROK_HOME", dir);
+  vi.stubEnv("CLAUDE_CONFIG_DIR", dir);
 });
 afterEach(() => {
   for (const s of hosts.splice(0)) {
