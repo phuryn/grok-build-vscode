@@ -7,6 +7,8 @@ import {
   keepAwakeFallbackWhat,
   KEEP_AWAKE_WATCH_SECONDS,
   KEEP_AWAKE_WHO,
+  BACKGROUND_WORK_AWAKE_MS,
+  backgroundWorkNeedsAwake,
   shouldKeepAwake,
   windowsKeepAwakeScript,
 } from "../src/keep-awake";
@@ -24,8 +26,20 @@ describe("keep-awake policy", () => {
     expect(shouldKeepAwake({ enabled: true, linked: true, turnInFlight: true })).toBe(true);
     // Opt-out still wins even mid-turn.
     expect(shouldKeepAwake({ enabled: false, linked: false, turnInFlight: true })).toBe(false);
+    // Work that outlives its turn holds the lock too, and the opt-out and cloud rules still win.
+    expect(shouldKeepAwake({ enabled: true, linked: false, backgroundWork: true })).toBe(true);
+    expect(shouldKeepAwake({ enabled: false, linked: false, backgroundWork: true })).toBe(false);
+    expect(shouldKeepAwake({ enabled: true, linked: false, backgroundWork: true, cloudHost: true })).toBe(false);
     // turnInFlight false is explicit rest.
     expect(shouldKeepAwake({ enabled: true, linked: false, turnInFlight: false })).toBe(false);
+  });
+});
+
+describe("work that outlives its turn", () => {
+  it("counts until eight hours after the chat was last active", () => {
+    expect(backgroundWorkNeedsAwake(true, 0, BACKGROUND_WORK_AWAKE_MS - 1)).toBe(true);
+    expect(backgroundWorkNeedsAwake(true, 0, BACKGROUND_WORK_AWAKE_MS)).toBe(false);
+    expect(backgroundWorkNeedsAwake(false, 0, 0)).toBe(false);
   });
 });
 

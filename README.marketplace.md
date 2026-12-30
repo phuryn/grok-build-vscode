@@ -233,7 +233,7 @@ An agent can ask for a secret in a chat card. When you insert a recognized key i
 
 <img src="https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/secret_request.webp" width="600" alt="Claude asking for a secret in a card: the variable name, the file it goes to and a field for the value">
 
-While a device is linked or a local agent turn is in flight, the extension also **keeps the machine awake** (`caffeinate` on macOS, `SetThreadExecutionState` on Windows, `systemd-inhibit` on Linux) so a turn you kicked off from your phone isn't cut short by idle sleep. The display still sleeps — only system sleep is blocked — and the lock is released when neither a linked device nor an active local turn needs it. Turn it off with `grok.remote.keepAwake`. A **closed laptop lid can still suspend** the machine; these wake locks do not change the operating system's lid-close policy.
+While a device is linked, a local agent turn is in flight, or a workflow, subagent or background command is still running, the extension also **keeps the machine awake** (`caffeinate` on macOS, `SetThreadExecutionState` on Windows, `systemd-inhibit` on Linux) so a turn you kicked off from your phone isn't cut short by idle sleep. The display still sleeps — only system sleep is blocked — and the lock is released when nothing needs it. Background work counts for up to eight hours after its chat was last active. Turn it off with `grok.remote.keepAwake`. A **closed laptop lid can still suspend** the machine; these wake locks do not change the operating system's lid-close policy.
 
 <img src="https://raw.githubusercontent.com/phuryn/grok-build-vscode/main/docs/screenshots/remote.webp" width="380" alt="AFK Pilot on a phone, going through conversations on Grok Build, Claude Code, Muse Code, Codex, Antigravity, DeepSeek and Mistral Vibe">
 
@@ -536,7 +536,7 @@ AFK Pilot follows VS Code's display language: Simplified Chinese when VS Code ru
 | `grok.autoCompactEnabled` | `false` | Ask supported agents to compact at a token limit. Takes effect when an agent process starts, so a running conversation keeps its setting. |
 | `grok.autoCompactAt` | `300000` | The token limit to compact at when enabled (200K, 300K, 400K, 500K or 750K). |
 | `grok.telemetry.enabled` | `true` | Send anonymous, privacy-first usage telemetry (see [Privacy](#privacy)). Also honors VS Code's global `telemetry.telemetryLevel`. |
-| `grok.remote.keepAwake` | `true` | Keep the computer awake while it is linked or an agent is working. The display can still sleep, and closing a laptop's lid can still suspend it. |
+| `grok.remote.keepAwake` | `true` | Keep the computer awake while it is linked, an agent is working, or its background work still runs. The display can still sleep, and closing a laptop's lid can still suspend it. |
 | `grok.readRepliesAloud` | `false` | Read finished replies aloud. Code blocks are skipped. |
 | `grok.summarizeRepliesAloud` | `true` | Read a shorter version of each reply. It costs an extra xAI call. Works only while replies are read aloud. |
 | `grok.chatFontScale` | `100` | Zoom for the chat panel only, as a percent (`150`, `200`, …). Scales the whole chat UI without rescaling the rest of VS Code (unlike `Ctrl/Cmd+Shift+=`). Applies live; supports User (global) and Workspace (local) scope. |

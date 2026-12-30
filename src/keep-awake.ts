@@ -1,8 +1,9 @@
 // Keep-awake — hold an OS wake lock while work needs the machine awake: an AFK
 // Pilot link (so an idle laptop doesn't drop the uplink mid-remote-turn) OR a
-// local agent turn in flight (desktop / VS Code without a remote link). The
-// opt-out key remains `grok.remote.keepAwake` (ships today); it now covers both
-// triggers. Not "app is open" — a standing wake lock drains laptops.
+// local agent turn in flight (desktop / VS Code without a remote link) OR work
+// that outlives its turn (a workflow, a subagent, a background command). The
+// opt-out key remains `grok.remote.keepAwake` (ships today); it covers every
+// trigger. Not "app is open" — a standing wake lock drains laptops.
 //
 // There is no cross-platform Node API for this and we don't want a native
 // dependency, so each platform gets the wake lock its OS already ships:
@@ -130,8 +131,18 @@ export function keepAwakeFallbackWhat(platform: NodeJS.Platform, what: LinuxInhi
   return (what ?? "idle:sleep") === "idle:sleep" ? "idle" : null;
 }
 
+/** Work left after a turn stops counting this long after its chat was last
+ *  active: it may be a dev server somebody forgot, or a workflow left paused. */
+export const BACKGROUND_WORK_AWAKE_MS = 8 * 60 * 60 * 1000;
+
+/** Does this chat still have work running after its turn ended? */
+export function backgroundWorkNeedsAwake(running: boolean, lastActiveAt: number, now: number): boolean {
+  return running && now - lastActiveAt < BACKGROUND_WORK_AWAKE_MS;
+}
+
 /**
- * Wake-lock policy: setting on AND (AFK Pilot linked OR a turn is in flight).
+ * Wake-lock policy: setting on AND (AFK Pilot linked OR a turn is in flight OR
+ * background work outlives its turn).
  * Pure so the call sites can't disagree. Deliberately not "app is open".
  */
 export function shouldKeepAwake(state: {
@@ -139,6 +150,8 @@ export function shouldKeepAwake(state: {
   linked: boolean;
   /** Any pooled session is `working` or `needs-you`. */
   turnInFlight?: boolean;
+  /** Any pooled session passes `backgroundWorkNeedsAwake`. */
+  backgroundWork?: boolean;
   /** A hosted cloud machine. An OS wake lock cannot stop the hypervisor
    *  pausing the whole VM — the uplink's `working` heartbeat is what does
    *  that job there — and systemd-inhibit only fails and logs on every
@@ -147,7 +160,7 @@ export function shouldKeepAwake(state: {
   cloudHost?: boolean;
 }): boolean {
   if (state.cloudHost) return false;
-  return state.enabled && (state.linked || !!state.turnInFlight);
+  return state.enabled && (state.linked || !!state.turnInFlight || !!state.backgroundWork);
 }
 
 /**

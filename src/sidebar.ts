@@ -431,7 +431,7 @@ import {
   isCloudEnvironment,
   type LinkPollBody, type LinkPollResponse, type LinkStartResponse,
   CLOUD_ENVIRONMENT_ENV, buildLinkStartBody, deviceDisplayName, httpBaseFromRelayUrl, parseLinkPollProgress, parseRelayFrame, RELAY_DEVICE_TOKEN_SECRET, relayStorageKey, resolveRelayUrl } from "./remote-frames";
-import { KeepAwake, shouldKeepAwake } from "./keep-awake";
+import { KeepAwake, backgroundWorkNeedsAwake, shouldKeepAwake } from "./keep-awake";
 
 /**
  * How long an unanswered card keeps a cloud machine awake.
@@ -15944,6 +15944,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       if (gen !== session.gen || session.replaying) return;
       this.touch(session);
       this.emit(session, snapshot);
+      this.refreshKeepAwake();
     });
     client.on("liveCommandOutput", (frame: Extract<HostMsg, { type: "liveCommandOutput" }>) => {
       if (gen !== session.gen || session.replaying) return;
@@ -29011,6 +29012,18 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   }
 
   /** True when any live pool member is mid-turn or waiting on the user. */
+  /** Work that outlives its turn, for the OS wake lock only: the cloud
+   *  heartbeat (`anyTurnWorking`) deliberately does not count it. */
+  private anyBackgroundWork(): boolean {
+    const now = Date.now();
+    for (const s of this.pool) {
+      if (!s.client) continue;
+      const running = !!s.client.hasRunningBackgroundCommand?.() || hasLiveDelegatedWork(s.buffer);
+      if (backgroundWorkNeedsAwake(running, s.lastActiveAt, now)) return true;
+    }
+    return false;
+  }
+
   private anyTurnInFlight(): boolean {
     if (this.agentHelpers?.working) return true;
     for (const s of this.pool) {
@@ -31284,6 +31297,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         enabled,
         linked: !!this.uplink,
         turnInFlight,
+        backgroundWork: this.anyBackgroundWork(),
         cloudHost: isCloudEnvironment(),
       })) {
         this.keepAwake.start();
