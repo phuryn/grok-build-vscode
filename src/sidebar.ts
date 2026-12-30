@@ -22536,6 +22536,20 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    *  currently owned by a remote tab or the local VS Code view is kept: deleting a
    *  watched session would strand that owner's rendered transcript over a blank
    *  replacement process. The webview confirms first (custom dialog). */
+  /** Conversations someone is looking at. The desk or a phone can still show
+   *  one whose process has exited or left the pool. */
+  private openConversationIds(): Set<string> {
+    const ids = [
+      ...[...this.pool, ...this.editorSessions()]
+        .filter((session) => this.sessionHasLiveOwner(session))
+        .map((session) => session.activeSessionId),
+      ...this.reservedSessionIds(),
+      this.focused?.activeSessionId,
+      ...this.remoteClients.clients().map((client) => this.remoteActiveSessionId(client)),
+    ];
+    return new Set(ids.filter((id): id is string => !!id));
+  }
+
   private async clearAllSessions(
     requestedCwd: string,
     origin: MsgOrigin,
@@ -22557,6 +22571,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const repo = this.localRepoCatalogEntries().find((r) => pathsEqual(r.cwd, selectedCwd));
     if (!repo) return;
     const cwd = repo.cwd;
+    // Reading the lists takes a moment, and the person may move on meanwhile:
+    // what was open when they confirmed stays, and so does what is open then.
+    const openAtConfirm = this.openConversationIds();
     const grokHome = resolveGrokHome(process.env);
     const overrides = this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {});
     // Never inside a managed worktree checkout, for any agent: its conversations may
@@ -22635,18 +22652,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       adapterHistoryChecked,
     );
     await this.learnAutomationMarkers(adapterEntries, "all");
-    const protectedIds = new Set(
-      [...this.pool, ...this.editorSessions()]
-        .filter((session) => this.sessionHasLiveOwner(session))
-        .map((session) => session.activeSessionId)
-        .filter((id): id is string => !!id),
-    );
-    for (const id of this.reservedSessionIds()) protectedIds.add(id);
-    // A phone can still show a chat whose process the pool has already closed.
-    for (const client of this.remoteClients?.clients() ?? []) {
-      const id = this.remoteActiveSessionId(client);
-      if (id) protectedIds.add(id);
-    }
+    const protectedIds = new Set([...openAtConfirm, ...this.openConversationIds()]);
     const requester = sessionForRequest(
       origin,
       this.focused,

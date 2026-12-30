@@ -46,7 +46,7 @@ it("clears only the project folder's own conversations, never a managed worktree
     host.host = { appendLine: vi.fn(), showErrorMessage: vi.fn() };
     host.localRepoCatalogEntries = () => [{ cwd }];
     host.sessionCwdsForRepo = () => [cwd, checkout];
-    host.sessionHasLiveOwner = () => false; host.reservedSessionIds = () => [];
+    host.sessionHasLiveOwner = () => false; host.reservedSessionIds = () => []; host.remoteClients = { clients: () => [], active: () => undefined };
     host.connectedProviders = () => ["codex"]; host.hasProviderConsent = () => true;
     host.locateProvider = () => "codex"; host.createProviderBackend = () => ({});
     host.providerRunSignal = () => new AbortController().signal;

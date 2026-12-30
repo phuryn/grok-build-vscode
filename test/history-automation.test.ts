@@ -266,7 +266,7 @@ function clearFixture(...providers: Provider[]) {
   const fixture = project(...providers);
   const { sidebar, cwd } = fixture;
   Object.assign(sidebar, {
-    localRepoCatalogEntries: () => [{ cwd }], reservedSessionIds: () => [],
+    localRepoCatalogEntries: () => [{ cwd }], reservedSessionIds: () => [], remoteClients: { clients: () => [], active: () => undefined },
     createProviderBackend: (provider: Provider) => ({ provider, steeringCapabilities: () => ({}) }),
     hasProviderConsent: (id: Provider) => providers.includes(id),
     reportRequester: vi.fn(), refreshRemoteRepoPreview: vi.fn(), removeUploadsForSessions: vi.fn(),
@@ -306,6 +306,20 @@ it("Clear all keeps a chat a phone still shows after its process was closed", as
   sidebar.remoteClients = { clients: () => ["phone"], active: () => undefined };
   sidebar.remoteActiveSessionId = () => "on-phone";
   sidebar.host.showInformationMessage = vi.fn();
+  await sidebar.clearAllSessions(cwd, "local");
+  expect(deleted.mock.calls.map(([id]) => id)).toEqual(["other"]);
+});
+
+it("Clear all keeps what the desk showed at the moment of confirming, even after its process exited", async () => {
+  const { add, sidebar, cwd, deleted } = clearFixture("claude");
+  for (const id of ["shown", "opened-later", "other"]) add("claude", id, "human");
+  sidebar.host.showInformationMessage = vi.fn();
+  sidebar.focused = { activeSessionId: "shown" };
+  const learn = sidebar.learnAutomationMarkers.bind(sidebar);
+  sidebar.learnAutomationMarkers = async (...args: unknown[]) => {
+    await learn(...args);
+    sidebar.focused = { activeSessionId: "opened-later" };
+  };
   await sidebar.clearAllSessions(cwd, "local");
   expect(deleted.mock.calls.map(([id]) => id)).toEqual(["other"]);
 });

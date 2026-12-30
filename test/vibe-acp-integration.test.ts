@@ -200,7 +200,7 @@ it.each([{ named: false }, { named: true }])("Clear history deletes Vibe chats o
   const parked = new Session(); parked.provider = "vibe"; parked.cwd = root; parked.activeSessionId = sessionId;
   host.pool = new Set([parked]); host.focused = new Session();
   host.remoteRepoScope = () => root; host.captureRemoteRequester = () => ({ clientId: "phone" });
-  host.remoteClients = { cwd: () => root, active: () => undefined };
+  host.remoteClients = { clients: () => ["phone"], cwd: () => root, active: () => undefined };
   host.state = { get: (_: string, fallback: unknown) => fallback, update: vi.fn(async () => {}) };
   host.host = { appendLine: vi.fn(), showErrorMessage: vi.fn() };
   host.localRepoCatalogEntries = () => [{ cwd: root }];

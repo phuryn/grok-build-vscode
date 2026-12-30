@@ -26,7 +26,7 @@ it.each([
     const muse = new Session(); muse.provider = "muse"; muse.cwd = cwd; muse.activeSessionId = "muse-session";
     host.pool = new Set([muse]); host.focused = muse;
     host.remoteRepoScope = () => cwd;
-    host.remoteClients = { cwd: () => cwd, active: () => muse };
+    host.remoteClients = { clients: () => ["client"], cwd: () => cwd, active: () => muse };
     host.captureRemoteRequester = () => ({ clientId: "client" });
     host.state = { get: (_: string, fallback: unknown) => fallback, update: vi.fn(async () => {}) };
     host.host = { appendLine: vi.fn(), showErrorMessage: vi.fn() };
