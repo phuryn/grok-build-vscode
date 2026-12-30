@@ -199,6 +199,18 @@ describe("/ slash popover — skills anywhere, commands only at position 0 (#110
     expect(slashNames(h)).toEqual(["/compact", "/context", "/work-review", "/simplify"]);
   });
 
+  it("closes the menu when the caret leaves its word, so Enter never replaces another one", () => {
+    const h = bootWebview();
+    dispatch(h.window, { type: "session", sessionId: "s", provider: "claude" });
+    loadCommands(h, [{ name: "work" }]);
+    const input = typeInComposer(h, "Check /tmp/spec /wo");
+    expect(slashPopover(h).hidden).toBe(false);
+    input.selectionStart = input.selectionEnd = "Check /tmp/spec".length;
+    input.dispatchEvent(new h.window.KeyboardEvent("keyup", { key: "ArrowLeft", bubbles: true }));
+    expect(slashPopover(h).hidden).toBe(true);
+    expect(input.value).toBe("Check /tmp/spec /wo");
+  });
+
   it("shows and inserts Codex skill mentions as $name on a linked page", () => {
     const h = bootWebview({ remote: true });
     dispatch(h.window, { type: "session", sessionId: "s", provider: "codex" });

@@ -25151,6 +25151,15 @@ ${fullText}`
     if (activeEl) activeEl.scrollIntoView({ block: "nearest" });
   }
 
+  /** The menu belongs to the word it opened for. Once the caret leaves that
+   *  word a pick would replace another one. */
+  function closeStaleSlash() {
+    if (slashPopover.hidden) return;
+    const hit = getSlashQuery(input.value, input.selectionStart || 0);
+    if (!hit || hit.query !== state.slashQuery) slashPopover.hidden = true;
+  }
+  for (const type of ["keyup", "click", "select"]) input.addEventListener(type, closeStaleSlash);
+
   function pickSlash(cmd) {
     const next = applySlashPick(input.value, input.selectionStart || 0, cmd.name, state.activeProvider);
     input.value = next.text;
@@ -33161,6 +33170,7 @@ ${fullText}`
     // still report on the confirming keydown itself.
     if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || state.composingIME) return;
     if (!(e.ctrlKey && String(e.key).toLowerCase() === "p")) composerPreferredColumn = null;
+    closeStaleSlash();
     if (!slashPopover.hidden && state.slashFiltered.length) {
       if (e.key === "ArrowDown") {
         e.preventDefault();

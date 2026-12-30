@@ -2,7 +2,12 @@
 
 ## 5.6.2 — 2026-12-30
 
-**Your chats, without the automated runs.**
+**Artifacts for Claude, skills anywhere in a message, and chat lists without the automated runs.**
+
+### Added
+
+- **Skills inside a sentence.** Type `/` anywhere in a message to Claude Code or Codex and pick a skill. Commands such as `/compact` are still offered only at the start.
+- **Artifacts in Claude Code chats.** Claude can create and update artifacts on your Claude account, as it does in the terminal. It asks before it publishes, unless you turned approvals off. If you turned artifacts off in Claude's settings, they stay off.
 
 ### Changed
 
