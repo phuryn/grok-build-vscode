@@ -1162,10 +1162,18 @@
     "ultrareview", "usage", "usage-credits", "version",
   ]);
 
+  // Antigravity marks nothing, so its own commands (measured on its ACP catalog, 2026-12-30) are listed.
+  const AGY_COMMANDS = new Set([
+    "boost", "browser", "compact", "goal", "grill-me", "learn", "logout", "plan", "schedule", "swarm", "teamwork", "usage",
+  ]);
+
   function isInlineSkill(cmd, provider) {
     if (!cmd || typeof cmd.name !== "string" || !cmd.name) return false;
     if (provider === "claude") return !CLAUDE_COMMANDS.has(cmd.name) && !cmd.name.startsWith("mcp:");
     if (provider === "codex") return cmd.name.startsWith("$") && cmd.name.length > 1;
+    if (provider === "muse") return (cmd._meta || cmd.meta)?.["muse/skill"] === true;
+    if (provider === "vibe") return cmd.input?.hint === "instructions for the skill";
+    if (provider === "agy") return !AGY_COMMANDS.has(cmd.name);
     return isAdvertisedSkill(cmd);
   }
 

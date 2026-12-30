@@ -69,12 +69,29 @@ describe("inline skills on the host and page", () => {
   });
 
   it("keeps the existing metadata rule for other providers", () => {
-    for (const provider of ["grok", "deepseek", "muse", "agy", "vibe"]) {
+    for (const provider of ["grok", "deepseek"]) {
       for (const cmd of [{ name: "work" }, { name: "vibe:skill-creator" }, { name: "$work" },
         { name: "work", _meta: { "muse/skill": true } }, { name: "work", _meta: { scope: "user", path: "/skill" } }]) {
         expect(isInlineSkill(cmd, provider)).toBe(isAdvertisedSkill(cmd));
         expect(page.isInlineSkill(cmd, provider)).toBe(isAdvertisedSkill(cmd));
       }
+    }
+  });
+
+  it("tells skills from commands in Muse, Vibe and Antigravity catalogs", () => {
+    const cases: [string, any, boolean][] = [
+      ["muse", { name: "grill", _meta: { "muse/skill": true } }, true],
+      ["muse", { name: "compact", _meta: { "afk/compact": true } }, false],
+      ["vibe", { name: "vibe:worktree", input: { hint: "instructions for the skill" } }, true],
+      ["vibe", { name: "compact", input: { hint: "Optional instructions to guide the compaction summary" } }, false],
+      ["vibe", { name: "help", input: null }, false],
+      ["agy", { name: "rc-new" }, true],
+      ...["boost", "browser", "compact", "goal", "grill-me", "learn", "logout", "plan", "schedule", "swarm", "teamwork", "usage"]
+        .map(name => ["agy", { name }, false] as [string, any, boolean]),
+    ];
+    for (const [provider, cmd, skill] of cases) {
+      expect(isInlineSkill(cmd, provider), `${provider} ${cmd.name}`).toBe(skill);
+      expect(page.isInlineSkill(cmd, provider), `${provider} ${cmd.name}`).toBe(skill);
     }
   });
 

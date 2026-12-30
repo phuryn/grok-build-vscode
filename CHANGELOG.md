@@ -6,7 +6,7 @@
 
 ### Added
 
-- **Skills inside a sentence.** Type `/` anywhere in a message to Claude Code or Codex and pick a skill. Commands such as `/compact` are still offered only at the start.
+- **Skills inside a sentence.** Type `/` anywhere in a message to Claude Code, Codex, Antigravity, Muse Code or Mistral Vibe and pick a skill, as in Grok Build. Commands such as `/compact` are still offered only at the start.
 - **Artifacts in Claude Code chats.** Claude can create and update artifacts on your Claude account, as it does in the terminal. It asks before it publishes, unless you turned approvals off. If you turned artifacts off in Claude's settings, they stay off.
 
 ### Changed
