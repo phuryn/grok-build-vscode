@@ -27,6 +27,18 @@ function key(h: Harness, k: string): void {
 
 const mentionQueries = (h: Harness) => h.posted.filter((p) => p.type === "mentionQuery");
 
+it("asks again once the chat is ready when an @ was typed while it opened", () => {
+  const h = bootWebview({ vscode: true });
+  dispatch(h.window, { type: "setBusy", value: true, locked: true });
+  typeInComposer(h, "@pack").focus();
+  expect(mentionQueries(h)).toHaveLength(1);
+  dispatch(h.window, { type: "setBusy", value: false });
+  expect(mentionQueries(h).map(q => q.query)).toEqual(["pack", "pack"]);
+  dispatch(h.window, { type: "mentionResults", query: "pack", files: ["package.json"] });
+  dispatch(h.window, { type: "setBusy", value: false });
+  expect(mentionQueries(h)).toHaveLength(2);
+});
+
 it("waits for closed chats across a space and an empty first reply", () => {
   const h = bootWebview({ vscode: true });
   dispatch(h.window, { type: "initialState", capabilities: { chatMentions: true } });

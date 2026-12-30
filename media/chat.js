@@ -30968,6 +30968,11 @@ ${fullText}`
         state.busy = !!msg.value;
         if (!state.busy) settleNewComposerHold();
         if (!contextPopover.hidden) renderContextPopover();
+        // An @ typed while the chat was opening went unanswered: ask again.
+        if (state.busyLocked && !state.busy && mentionPopover?.hidden && document.activeElement === input) {
+          hideMention();
+          updateMention();
+        }
         state.busyLocked = !!msg.locked;
         if (state.subagentCards.size) syncWorkflowPin();
         if (!state.busy || state.busyLocked) finishThought();
