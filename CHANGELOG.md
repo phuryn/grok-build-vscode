@@ -1,5 +1,18 @@
 # Changelog
 
+## 5.6.2 — 2026-12-30
+
+**Your chats, without the automated runs.**
+
+### Changed
+
+- Projects and History hide automated Claude Code, Codex and Grok runs, such as `claude -p` and `codex exec`. Recent already did. Runs you pin, rename or have open still show. Nothing is deleted, and **Clear all history** keeps the hidden runs.
+
+### Fixed
+
+- **Keep computer awake** also covers work that keeps running after the agent's reply, such as background commands, subagents and workflows, for up to 8 hours after the chat was last active.
+- **Clear all history** keeps every chat that is open when you confirm, including one open on your phone or one whose agent has stopped.
+
 ## 5.6.1 — 2026-12-30
 
 **Quieter workflow and subagent cards.**
