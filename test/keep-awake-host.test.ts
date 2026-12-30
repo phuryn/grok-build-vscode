@@ -70,6 +70,10 @@ describe("an unlinked computer whose turn has ended", () => {
     try { sidebar.emit(session, { type: "runProgress", update: { kind: "workflow", id: "w1", title: "Research", done: false } }); }
     catch { /* the surfaces after the buffer are not under test */ }
     expect(sidebar.keepAwake.start).toHaveBeenCalled();
+    // Finishing does not let go at once: the agent's final answer is still to come.
+    try { sidebar.emit(session, { type: "runProgress", update: { kind: "workflow", id: "w1", title: "Research", done: true } }); }
+    catch { /* as above */ }
+    expect(sidebar.keepAwake.stop).not.toHaveBeenCalled();
   });
 
   it("does not hold a rented cloud machine for the same work", () => {

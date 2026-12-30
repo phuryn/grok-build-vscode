@@ -27920,9 +27920,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (message.type === "agentStart" || message.type === "clearMessages") retireAlert(session);
     if (message.type === "runProgress" || message.type === "subagentUpdate" || message.type === "toolCallUpdate"
       || message.type === "backgroundCommands" || message.type === "toolCall") alertWorkChanged(session);
-    // Background work can report itself, or finish, after its turn has ended.
-    if (!session.replaying && !turnIsInFlight(session) && (message.type === "runProgress"
-      || message.type === "subagentUpdate" || message.type === "backgroundCommands")) this.refreshKeepAwake();
+    // Background work can report itself after its turn has ended. These events only
+    // take the wake lock: when work finishes, the agent's reply starts by itself a
+    // moment later, so letting go is left to that turn's end or the pool sweep.
+    if (!session.replaying && !turnIsInFlight(session) && (message.type === "runProgress" || message.type === "subagentUpdate"
+      || message.type === "backgroundCommands" || message.type === "toolCallUpdate")
+      && this.anyBackgroundWork()) this.refreshKeepAwake();
     if (message.type === "runProgress") this.cloudHostUpdate?.considerApply();
     // Muse's command list is replayed from the session snapshot (museCommandSnapshot), not from the buffer.
     if (session.provider === "muse" && message.type === "commandsUpdate" && session.buffer.at(-1) === message) session.buffer.pop();
