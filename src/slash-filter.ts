@@ -3,6 +3,7 @@ import { supportsCompaction, type AcpProvider } from "./acp-backend";
 export interface SlashCmd {
   name: string;
   description?: string;
+  input?: { hint?: string } | null;
   /**
    * ACP `AvailableCommand._meta`. Skills are advertised with `scope` + `path`
    * (grok shell `available_commands()`); builtins omit those keys.

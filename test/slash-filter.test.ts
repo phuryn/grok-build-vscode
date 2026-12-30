@@ -8,6 +8,7 @@ import {
   isAdvertisedSkill,
   isInlineSkill,
   matchSlashCommand,
+  type SlashCmd,
 } from "../src/slash-filter";
 import * as page from "../media/webview-helpers.js";
 
@@ -79,7 +80,7 @@ describe("inline skills on the host and page", () => {
   });
 
   it("tells skills from commands in Muse, Vibe and Antigravity catalogs", () => {
-    const cases: [string, any, boolean][] = [
+    const cases: [string, SlashCmd, boolean][] = [
       ["muse", { name: "grill", _meta: { "muse/skill": true } }, true],
       ["muse", { name: "compact", _meta: { "afk/compact": true } }, false],
       ["vibe", { name: "vibe:worktree", input: { hint: "instructions for the skill" } }, true],
@@ -87,7 +88,7 @@ describe("inline skills on the host and page", () => {
       ["vibe", { name: "help", input: null }, false],
       ["agy", { name: "rc-new" }, true],
       ...["boost", "browser", "compact", "goal", "grill-me", "learn", "logout", "plan", "schedule", "swarm", "teamwork", "usage"]
-        .map(name => ["agy", { name }, false] as [string, any, boolean]),
+        .map(name => ["agy", { name }, false] as [string, SlashCmd, boolean]),
     ];
     for (const [provider, cmd, skill] of cases) {
       expect(isInlineSkill(cmd, provider), `${provider} ${cmd.name}`).toBe(skill);
