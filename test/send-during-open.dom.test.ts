@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { bootWebview, click, dispatch, type Posted } from "./webview-harness";
+import { bootWebview, click, dispatch, pickerPage, type Posted } from "./webview-harness";
 
 const alpha = { cwd: "/work/alpha", label: "Alpha", available: true };
 const beta = { cwd: "/work/beta", label: "Beta", available: true };
@@ -7,6 +7,7 @@ const conversation = (id: string, cwd: string) => ({
   id, cwd, displayName: id.toUpperCase(), numMessages: 1, updatedAt: 1,
 });
 const prompt = "Keep this draft for the destination.";
+const waitingTitle = "Your message will be sent when this chat opens.";
 
 function bootChat({ capable = true, bound = capable, projectNew = capable, watchdogMs, remote = false, vscode = false, initialSession = true }: {
   capable?: boolean; bound?: boolean; projectNew?: boolean; watchdogMs?: number; remote?: boolean;
@@ -58,7 +59,7 @@ function bootChat({ capable = true, bound = capable, projectNew = capable, watch
     expect(requests()).toEqual([]);
     expect(input.value).toBe(prompt);
     expect(button.disabled).toBe(true);
-    expect(button.title).toBe("Opening the conversation…");
+    expect(button.title).toBe(remote ? "Opening the conversation…" : waitingTitle);
   };
   const openB = () => {
     click(h.window, h.doc.querySelector('#projects-rail [data-session-id="b"]')!);
@@ -105,10 +106,8 @@ it.each(["current project", "other project"])(
       h.expectWaiting();
       const draft = h.posted.find(msg => msg.draftId && (msg.type === "selectRepo" || msg.type === "newSession"))!;
       h.frame({ type: "composerDraftSession", draftId: draft.draftId, sessionId: "new" });
-      expect(h.button.disabled).toBe(false);
-      expect(h.input.value).toBe(prompt);
-      h.enter();
-      expect(h.requests()).toEqual([{ type: "send", text: prompt }]);
+      expect(h.requests()).toEqual([{ type: "send", sessionId: "new", text: prompt }]);
+      expect(h.input.value).toBe("");
     } finally { await h.window.happyDOM.close(); }
   },
 );
@@ -127,10 +126,242 @@ it("keeps Stop live on busy A and holds typed Send until B opens on the desk", a
     h.frame({ type: "clearMessages" });
     h.identify("b", alpha.cwd);
     h.frame({ type: "setBusy", value: false });
-    expect(h.button.disabled).toBe(false);
+    expect(h.requests()).toEqual([{ type: "send", sessionId: "b", text: prompt }]);
+    expect(h.input.value).toBe("");
+  } finally { await h.window.happyDOM.close(); }
+});
+
+it.each(["Enter", "Enter twice", "click"])("VS Code New sends once after binding (%s)", async gesture => {
+  const h = bootChat({ vscode: true });
+  try {
+    click(h.window, h.doc.getElementById("new-btn")!);
+    const draftId = h.posted.find(msg => msg.type === "newSession")!.draftId;
+    h.frame({ type: "clearMessages" });
+    h.frame({ type: "setBusy", value: true, locked: true });
+    h.typeDraft();
+    if (gesture === "click") {
+      expect(h.button.disabled).toBe(false);
+      expect(h.button.title).toBe("Send when this chat opens");
+      h.button.click();
+    } else {
+      h.enter();
+      if (gesture === "Enter twice") h.enter();
+    }
+    expect(h.button.classList.contains("initializing")).toBe(true);
+    h.identify("new", alpha.cwd);
+    h.frame({ type: "setBusy", value: false });
+    h.frame({ type: "composerDraftSession", draftId: "foreign", sessionId: "new" });
+    expect(h.requests()).toEqual([]);
     expect(h.input.value).toBe(prompt);
+    for (let i = 0; i < 2; i++) {
+      h.frame({ type: "composerDraftSession", draftId, sessionId: "new" });
+      h.identify("new", alpha.cwd);
+      h.frame({ type: "setBusy", value: false });
+    }
+    expect(h.requests()).toEqual([{ type: "send", text: prompt, sessionId: "new" }]);
+    expect(h.input.value).toBe("");
+  } finally { await h.window.happyDOM.close(); }
+});
+
+it.each(["edit", "edit and undo", "attachment", "Escape", "failure", "another New", "another chat"])(
+  "cancels the send and keeps the draft after %s", async reason => {
+    const h = bootChat();
+    try {
+      h.newHere();
+      const draftId = h.posted.find(msg => msg.type === "newSession")!.draftId;
+      h.typeDraft();
+      h.expectWaiting();
+      if (reason.startsWith("edit")) h.typeDraft("Revised");
+      if (reason === "edit and undo") h.typeDraft();
+      if (reason === "attachment") {
+        h.frame({ type: "chips", chips: [{ id: "image", imageIndex: 1, relPath: "test.png" }] });
+        h.frame({ type: "chips", chips: [] });
+      }
+      if (reason === "Escape") h.input.dispatchEvent(new h.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      if (reason === "failure") {
+        h.frame({ type: "error", text: "Could not open the chat." });
+        expect(h.input.value).toBe(prompt);
+      }
+      if (reason === "another chat") {
+        h.openB();
+        h.identify("b", alpha.cwd);
+      }
+      if (reason === "another New") {
+        click(h.window, h.doc.getElementById("new-btn")!);
+        const second = h.posted.filter(msg => msg.type === "newSession")[1].draftId;
+        h.identify("second", alpha.cwd);
+        h.frame({ type: "composerDraftSession", draftId: second, sessionId: "second" });
+      }
+      h.frame({ type: "composerDraftSession", draftId, sessionId: "new" });
+      h.identify("new", alpha.cwd);
+      h.frame({ type: "setBusy", value: false });
+      expect(h.requests()).toEqual([]);
+      if (reason === "failure") h.identify("a", alpha.cwd);
+      expect(h.input.value).toBe(reason === "edit" ? "Revised" : prompt);
+    } finally { await h.window.happyDOM.close(); }
+  },
+);
+
+it.each(["before", "after"])("waits for a reopened chat when Enter comes %s a catalog match", async when => {
+  const h = bootChat();
+  try {
+    h.openB();
+    h.typeDraft();
+    if (when === "before") h.enter();
+    h.list("b");
+    h.frame({ type: "clearMessages" });
+    h.frame({ type: "setBusy", value: true, locked: true });
+    if (when === "after") h.enter();
+    h.identify("b", alpha.cwd);
+    expect(h.requests()).toEqual([]);
+    h.frame({ type: "setBusy", value: false });
+    expect(h.requests()).toEqual([{ type: "send", sessionId: "b", text: prompt }]);
+  } finally { await h.window.happyDOM.close(); }
+});
+
+it("drops a failed resume even when the catalog already names it", async () => {
+  const h = bootChat();
+  try {
+    h.openB();
+    h.typeDraft();
+    h.enter();
+    h.list("b");
+    h.frame({ type: "sessionOpening", sessionId: "b", failed: true });
+    h.identify("b", alpha.cwd);
+    h.frame({ type: "setBusy", value: false });
+    expect(h.requests()).toEqual([]);
+    expect(h.input.value).toBe(prompt);
+  } finally { await h.window.happyDOM.close(); }
+});
+
+it("ignores the previous chat going idle and waits for the destination's replay", async () => {
+  const h = bootChat();
+  try {
+    h.openB();
+    h.typeDraft();
+    h.enter();
+    h.frame({ type: "setBusy", value: false });
+    h.frame({ type: "clearMessages" });
+    h.frame({ type: "session", sessionId: "b", provider: "grok", models: [] });
+    h.frame({ type: "historyReplay", active: true });
+    h.frame({ type: "agentError", text: "Earlier error" });
+    h.frame({ type: "historyReplay", active: false });
+    h.frame({ type: "sessionName", sessionId: "b", cwd: alpha.cwd, hasHistory: true });
+    expect(h.requests()).toEqual([]);
+    h.frame({ type: "setBusy", value: false });
+    expect(h.requests()).toEqual([{ type: "send", text: prompt, sessionId: "b" }]);
+  } finally { await h.window.happyDOM.close(); }
+});
+
+it.each(["setup", "unsupported image", "worktree", "remove before reply"])(
+  "uses the normal Send checks when a New binds (%s)", async check => {
+    const h = bootChat();
+    try {
+      const provider = check === "unsupported image" ? "deepseek" : "grok";
+      if (check === "setup") h.frame({ type: "initialState", appPurpose: "coding",
+        capabilities: { composerDraftSession: true, composerDraftSessionBound: true, newSessionInProject: true },
+        chatSetup: { required: true, worktreesEnabled: false, worktreesAvailable: true } });
+      h.frame({ type: "providerState", providers: [{ id: provider, connected: true }] });
+      h.newHere();
+      const draftId = h.posted.find(msg => msg.type === "newSession")!.draftId;
+      h.identify("new", alpha.cwd, provider);
+      if (check === "unsupported image" || check === "remove before reply") {
+        h.frame({ type: "chips", chips: [{ id: "image", imageIndex: 1, relPath: "test.png" }] });
+      }
+      h.typeDraft();
+      h.expectWaiting();
+      if (check === "remove before reply") click(h.window, h.doc.querySelector(".attachment-remove")!);
+      if (check === "worktree") h.frame({ type: "desktopWorktreeState", state: "options",
+        sessionId: "new", canChoose: true, where: "worktree" });
+      h.frame({ type: "setBusy", value: false });
+      h.frame({ type: "composerDraftSession", draftId, sessionId: "new" });
+      expect(h.requests()).toEqual([]);
+      expect(h.input.value).toBe(prompt);
+      if (check === "setup") expect(h.doc.getElementById("chat-setup")).toBeTruthy();
+      if (check === "unsupported image") expect(h.doc.getElementById("deepseek-image-compatibility")).toBeTruthy();
+      expect(h.posted.filter(m => m.type === "desktopWorktree")).toEqual(check === "worktree"
+        ? [{ type: "desktopWorktree", action: "send", sessionId: "new", text: prompt }] : []);
+    } finally { await h.window.happyDOM.close(); }
+  },
+);
+
+it("addresses the model and effort preview to the opening chat before sending", async () => {
+  const h = bootChat({ vscode: true });
+  try {
+    click(h.window, h.doc.getElementById("new-btn")!);
+    const draftId = h.posted.find(msg => msg.type === "newSession")!.draftId;
+    const models = ["one", "two"].map(modelId => ({ modelId, name: modelId, reasoningEfforts: ["low", "high"] }));
+    h.frame({ type: "session", sessionId: "new", provider: "grok", currentModelId: "one", models });
+    h.typeDraft();
+    click(h.window, h.doc.getElementById("gear-btn")!);
+    click(h.window, h.doc.querySelector('[data-model-key="grok:two"] .model-picker-row')!);
+    pickerPage(h.window, h.doc, "effort");
+    click(h.window, h.doc.querySelector('[data-effort="high"]')!);
+    h.enter();
+    h.frame({ type: "sessionName", sessionId: "new", cwd: alpha.cwd, newChat: true });
+    h.frame({ type: "setBusy", value: false });
+    h.frame({ type: "composerDraftSession", draftId, sessionId: "new" });
+    expect(h.posted.filter(m => ["setModel", "setEffort", "send"].includes(m.type))).toEqual([
+      expect.objectContaining({ type: "setModel", sessionId: "new", modelId: "two", effort: "high" }),
+      { type: "send", sessionId: "new", text: prompt },
+    ]);
+  } finally { await h.window.happyDOM.close(); }
+});
+
+it("keeps a permission choice with the opening chat", async () => {
+  const h = bootChat({ vscode: true });
+  try {
+    click(h.window, h.doc.getElementById("new-btn")!);
+    const draftId = h.posted.find(msg => msg.type === "newSession")!.draftId;
+    h.frame({ type: "session", sessionId: "new", provider: "grok", models: [] });
+    h.frame({ type: "modeChanged", modeId: "agent", modes: ["agent", "yolo"] });
+    h.frame({ type: "openModePopover" });
+    click(h.window, h.doc.querySelector('[data-mode="yolo"]')!);
+    h.typeDraft();
+    h.enter();
+    h.frame({ type: "sessionName", sessionId: "new", cwd: alpha.cwd, newChat: true });
+    h.frame({ type: "composerDraftSession", draftId, sessionId: "new" });
+    expect(h.posted.filter(m => ["setMode", "send"].includes(m.type))).toEqual([
+      { type: "setMode", modeId: "yolo", sessionId: "new" },
+      { type: "send", text: prompt, sessionId: "new" },
+    ]);
+  } finally { await h.window.happyDOM.close(); }
+});
+
+it.each(["new", "b"])("reload restores only the text while opening %s", async id => {
+  const h = bootChat();
+  const next = bootWebview({ beforeScripts(w) {
+    Object.assign(w, { grokDesktopShell: true });
+    w.document.body.classList.add("desk");
+    if (id === "b") h.openB();
+    else h.newHere();
+    h.typeDraft();
+    h.enter();
+    h.window.dispatchEvent(new h.window.Event("pagehide"));
+    const key = "grok.desktop.composerDrafts";
+    w.sessionStorage.setItem(key, h.window.sessionStorage.getItem(key)!);
+  } });
+  try {
+    dispatch(next.window, { type: "session", sessionId: id, provider: "grok", models: [] });
+    dispatch(next.window, { type: "sessionName", sessionId: id, cwd: alpha.cwd, newChat: id === "new" });
+    dispatch(next.window, { type: "setBusy", value: false });
+    expect(next.doc.querySelector<HTMLTextAreaElement>("#input")!.value).toBe(prompt);
+    expect(next.posted.filter(m => m.type === "send")).toEqual([]);
+  } finally {
+    await h.window.happyDOM.close();
+    await next.window.happyDOM.close();
+  }
+});
+
+it("keeps immediate New sends on a host without draft replies", async () => {
+  const h = bootChat({ capable: false });
+  try {
+    h.newHere();
+    h.typeDraft();
     h.enter();
     expect(h.requests()).toEqual([{ type: "send", text: prompt }]);
+    h.identify("new", alpha.cwd);
+    expect(h.requests()).toHaveLength(1);
   } finally { await h.window.happyDOM.close(); }
 });
 
@@ -162,14 +393,15 @@ it.each([true, false])("opens a listed empty chat with draft replies supported: 
       h.frame({ type: "setBusy", value: false });
       h.expectWaiting();
       h.frame({ type: "composerDraftSession", draftId, sessionId: "empty" });
+      expect(h.requests()).toEqual([{ type: "send", sessionId: "empty", text: prompt }]);
+      expect(h.input.value).toBe("");
+      return;
     }
     expect(h.button.disabled).toBe(false);
-    if (!capable) {
-      h.identify("empty", alpha.cwd);
-      h.frame({ type: "setBusy", value: false });
-      await new Promise(resolve => setTimeout(resolve, 120));
-      expect(h.input.value).toBe(prompt);
-    }
+    h.identify("empty", alpha.cwd);
+    h.frame({ type: "setBusy", value: false });
+    await new Promise(resolve => setTimeout(resolve, 120));
+    expect(h.input.value).toBe(prompt);
     h.enter();
     expect(h.requests()).toEqual([{ type: "send", text: prompt }]);
   } finally { await h.window.happyDOM.close(); }
@@ -218,13 +450,13 @@ it.each([false, true])("keeps text typed during a New taking over a minute (remo
     h.identify("new", alpha.cwd, "deepseek");
     h.frame({ type: "setBusy", value: false });
     h.frame({ type: "composerDraftSession", draftId: request.draftId, sessionId: "new" });
-    expect(h.input.value).toBe(prompt);
+    expect(h.input.value).toBe(remote ? prompt : "");
     expect(h.button.disabled).toBe(false);
-    expect(h.requests()).toEqual([]);
+    expect(h.requests()).toEqual(remote ? [] : [{ type: "send", sessionId: "new", text: prompt }]);
     h.identify("a", alpha.cwd, "deepseek", true);
     expect(h.input.value).toBe("Draft for A");
     h.identify("new", alpha.cwd, "deepseek");
-    expect(h.input.value).toBe(prompt);
+    expect(h.input.value).toBe(remote ? prompt : "");
   } finally {
     vi.useRealTimers();
     await h.window.happyDOM.close();
@@ -272,16 +504,20 @@ it("releases Send when the New reply arrives with another chat open in VS Code",
     expect(draftId).toBeTruthy();
     h.frame({ type: "clearMessages" });
     h.frame({ type: "setBusy", value: true, locked: true });
+    h.typeDraft();
+    h.expectWaiting();
     // VS Code's separate Projects view changes the focused conversation.
     // There is no navigation gesture in the chat webview itself.
     h.frame({ type: "clearMessages" });
     h.identify("b", alpha.cwd, "grok", true);
     h.list("b");
     h.frame({ type: "setBusy", value: false });
-    expect(h.button.title).toBe("Opening the conversation…");
     h.frame({ type: "composerDraftSession", draftId, sessionId: "new" });
     expect(h.button.disabled).toBe(false);
     expect(h.button.title).toBe("Send");
+    h.identify("new", alpha.cwd);
+    h.frame({ type: "setBusy", value: false });
+    expect(h.input.value).toBe(prompt);
     expect(h.requests()).toEqual([]);
   } finally { await h.window.happyDOM.close(); }
 });
@@ -298,7 +534,10 @@ it("keeps the composer editable after an unlocked New is refused for onboarding"
     h.frame({ type: "setBusy", value: false });
     h.frame({ type: "onboarding", state: "connect-agent", provider: "grok" });
     vi.advanceTimersByTime(59_999);
-    h.expectWaiting();
+    h.enter();
+    expect(h.button.title).toBe("Opening the conversation…");
+    expect(h.button.disabled).toBe(true);
+    expect(h.requests()).toEqual([]);
     vi.advanceTimersByTime(1);
     expect(h.input.value).toBe(prompt);
     expect(h.button.disabled).toBe(false);
@@ -406,6 +645,7 @@ it("unlocks the displayed composer at the watchdog and keeps the resume's draft 
     h.typeDraft("Draft for A");
     h.openB();
     h.typeDraft();
+    h.expectWaiting();
     await vi.waitFor(() => expect(h.doc.querySelector(".rail-session.active")?.getAttribute("data-session-id")).toBe("a"));
     // A very slow host can still answer after this point. Let the displayed
     // conversation send again instead of waiting indefinitely for that answer.
@@ -416,6 +656,7 @@ it("unlocks the displayed composer at the watchdog and keeps the resume's draft 
     h.identify("b", alpha.cwd);
     expect(h.button.disabled).toBe(false);
     expect(h.input.value).toBe(prompt);
+    expect(h.requests()).toEqual([]);
   } finally { await h.window.happyDOM.close(); }
 });
 
@@ -483,14 +724,15 @@ it("waits for the active identity before declaring a catalogued empty chat New",
   expect((h.window as any).__grokWaitingNewChat()).toBeNull();
 });
 
-it.each([true, false])("sends the first DeepSeek prompt with the draft reply before the name: %s", async replyFirst => {
+it.each([[true, true], [false, true], [true, false], [false, false]])(
+  "sends the first DeepSeek prompt (reply first %s, early Enter %s)", async (replyFirst, early) => {
   const h = bootChat();
   try {
     h.frame({ type: "providerState", providers: [{ id: "deepseek", connected: true }] });
     h.identify("a", alpha.cwd, "deepseek", true);
     h.newHere();
     h.typeDraft();
-    h.expectWaiting();
+    if (early) h.expectWaiting();
     h.frame({ type: "clearMessages" });
     h.frame({ type: "sessionTarget", provider: "deepseek" });
     const draftId = h.posted.find(msg => msg.type === "newSession")?.draftId;
@@ -500,13 +742,15 @@ it.each([true, false])("sends the first DeepSeek prompt with the draft reply bef
     if (!replyFirst) {
       reply();
       // The reply alone settles the chat, so the switcher shows without a later frame.
-      expect(h.doc.querySelector<HTMLButtonElement>("#new-project-btn")?.hidden).toBe(false);
+      if (!early) expect(h.doc.querySelector<HTMLButtonElement>("#new-project-btn")?.hidden).toBe(false);
     }
     h.frame({ type: "setBusy", value: false });
     expect(h.button.disabled).toBe(false);
-    expect(h.doc.querySelector<HTMLButtonElement>("#new-project-btn")?.hidden).toBe(false);
-    h.enter();
-    expect(h.requests()).toEqual([{ type: "send", text: prompt }]);
+    if (!early) {
+      expect(h.doc.querySelector<HTMLButtonElement>("#new-project-btn")?.hidden).toBe(false);
+      h.enter();
+    }
+    expect(h.requests()).toEqual([{ type: "send", ...(early ? { sessionId: "deepseek-new" } : {}), text: prompt }]);
   } finally { await h.window.happyDOM.close(); }
 });
 

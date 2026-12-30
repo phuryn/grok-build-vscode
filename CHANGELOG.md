@@ -1,5 +1,15 @@
 # Changelog
 
+## 5.6.3 — 2026-12-30
+
+### Changed
+
+- Skills and commands show on one line each, with the best match first.
+
+### Fixed
+
+- In VS Code and the desktop app, press Enter or click Send while a chat opens and your message goes out once it’s ready. Edit the draft or press Escape to cancel.
+
 ## 5.6.2 — 2026-12-30
 
 **Artifacts for Claude, skills anywhere in a message, and chat lists without the automated runs.**

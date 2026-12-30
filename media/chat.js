@@ -1803,6 +1803,9 @@
   let newComposerHold = null;
   // The rail can finish painting before a capable host answers the New.
   let pendingNewOpen = null;
+  // Keep the initiating transition until the composer is ready too. A catalog
+  // can finish painting the rail before the conversation has even started.
+  let localOpening = null;
 
   function updateModeControls() {
     if (newComposerHold) return;
@@ -6669,9 +6672,24 @@
       message = { type: "setEffort", level };
     }
     if (!message || !commit) return false;
+    postComposerPick(message);
+    return true;
+  }
+
+  function postComposerPick(message) {
+    // activeSessionId can still name the chat being left.
+    if (localOpening) {
+      localOpening.send = null;
+      localOpening.pickProvider = state.activeProvider;
+      if (message.type === "setMode") localOpening.modePick = message;
+      else if (message.type === "setEffort" && localOpening.modelPick?.type === "setModel") {
+        localOpening.modelPick.effort = message.level;
+      } else localOpening.modelPick = message;
+      updateSendButton();
+      return;
+    }
     if (state.activeSessionId) message.sessionId = state.activeSessionId;
     vscode.postMessage(message);
-    return true;
   }
 
   /** Show a model as chosen without committing it. The chip and the strip both
@@ -6879,7 +6897,7 @@
       const planRecheckable = planUnavailable && state.planModeRecheckable;
       const hostReason = Object.hasOwn(state.disabledModes, id) ? state.disabledModes[id] : "";
       const disabled = !!hostReason || !!meta.disabled || (planUnavailable && !planRecheckable) ||
-        (modeSelectionLocked() || (id === "autoReview" && (!state.activeSessionId || state.busy ||
+        (modeSelectionLocked() || (id === "autoReview" && (!!localOpening || !state.activeSessionId || state.busy ||
           visibleUserBubbleCount() > 0)));
       const disabledNote = hostReason || (planUnavailable ? state.planModeUnavailableReason : meta.disabledNote);
       const currentOnly = active && id === "autoReview" && disabled;
@@ -6916,7 +6934,7 @@
           }
           vscode.postMessage({ type: "setMode", modeId: id, sessionId: state.activeSessionId, ...(draftId ? { draftId } : {}) });
         } else {
-          vscode.postMessage({ type: "setMode", modeId: id, ...(state.activeSessionId ? { sessionId: state.activeSessionId } : {}) });
+          postComposerPick({ type: "setMode", modeId: id });
         }
         if (id === "autoReview") closePopovers();
       };
@@ -9372,7 +9390,7 @@
   function noteSessionOpening(msg) {
     const t = state.railTransition;
     const expected = state.railExpectedIdentity;
-    if (msg?.failed && expected?.kind === "resume" && msg.sessionId === expected.sessionId) {
+    if (msg?.failed && msg.sessionId && (msg.sessionId === expected?.sessionId || msg.sessionId === localOpening?.sessionId)) {
       abortRailTransition(true);
       return;
     }
@@ -9381,7 +9399,7 @@
     const token = t.token;
     railTransitionTimer = setTimeout(() => {
       railTransitionTimer = null;
-      if (state.railTransition && state.railTransition.token === token) abortRailTransition();
+      if (state.railTransition?.token === token || localOpening?.token === token) abortRailTransition();
     }, RAIL_TRANSITION_ACKED_TIMEOUT_MS);
     if (msg.queued && !t.queued) {
       t.queued = true;
@@ -9457,7 +9475,13 @@
     const all = new Map();
     for (const [id, draft] of composerDrafts) if (draft?.text && !pendingComposerDrafts.has(id)) all.set(id, draft.text);
     const owner = composerSessionId || launchDraftKey();
-    if (owner && !composerExpectedSessionId && !pendingComposerDrafts.has(owner)) {
+    const openingKey = localOpening && (composerExpectedSessionId || pendingComposerDrafts.get(owner));
+    if (openingKey) {
+      const saved = pendingComposerDrafts.has(owner) && all.get(openingKey);
+      const text = [saved, savedComposerWireText()].filter(Boolean).join("\n\n");
+      if (text) all.set(openingKey, text);
+      else all.delete(openingKey);
+    } else if (owner && !composerExpectedSessionId && !pendingComposerDrafts.has(owner)) {
       const key = worktreeRequest?.sessionId === owner || composerDrafts.get(owner)?.worktreeDraftKey
         ? owner : composerNewDraftKey || owner;
       all.delete(key);
@@ -9544,6 +9568,7 @@
 
   function switchComposerDraft(sessionId, completingLoad = false, returningFromClick = false, keepOpenDraft = false, projectText) {
     if (composerSessionId === sessionId) return;
+    localOpening = null;
     if (launchSend && composerSessionId) {
       composerLoadDraft = null;
       finishLaunchSend(null);
@@ -9694,7 +9719,7 @@
     if (!sessionId) return; // A loading host can temporarily have no active id.
     // A project list in a separate webview can move the host before this view
     // hears about it. A preview from the departed chat must never commit here.
-    if (state.activeSessionId && state.activeSessionId !== sessionId) flushPicker(false);
+    if (state.activeSessionId && state.activeSessionId !== sessionId) flushPicker(!!localOpening);
     const opening = state.railTransition || pendingNewOpen;
     if (sessionId !== state.activeSessionId && !opening?.carryDraft && (opening || !worktreeOptions)) projectWherePick = undefined;
     if (editorChat) {
@@ -9732,7 +9757,7 @@
     if (settlesNew) {
       pendingNewOpen.boundSessionId = sessionId;
       pendingNewOpen = null;
-      if (!state.railTransition && !newComposerHold) clearRailTransitionTimer();
+      if (!state.railTransition && !newComposerHold && !localOpening) clearRailTransitionTimer();
     }
     if (composerSessionId === draftId) {
       composerSessionId = sessionId;
@@ -9777,7 +9802,8 @@
       composerSessionId ||= launchDraftKey();
       finishLaunchSend(null);
     }
-    flushPicker();
+    flushPicker(!localOpening);
+    localOpening = null;
     if (!fields.fromProjectSheet) closeProjectSheet();
     endContinuationCarry(); // Navigating elsewhere: the text stays with the chat it was typed in.
     composerLoadDraft = null;
@@ -9845,6 +9871,7 @@
       composerExpectedSessionId = fields.sessionId;
       switchComposerDraft(fields.sessionId);
     }
+    if (!IS_REMOTE && state.hostCaps?.composerDraftSession && state.hostCaps.composerDraftSessionBound) localOpening = state.railTransition;
     updateSendButton();
     syncFocusedRemoteHandoff();
     // Highlight without a veil would claim conversation X while Y is still on
@@ -9865,7 +9892,7 @@
         railTransitionTimer = setTimeout(expire, Math.min(ms, remaining));
         return;
       }
-      if (state.railTransition?.token === token || pendingNewOpen?.token === token) abortRailTransition();
+      if (state.railTransition?.token === token || pendingNewOpen?.token === token || localOpening?.token === token) abortRailTransition();
       else {
         releaseNewComposerHold();
         if (projectSheetSwitch) renderNewProjectSwitcher();
@@ -9906,6 +9933,11 @@
    * the state we want to fall back to when a click never confirms.
    */
   function abortRailTransition(cancelled = false) {
+    if (localOpening) {
+      localOpening = null;
+      flushPicker(false);
+      updateSendButton();
+    }
     const expected = state.railExpectedIdentity;
     if (cancelled && expected) expected.cancelled = true;
     releaseNewComposerHold();
@@ -9974,7 +10006,7 @@
 
   function completeRailTransition(token) {
     if (!state.railTransition || state.railTransition.token !== token) return;
-    if (!newComposerHold && !pendingNewOpen) clearRailTransitionTimer();
+    if (!newComposerHold && !pendingNewOpen && !localOpening) clearRailTransitionTimer();
     state.railTransition = null;
     updateSendButton();
     // Identity is confirmed. The veil continues only while the host is still
@@ -10018,7 +10050,7 @@
   function releaseNewComposerHold() {
     if (!newComposerHold) return;
     newComposerHold = null;
-    if (!state.railTransition && !pendingNewOpen) clearRailTransitionTimer();
+    if (!state.railTransition && !pendingNewOpen && !localOpening) clearRailTransitionTimer();
     syncProviderVoice();
     updateModeControls(state.currentModeId);
     refreshModelControls();
@@ -10035,7 +10067,50 @@
   }
 
   function composerWaitingForConversation() {
-    return state.railTransition?.kind === "resume" || pendingNewOpen?.expectsDraftReply === true;
+    return !!localOpening || state.railTransition?.kind === "resume" || pendingNewOpen?.expectsDraftReply === true;
+  }
+
+  function canHoldOpeningSend() {
+    // Chips from the departing chat can still be visible until the host clears them.
+    return localOpening && !state.pendingPaste && composerHasSendIntent(input.value, state.chips) &&
+      (!explicitVisibleChips(state.chips).length || (renderedSessionId && renderedSessionId !== localOpening.previousComposerId));
+  }
+
+  function cancelOpeningSend() {
+    if (!localOpening?.send) return;
+    localOpening.send = null;
+    updateSendButton();
+  }
+
+  function holdOpeningSend() {
+    if (!canHoldOpeningSend() || localOpening.send || composerClosed()) return;
+    flushPicker();
+    localOpening.send = { text: composerWireText(), chips: visibleChipIds(explicitVisibleChips(state.chips)) };
+    updateSendButton();
+    writeSavedComposerDrafts();
+  }
+
+  function finishOpeningSend(msg) {
+    const t = localOpening;
+    const sessionId = t.boundSessionId || t.sessionId;
+    if (!sessionId || state.busyLocked || state.startupStatus) return;
+    if (t.kind === "resume" && (msg.type !== "setBusy" || renderedSessionId !== sessionId)) return;
+    const named = state.sessionName?.sessionId;
+    if (!named || !renderedSessionId || (named !== sessionId && named === t.previousSessionId)) return;
+    const pending = t.send;
+    localOpening = null;
+    if (!state.railTransition && !pendingNewOpen && !newComposerHold) clearRailTransitionTimer();
+    updateSendButton();
+    if (state.busy || document.body.inert || composerClosed() || sessionId !== composerSessionId ||
+        sessionId !== renderedSessionId || sessionId !== state.activeSessionId || sessionId !== named ||
+        (t.pickProvider && t.pickProvider !== state.activeProvider) ||
+        (t.modePick && (!offeredModeIds().includes(t.modePick.modeId) || state.disabledModes[t.modePick.modeId]))) return;
+    // The host waits on pickerChange before admitting the prompt. Commit model
+    // and effort first, since setMode also waits on the preceding pick.
+    if (t.modelPick) vscode.postMessage({ ...t.modelPick, sessionId });
+    if (t.modePick) vscode.postMessage({ ...t.modePick, sessionId });
+    if (pending && !modelPending && effortPending === null && pending.text === composerWireText() &&
+        sameChipIds(explicitVisibleChips(state.chips), pending.chips)) sendOrStop(undefined, { sessionId });
   }
 
   /** True when the selected-repo catalog (or a known preview) already lists id. */
@@ -25038,6 +25113,7 @@ ${fullText}`
         rm.textContent = "×";
         rm.onclick = (e) => {
           e.stopPropagation();
+          cancelOpeningSend();
           if (chip.previewId) imagePreviews.delete(chip.previewId);
           if (composerRestoredChips.some((c) => c.id === chip.id)) {
             setComposerRestoredChips(composerRestoredChips.filter((c) => c.id !== chip.id));
@@ -25058,6 +25134,7 @@ ${fullText}`
       el.innerHTML = (chip.hidden ? ICON.eyeOff : ICON.file) +
         `<span>${escapeHtml(label)}</span>`;
       el.onclick = () => {
+        cancelOpeningSend();
         if (composerRestoredChips.some((c) => c.id === chip.id)) {
           setComposerRestoredChips(composerRestoredChips.map((c) => c.id === chip.id ? { ...c, hidden: !c.hidden } : c));
         } else vscode.postMessage({ type: "toggleChip", id: chip.id });
@@ -25434,6 +25511,9 @@ ${fullText}`
   }
 
   function updateSendButton() {
+    const pending = localOpening?.send;
+    if (pending && (pending.text !== composerWireText() || state.pendingPaste ||
+        !sameChipIds(explicitVisibleChips(state.chips), pending.chips))) localOpening.send = null;
     if (inAtomicCommit) {
       atomicSendButtonDirty = true;
       return;
@@ -25515,10 +25595,12 @@ ${fullText}`
     } else if (composerWaitingForConversation() &&
         (!state.busy || state.busyLocked || composerHasSendIntent(input.value, state.chips))) {
       sendBtn.innerHTML = ICON.spinner;
-      sendBtn.title = l10n("Opening the conversation…");
+      const canHold = canHoldOpeningSend();
+      sendBtn.title = localOpening?.send ? l10n("Your message will be sent when this chat opens.")
+        : canHold ? l10n("Send when this chat opens") : l10n("Opening the conversation…");
       canStopWithDraft = state.busy && !state.busyLocked;
       initializing = true;
-      sendBtn.disabled = true;
+      sendBtn.disabled = !canHold || !!localOpening.send;
     } else if (state.startupStatus) {
       sendBtn.innerHTML = ICON.spinner;
       const name = { grok: "Grok", codex: "Codex", claude: "Claude", muse: "Muse", agy: "Antigravity", deepseek: "DeepSeek", vibe: "Mistral Vibe" }[state.startupStatus.provider] || "Grok";
@@ -25951,6 +26033,7 @@ ${fullText}`
     if (continuationCarry || worktreeRequest || (worktreeRecovery && worktreeRecovery === state.activeSessionId)) return;
     if (composerWaitingForConversation()) {
       if (!composerHasSendIntent(input.value, state.chips)) stopRunningTurn();
+      else if (event) holdOpeningSend();
       return;
     }
     // A model or effort the picker is still SHOWING belongs to this send. The
@@ -26036,7 +26119,7 @@ ${fullText}`
       updateSendButton();
       renderNewProjectSwitcher();
       const posted = vscode.postMessage({ type: "desktopWorktree", action: "send", sessionId: where.sessionId, text,
-        ...(launch ? { launchSelection: launch.selection } : {}),
+        ...(launch?.selection ? { launchSelection: launch.selection } : {}),
         ...(submissionId ? { submissionId } : {}),
         ...(composerRestoredChips.length ? { chips: explicitVisibleChips(state.chips) } : {}) });
       if (IS_REMOTE && posted === false) {
@@ -26096,7 +26179,7 @@ ${fullText}`
     if (state.hostCaps?.imageReceipts) requestedChips ??= explicitVisibleChips(visibleChips);
     vscode.postMessage({ type: "send", text,
       ...(sessionId ? { sessionId } : {}),
-      ...(launch ? { launchSelection: launch.selection } : {}),
+      ...(launch?.selection ? { launchSelection: launch.selection } : {}),
       ...(firstPrompt ? { firstPrompt: true } : {}),
       ...(state.hostCaps?.imageReceipts && requestedChips?.length ? { requireChips: true } : {}),
       ...(requestedChips ? { chips: requestedChips } : {}),
@@ -31453,6 +31536,10 @@ ${fullText}`
         );
         break;
     }
+    if (localOpening && !state.replaying) {
+      if (["agentError", "exit", "onboarding"].includes(msg.type)) { localOpening = null; updateSendButton(); }
+      else if (["session", "sessionName", "setBusy", "composerDraftSession", "historyReplay"].includes(msg.type)) finishOpeningSend(msg);
+    }
     if (SETTINGS_LIVE_MSGS.has(msg.type)) refreshSettingsOverlay();
     // restoreComposer: a refused first send clears busy without a setBusy, and project and Where unlock with it.
     if (["initialState", "sessionName", "setBusy", "sessions", "repos", "userMessage", "clearMessages", "hostLink", "error", "composerDraftSession", "restoreComposer"].includes(msg.type)) {
@@ -33091,6 +33178,7 @@ ${fullText}`
     if (compactComposer) engageComposerField(); else engageCompactComposer();
   });
   input.addEventListener("input", (e) => {
+    if (localOpening) localOpening.send = null;
     if (mentionEdit && e.inputType?.startsWith("delete") && mentionEdit.start === mentionEdit.end) {
       mentionEdit.start = Math.min(mentionEdit.start, input.selectionStart);
       mentionEdit.end = Math.max(mentionEdit.end, input.selectionStart + mentionEdit.length - input.value.length);
@@ -33219,9 +33307,18 @@ ${fullText}`
       }
       if (e.key === "Escape") { hideMention(); return; }
     }
+    if (e.key === "Escape" && localOpening?.send && !railMenuEl && gearPopover.hidden && contextPopover.hidden && addPopover.hidden && historyPopover.hidden && repoPopover.hidden) {
+      e.preventDefault();
+      cancelOpeningSend();
+      return;
+    }
     if (recallComposerPrompt(e)) return;
     if (sendKey) {
       e.preventDefault();
+      if (localOpening) {
+        if (composerHasSendIntent(input.value, state.chips)) sendOrStop(e);
+        return;
+      }
       if (state.busy) {
         // Enter while Grok is working must never act as a hidden Stop (#37) —
         // it silently cancelled in-flight tools ("Tool execution was cancelled
