@@ -348,7 +348,7 @@
   "Delete this session?": "删除此会话？",
   "Delete “session”?": "删除此会话？",
   "Delete “{0}”?": "删除“{0}”？",
-  "Deletes {0} conversations for:\n{1}\n\nThis includes chats older than 30 days. Open conversations are kept. Hidden automated runs are also kept. This cannot be undone.": "删除以下位置的 {0} 对话：\n{1}\n\n这也包括 30 天前的对话。已打开的对话和隐藏的自动化运行记录会保留。此操作无法撤销。",
+  "Deletes {0} conversations for:\n{1}\n\nThis includes chats older than 30 days. Open conversations are kept. This cannot be undone.": "删除以下位置的 {0} 对话：\n{1}\n\n这也包括 30 天前的对话。已打开的对话会保留。此操作无法撤销。",
   "Delivery unconfirmed": "尚未确认送达",
   "Deny unmatched": "Deny unmatched",
   "Desk alerts": "桌面提醒",

@@ -491,7 +491,6 @@ import {
   findSessionCatalogCwd,
   forkDisplayName,
   indexLegacySessions,
-  sessionWithoutSummary,
   indexSessions,
   withinHistoryHorizon,
   HISTORY_HORIZON_MS,
@@ -21566,13 +21565,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // The disk cursor counts consumed index slots. Only a visible successor
     // proves there is another page, even after a long run of hidden slots.
     for (let i = slots && !query ? offset : 0; i < index.length; i++) {
-      const { id, cwd: folder, mtimeMs } = index[i];
+      const { id, cwd: folder } = index[i];
       if (!agentHostCatalog.has(id) && !catalogs.has(folder)) {
         catalogs.set(folder, sessionCatalogDirs({ fs: defaultFs, grokHome, cwd: folder }));
       }
-      const entry = this.readEntriesCachedMulti([id], mtimeById, cwdById, overrides, grokHome, log, agentHostCatalog, catalogs)[0]
-        ?? sessionWithoutSummary(id, folder, overrides, mtimeMs);
-      if (entry.kind === "subagent" || hidden(entry)) continue;
+      const entry = this.readEntriesCachedMulti([id], mtimeById, cwdById, overrides, grokHome, log, agentHostCatalog, catalogs)[0];
+      if (!entry || entry.kind === "subagent" || hidden(entry)) continue;
       if (query && !entry.displayName.toLowerCase().includes(query) && !entry.worktreeLabel?.toLowerCase().includes(query)) continue;
       total++;
       if (!query && i < offset) continue;
@@ -22644,6 +22642,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         .filter((id): id is string => !!id),
     );
     for (const id of this.reservedSessionIds()) protectedIds.add(id);
+    // A phone can still show a chat whose process the pool has already closed.
+    for (const client of this.remoteClients?.clients() ?? []) {
+      const id = this.remoteActiveSessionId(client);
+      if (id) protectedIds.add(id);
+    }
     const requester = sessionForRequest(
       origin,
       this.focused,
@@ -29107,7 +29110,6 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     this.refreshKeepAwake();
   }
 
-  /** True when any live pool member is mid-turn or waiting on the user. */
   /** Work that outlives its turn, for the OS wake lock only: the cloud
    *  heartbeat (`anyTurnWorking`) deliberately does not count it. */
   private anyBackgroundWork(): boolean {
@@ -29122,6 +29124,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     return false;
   }
 
+  /** True when any live pool member is mid-turn or waiting on the user. */
   private anyTurnInFlight(): boolean {
     if (this.agentHelpers?.working) return true;
     for (const s of this.pool) {

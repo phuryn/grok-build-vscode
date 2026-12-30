@@ -67,7 +67,7 @@
   }
   function clearHistoryConfirmation(cwd, vibeAdvertised = false) {
     const names = Object.entries(PROVIDER_ACTIONS).filter(([id, p]) => p.deleteHistory && (id !== "vibe" || vibeAdvertised)).map(([, p]) => p.label);
-    return l10n("Deletes {0} conversations for:\n{1}\n\nThis includes chats older than 30 days. Open conversations are kept. Hidden automated runs are also kept. This cannot be undone.", names.join(", "), cwd);
+    return l10n("Deletes {0} conversations for:\n{1}\n\nThis includes chats older than 30 days. Open conversations are kept. This cannot be undone.", names.join(", "), cwd);
   }
   // Both the standalone VS Code Settings webview and the chat mount this
   // catalog extension. Rows stay hidden until the host supplies availability.

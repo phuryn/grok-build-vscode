@@ -1443,8 +1443,8 @@ Recent. An unreadable header can be retried on the next listing. A newly
 detected automated run refreshes its project even when the rows are unchanged.
 Projects and History keep pinned, open and custom-named runs. Recent still
 excludes marked runs and routines, including pins. A missing marker leaves the
-chat visible. An indexed legacy Grok chat with an unreadable summary uses its
-id, activity time and any saved name until the next successful read.
+chat visible. A legacy Grok chat with an unreadable summary is left out until
+its summary can be read, since it could not be opened either.
 The rule applies to search and previews. Lookup by id uses the full catalogs.
 
 The mixed page uses a Grok disk offset and an adapter `{updatedAt,id}`

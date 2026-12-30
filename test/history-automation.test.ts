@@ -100,8 +100,9 @@ describe.each(["claude", "codex", "grok"] as const)("%s history", provider => {
     add(provider, "missing", "unreadable");
     await refresh();
     for (const page of [preview(), list()]) {
-      expect(ids(page)).toEqual(["terminal", "ours", "missing"]);
-      expect(page.total).toBe(3);
+      // A Grok chat with no readable summary can't be opened, so it isn't listed.
+      expect(ids(page)).toEqual(provider === "grok" ? ["terminal", "ours"] : ["terminal", "ours", "missing"]);
+      expect(page.total).toBe(provider === "grok" ? 2 : 3);
       expect(page.dots).not.toHaveProperty("script");
     }
     expect(list({ query: "SCRIPT" })).toMatchObject({ entries: [], total: 0, hasMore: false });
@@ -296,6 +297,17 @@ it.each(["claude", "codex", "grok"] as const)("Clear all preserves hidden %s run
     expect(deleted.mock.calls.map(([id]) => id).sort()).toEqual(["named", "old-human", "pin", "terminal", "unknown"]);
   }
   for (const page of [list(), preview()]) expect(page).toMatchObject({ entries: [], total: 0 });
+});
+
+it("Clear all keeps a chat a phone still shows after its process was closed", async () => {
+  const { add, sidebar, cwd, deleted } = clearFixture("claude");
+  add("claude", "on-phone", "human");
+  add("claude", "other", "human");
+  sidebar.remoteClients = { clients: () => ["phone"], active: () => undefined };
+  sidebar.remoteActiveSessionId = () => "on-phone";
+  sidebar.host.showInformationMessage = vi.fn();
+  await sidebar.clearAllSessions(cwd, "local");
+  expect(deleted.mock.calls.map(([id]) => id)).toEqual(["other"]);
 });
 
 it("finishes checking older adapter markers before the first Grok deletion", async () => {

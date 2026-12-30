@@ -1636,14 +1636,6 @@ export interface ReadEntriesDeps {
   log?: (msg: string) => void;
 }
 
-/** A catalogued conversation may temporarily lack a readable summary. Keep
- * its id and activity clock available to the history UI, and retry next time. */
-export function sessionWithoutSummary(
-  id: string, cwd: string, overrides: SessionMetaOverrides, mtimeMs: number,
-): SessionListEntry {
-  return buildEntry(id, undefined, cwd, overrides, mtimeMs);
-}
-
 /** Read the requested page in order. Unified metadata already read for indexing can be reused. */
 export function readSessionEntries(deps: ReadEntriesDeps): SessionListEntry[] {
   const { fs, grokHome, cwd, ids, overrides, log } = deps;
