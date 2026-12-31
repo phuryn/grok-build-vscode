@@ -17,6 +17,7 @@ import {
 import { INTERRUPTED_SEND_CODE, type HostMsg } from "../src/protocol";
 
 const promptControl = {
+  loading: undefined as (() => Promise<void>) | undefined,
   calls: 0,
   starts: 0,
   hang: false as Promise<void> | false,
@@ -53,6 +54,7 @@ vi.mock("../src/acp", async (importOriginal) => {
     async loadSession(sessionId: string): Promise<{ sessionId: string }> {
       this.sessionId = sessionId;
       this.emit("session", { sessionId });
+      await promptControl.loading?.();
       this.emit("sessionLoaded", { sessionId });
       return { sessionId };
     }
@@ -203,6 +205,7 @@ function makeSidebar(cwd: string): any {
 }
 
 function resetPromptControl(): void {
+  promptControl.loading = undefined;
   promptControl.calls = 0;
   promptControl.starts = 0;
   promptControl.hang = false;
@@ -212,6 +215,54 @@ function resetPromptControl(): void {
 describe("send vs concurrent startSession", () => {
   beforeEach(resetPromptControl);
   afterEach(resetPromptControl);
+
+  it.each([false, true])("prioritizes the held send on an idle Codex resume (replaced=%s)", async replaced => {
+    const sidebar = makeSidebar("/repo");
+    const session = sidebar.focused;
+    session.provider = "codex";
+    session.activeSessionId = "original";
+    session.hasHistory = true;
+    sidebar.providerConnectionState.codex = true;
+    sidebar.connectedProviders = () => ["codex"];
+    delete sidebar.updateSessionMeta;
+    await sidebar.state.update("grok.sessionMeta", { original: { provider: "codex", providerCwd: "/repo" } });
+    sidebar.state.update.mockClear();
+    const events: string[] = [];
+    sidebar.restoreCodexPick = async () => events.push("pick");
+    sidebar.restoreCodexApproval = async () => events.push("approval");
+    sidebar.restorePersistedDraft = () => events.push("draft");
+    sidebar.refreshSubscriptionUsage = async () => events.push("usage");
+    let release!: () => void;
+    const loading = new Promise<void>(started => {
+      promptControl.loading = () => new Promise<void>(resolve => {
+        release = resolve;
+        vi.spyOn(session.client, "prompt").mockImplementation(async () => { events.push("prompt"); return {}; });
+        started();
+      });
+    });
+    const send = sidebar.handleSend("Only for the original");
+    await Promise.race([loading, send.then(() => { throw new Error("Send finished without loading"); })]);
+    expect(events).toEqual([]);
+    const replacement = { sessionId: "replacement", prompt: vi.fn() };
+    if (replaced) {
+      sidebar.detachClient(session);
+      session.client = replacement;
+      session.activeSessionId = replacement.sessionId;
+    }
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      release();
+      await send;
+      expect(events).toEqual(replaced ? [] : ["pick", "approval", "draft", "prompt"]);
+      await vi.advanceTimersByTimeAsync(150);
+      expect(events).toEqual(replaced ? [] : ["pick", "approval", "draft", "prompt", "usage"]);
+    } finally { vi.useRealTimers(); }
+    expect(session.activeSessionId).toBe(replaced ? "replacement" : "original");
+    if (replaced) expect(session.client).toBe(replacement);
+    expect(replacement.prompt).not.toHaveBeenCalled();
+    expect(sidebar.state.update.mock.calls.filter(([key]: [string]) => key === "grok.sessionMeta")).toEqual([]);
+    expect(sidebar.posted.filter((m: HostMsg) => m.type === "userMessage")).toHaveLength(replaced ? 0 : 1);
+  });
 
   it.each(["a", "b"])("checks a local send addressed to A with focus on %s", async focused => {
     const sidebar = makeSidebar("/repo");

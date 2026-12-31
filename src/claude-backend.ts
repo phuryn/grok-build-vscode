@@ -23,6 +23,7 @@ import type {
 } from "./acp-backend";
 import { adapterContextOccupancy } from "./acp-dispatch";
 import { ClaudeWorkflows } from "./claude-workflows";
+import { claudeConfigDir, claudeProjectDirName } from "./automated-sessions";
 import { compactCeiling } from "./auto-compact";
 import { claudeUsageWindows, type SubscriptionWindow } from "./subscription-usage";
 
@@ -33,6 +34,27 @@ export const CLAUDE_USAGE_MIN_INTERVAL_MS = 5 * 60_000;
 const CLAUDE_USAGE_TIMEOUT_MS = 30_000;
 
 type ClaudeSdk = typeof import("@anthropic-ai/claude-agent-sdk");
+
+/** Match the bundled SDK's project keys without loading it or enumerating
+ * projects. A named project can also have history under its original key. */
+async function hasClaudeChildren(sessionId: string, cwd: string): Promise<boolean> {
+  if (!/^[\w-]+$/.test(sessionId)) return false;
+  const projects = path.join(claudeConfigDir(), "projects");
+  const hasChildren = async (project: string) => {
+    try { return (await fs.promises.stat(path.join(projects, project, sessionId, "subagents"))).isDirectory(); }
+    catch { return false; }
+  };
+  const named = process.env.CLAUDE_CONFIG_DIR && process.env.CLAUDE_CODE_PROJECT_DIR_NAME;
+  if (named && /^[\w-]{1,64}$/.test(named) && await hasChildren(named)) return true;
+  const real = await fs.promises.realpath(cwd).catch(() => path.resolve(cwd));
+  const dir = process.platform === "darwin" ? real.normalize("NFC") : real;
+  const key = claudeProjectDirName(dir);
+  if (key.length <= 200) return hasChildren(key);
+  // The SDK shortens long folder names and appends the cwd's base-36 hash.
+  let hash = 0;
+  for (let i = 0; i < dir.length; i++) hash = (31 * hash + dir.charCodeAt(i)) | 0;
+  return hasChildren(key.slice(0, 200) + "-" + Math.abs(hash).toString(36));
+}
 
 /** Ask Claude Code for every account window, without a prompt or a saved
  *  session: the prompt stream never yields, `persistSession: false` writes no
@@ -759,14 +781,14 @@ export class ClaudeBackend implements AcpBackend {
   }
 
   async prepareChildReplay(sessionId: string, cwd: string): Promise<ChildHistoryReplay> {
+    if (!await hasClaudeChildren(sessionId, cwd)) return () => [];
+    const sdk = await this.loadSdk();
     const adapterPath = this.adapterPath();
     // The host compiles to CommonJS. Use native import for the bundled ESM
     // dependencies, including in desktop builds with an older Node runtime.
     const importModule = compileFunction("return import(url)", ["url"], {
       importModuleDynamically: vmConstants.USE_MAIN_CONTEXT_DEFAULT_LOADER,
     });
-    const sdkPath = createRequire(adapterPath).resolve("@anthropic-ai/claude-agent-sdk");
-    const sdk: typeof import("@anthropic-ai/claude-agent-sdk") = await importModule(pathToFileURL(sdkPath).href);
     const adapter: typeof import("@agentclientprotocol/claude-agent-acp/dist/lib.js") =
       await importModule(pathToFileURL(path.join(path.dirname(adapterPath), "lib.js")).href);
 
@@ -774,8 +796,8 @@ export class ClaudeBackend implements AcpBackend {
     // live in separate transcripts, linked by the SDK's tool-use metadata.
     const transcripts = new Map<string, SessionMessage[]>();
     const unlinked = new Map<string, SessionMessage[]>();
-    for (const agentId of await sdk.listSubagents(sessionId)) {
-      const messages = await sdk.getSubagentMessages(sessionId, agentId);
+    for (const agentId of await sdk.listSubagents(sessionId, { dir: cwd })) {
+      const messages = await sdk.getSubagentMessages(sessionId, agentId, { dir: cwd });
       const owner = messages[0]?.parent_tool_use_id;
       if (owner) transcripts.set(owner, messages);
       else if (messages.length) unlinked.set(agentId, messages);

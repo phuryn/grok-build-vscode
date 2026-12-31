@@ -84,7 +84,7 @@ import { readCodexSubscriptionWindows } from "./codex-usage";
 import { lastCodexTurn } from "./codex-turn";
 import {
   CODEX_MANAGED_VERSION, codexManagedRelease, installManagedCodex, isCodexManagedRelease,
-  managedCodexBinaryVersion, newestManagedCodex, type CodexManagedRelease,
+  managedCodexBinaryVersion, type CodexManagedRelease,
 } from "./codex-managed-installer";
 import { CODEX_MANAGED_UPGRADE_TIMEOUT_MS, claimManagedCodexUpgrade, claimManagedUpgrade, updateManagedCodexOnUpgrade } from "./codex-managed-upgrade";
 import { CLI_NPM_PACKAGE, cliUpdatePlan, selfUpdateArgs } from "./cli-update-plan";
@@ -1221,6 +1221,7 @@ export class GrokSidebar {
   private adapterHistoryStamps?: Map<AcpProvider, { at: number; refused?: boolean }>;
   /** The listing running for a provider, which every caller shares. Never rejects. */
   private adapterHistoryRuns?: Map<AcpProvider, Promise<void>>;
+  private historyWaits?: Map<AcpProvider, { release(): void; started: number }>;
   private codexInstallAbort?: AbortController;
   private agyInstallAbort?: AbortController;
   private deepseekInstallAbort?: AbortController;
@@ -1429,10 +1430,10 @@ export class GrokSidebar {
     "githubRepos",
   ]);
   private cliPath?: string;
-  private codexCliPath?: string;
+  private static readonly CLI_LOOKUP_MS = 2_000;
+  private cliLookups?: Map<AcpProvider, { at: number; configured: string; path?: string }>;
   private codexManagedUpgrade?: Promise<string | undefined>;
   private codexManagedLatest?: CodexManagedRelease;
-  private claudeCliPath?: string;
   private museCliPath?: string;
   private museAutoReviewCli?: string;
   private agyModeCatalog?: Partial<Record<AgySignInMethod, { cliPath: string; modes: readonly string[] }>>;
@@ -2358,8 +2359,8 @@ export class GrokSidebar {
     };
   }
 
-  private installedAgyCli(): string | undefined {
-    if (!this.agyCliLookup || Date.now() - this.agyCliLookup.at > 5_000) {
+  private installedAgyCli(reuseMiss = true): string | undefined {
+    if (!this.agyCliLookup || Date.now() - this.agyCliLookup.at >= GrokSidebar.CLI_LOOKUP_MS || (!reuseMiss && !this.agyCliLookup.path)) {
       this.agyCliLookup = { at: Date.now(), path: locateAgyCli() };
     }
     return this.agyCliLookup.path;
@@ -2374,7 +2375,7 @@ export class GrokSidebar {
       (version) => this.state.update(AGY_CLI_UPDATE_VERSION_KEY, version),
       (line) => this.host.appendLine(line),
       signal ? { signal } : undefined,
-    );
+    ).finally(() => { this.agyCliLookup = undefined; });
     await this.agyCliUpdate;
   }
 
@@ -2426,6 +2427,7 @@ export class GrokSidebar {
       log: (line) => this.host.appendLine(line),
     });
     void this.codexManagedUpgrade.then(async (updated) => {
+      if (updated) this.forgetCli("codex");
       if (signal.aborted) return;
       if (updated && !this.providerCliUpdate) {
         await this.reprobeProviderVersion("codex");
@@ -2435,60 +2437,55 @@ export class GrokSidebar {
     }).catch((error) => this.host.appendLine(`[codex] Could not refresh managed CLI state: ${errorDetail(error)}`));
   }
 
-  private locateProvider(provider: AcpProvider): string | undefined {
-    if (provider === "grok") {
-      if (this.cliPath && fs.existsSync(this.cliPath)) return this.cliPath;
-      if (this.testForceMissingGrokCli) {
-        this.cliPath = undefined;
-        return undefined;
-      }
-      const located = locateGrokCli(this.host.getConfiguration("grok").get<string>("cliPath", "")) || undefined;
-      this.cliPath = located;
-      return located;
+  private forgetCli(provider: AcpProvider): void {
+    this.cliLookups?.delete(provider);
+    if (provider === "agy") this.agyCliLookup = undefined;
+  }
+
+  /** Picker and connection snapshots ask for every provider repeatedly. Only
+   * these snapshots may reuse misses. Launch and setup retry a miss at once. */
+  private locateProvider(provider: AcpProvider, reuseMiss = false): string | undefined {
+    if (provider === "agy") return this.installedAgyCli(reuseMiss);
+    if (provider === "grok" && this.testForceMissingGrokCli) {
+      return this.cliPath && fs.existsSync(this.cliPath) ? this.cliPath : undefined;
     }
-    if (provider === "codex") {
-      const cached = this.codexCliPath;
-      const cachedExists = !!cached && fs.existsSync(cached);
-      if (cachedExists && !this.isManagedCodexBinary("codex", cached)) return cached;
+    const key = provider === "grok" ? "cliPath" : provider === "deepseek" ? "deepseekPath" : provider + "CliPath";
+    const configuredPath = this.host.getConfiguration("grok").get<string>(key, "");
+    const lookups = this.cliLookups ??= new Map();
+    const cached = lookups.get(provider);
+    if (cached && cached.configured === configuredPath && Date.now() - cached.at < GrokSidebar.CLI_LOOKUP_MS &&
+        (cached.path ? fs.existsSync(cached.path) : reuseMiss)) {
+      if (provider === "codex" && cached.path) this.prepareManagedCodex(cached.path);
+      return cached.path;
+    }
+    let located: string | undefined;
+    if (provider === "grok") {
+      located = this.cliPath = locateGrokCli(configuredPath);
+    } else if (provider === "codex") {
       const storageRoot = this.context.globalStorageUri.fsPath;
-      const configuredPath = this.host.getConfiguration("grok").get<string>("codexCliPath", "");
-      if (cachedExists && (configuredPath?.trim() || newestManagedCodex(storageRoot)?.binary === cached)) {
-        this.prepareManagedCodex(cached);
-        return cached;
-      }
-      const located = locateCodexCli({
+      located = locateCodexCli({
         configuredPath,
         managedStorageRoot: storageRoot,
         arch: process.arch,
       });
-      this.codexCliPath = located;
       if (located) this.prepareManagedCodex(located);
-      return located;
-    }
-    if (provider === "muse") {
-      this.museCliPath = locateMuseCli({ configuredPath: this.host.getConfiguration("grok").get<string>("museCliPath", "") });
-      return this.museCliPath;
-    }
-    if (provider === "agy") return this.installedAgyCli();
-    if (provider === "vibe") {
-      const configured = this.host.getConfiguration("grok").get<string>("vibeCliPath", "");
+    } else if (provider === "muse") {
+      located = this.museCliPath = locateMuseCli({ configuredPath });
+    } else if (provider === "vibe") {
       const storage = this.context?.globalStorageUri?.fsPath;
-      const binary = locateVibeCli(configured) ?? (!configured.trim() && storage ? newestManagedVibe(storage)?.binary : undefined);
-      if (binary && storage && managedVibeVersion(storage, binary) && this.hasProviderConsent("vibe")) void this.updateVibeOnUpgrade(binary);
-      return binary;
+      located = locateVibeCli(configuredPath) ?? (!configuredPath.trim() && storage ? newestManagedVibe(storage)?.binary : undefined);
+      if (located && storage && managedVibeVersion(storage, located) && this.hasProviderConsent("vibe")) void this.updateVibeOnUpgrade(located);
+    } else if (provider === "deepseek") {
+      located = locateDeepSeek({ configuredPath, storageRoot: this.context.globalStorageUri.fsPath });
+    } else {
+      located = locateClaudeCli({ configuredPath });
     }
-    if (provider === "deepseek") return locateDeepSeek({
-      configuredPath: this.host.getConfiguration("grok").get<string>("deepseekPath", ""), storageRoot: this.context.globalStorageUri.fsPath,
-    });
-    if (this.claudeCliPath && fs.existsSync(this.claudeCliPath)) return this.claudeCliPath;
-    const located = locateClaudeCli({
-      configuredPath: this.host.getConfiguration("grok").get<string>("claudeCliPath", ""),
-    });
-    this.claudeCliPath = located;
+    lookups.set(provider, { at: Date.now(), configured: configuredPath, path: located });
     return located;
   }
 
   private async invalidateMuseCli(): Promise<void> {
+    this.forgetCli("muse");
     this.museCliPath = undefined;
     const exiting: Promise<void>[] = [this.disposeAdapterHistoryClient("muse")];
     const sessions = new Set([this.focused, ...this.pool, ...this.remoteClients.detachedActiveValues()]);
@@ -2509,13 +2506,13 @@ export class GrokSidebar {
 
   private locatedProviders(): Partial<Record<AcpProvider, boolean>> {
     return {
-      grok: !!this.locateProvider("grok"),
-      codex: !!this.locateProvider("codex"),
-      claude: !!this.locateProvider("claude"),
-      muse: !!this.locateProvider("muse"),
-      agy: !!this.locateProvider("agy"),
-      deepseek: !!this.locateProvider("deepseek"),
-      vibe: !!this.locateProvider("vibe"),
+      grok: !!this.locateProvider("grok", true),
+      codex: !!this.locateProvider("codex", true),
+      claude: !!this.locateProvider("claude", true),
+      muse: !!this.locateProvider("muse", true),
+      agy: !!this.locateProvider("agy", true),
+      deepseek: !!this.locateProvider("deepseek", true),
+      vibe: !!this.locateProvider("vibe", true),
     };
   }
 
@@ -2642,6 +2639,7 @@ export class GrokSidebar {
   }
 
   private setProviderConnectedInMemory(provider: AcpProvider, connected: boolean): void {
+    this.forgetCli(provider);
     const current = this.providerConnections();
     if (!connected || !current[provider]) this.invalidateSubscriptionUsage(provider);
     this.providerConnectionState = { ...current, [provider]: connected };
@@ -3782,7 +3780,7 @@ export class GrokSidebar {
 
   private ensureAgyCli(requester?: RemoteRequester): Promise<string> {
     if (this.agyCliInstall) return this.agyCliInstall;
-    const installed = this.installedAgyCli();
+    const installed = this.installedAgyCli(false);
     if (installed) return Promise.resolve(installed);
     if (this.agyInstallAbort) return Promise.reject(new Error("Another Antigravity installation is in progress."));
     const controller = new AbortController();
@@ -3845,6 +3843,7 @@ export class GrokSidebar {
           post({ type: "agyInstallProgress", provider, phase, receivedBytes: value?.receivedBytes, totalBytes: value?.totalBytes });
         },
       });
+      this.forgetCli(provider);
       this.postProviderState();
       post({ type: "agyInstallProgress", provider, phase: "idle" });
       post({ type: "onboarding", state: providerLoginState(provider), provider, platform: process.platform });
@@ -3884,6 +3883,7 @@ export class GrokSidebar {
       progress("downloading");
       const binary = await installManagedVibe({ storageRoot: this.context.globalStorageUri.fsPath,
         signal: controller.signal, onProgress: progress });
+      this.forgetCli(provider);
       this.providerCliVersions.vibe = managedVibeVersion(this.context.globalStorageUri.fsPath, binary);
       progress("idle");
       post("vibe-login");
@@ -3914,6 +3914,7 @@ export class GrokSidebar {
       const release = await resolveVibeManagedRelease({ signal });
       if (!release || !versionIsOlder(installed, release.version)) return;
       await installManagedVibe({ storageRoot, signal, release, keepBinaries: [binary] });
+      this.forgetCli("vibe");
     } catch { this.host.appendLine("[vibe] Managed update failed; continuing with the installed CLI."); }
   }
 
@@ -3929,7 +3930,7 @@ export class GrokSidebar {
     this.codexInstallAbort = controller;
     try {
       this.postLocal({ type: "codexInstallProgress", phase: "downloading", receivedBytes: 0 });
-      const binary = await installManagedCodex({
+      await installManagedCodex({
         storageRoot: this.context.globalStorageUri.fsPath,
         signal: controller.signal,
         onLookupFailure: (error) => this.host.appendLine(`[codex] Managed release lookup failed: ${errorDetail(error)}`),
@@ -3941,9 +3942,9 @@ export class GrokSidebar {
           totalBytes: value?.totalBytes,
         }),
       });
+      this.forgetCli("codex");
       await claimManagedCodexUpgrade(this.context.globalStorageUri.fsPath, this.context.extensionVersion).catch((error) =>
         this.host.appendLine(`[codex] Could not save the managed update attempt: ${errorDetail(error)}`));
-      this.codexCliPath = binary;
       this.postProviderState();
       this.postLocal({ type: "codexInstallProgress", phase: "idle" });
       this.postLocal({ type: "onboarding", state: "codex-login", platform: process.platform });
@@ -4122,8 +4123,7 @@ export class GrokSidebar {
     this.postProviderState();
     try {
       if (!this.testForceMissingGrokCli) this.cliPath = undefined;
-      this.codexCliPath = undefined;
-      this.claudeCliPath = undefined;
+      this.cliLookups?.clear();
       this.museCliPath = undefined;
       this.agyCliLookup = undefined;
       // Installation discovery is always local and remains available before Connect.
@@ -4473,8 +4473,7 @@ export class GrokSidebar {
       if (e.affectsConfiguration("grok.showThinking")) {
         this.postShowThinking();
       }
-      if (e.affectsConfiguration("grok.codexCliPath")) {
-        this.codexCliPath = undefined;
+      if (e.affectsConfiguration("grok.cliPath") || e.affectsConfiguration("grok.codexCliPath")) {
         this.postProviderState();
       }
       if (e.affectsConfiguration("grok.vibeCliPath")) {
@@ -4503,7 +4502,6 @@ export class GrokSidebar {
       }
       if (e.affectsConfiguration("grok.defaultMode")) this.postProviderState();
       if (e.affectsConfiguration("grok.claudeCliPath")) {
-        this.claudeCliPath = undefined;
         this.postProviderState();
       }
       if (e.affectsConfiguration("grok.expandCommandOutputs")) {
@@ -12908,6 +12906,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       // On first use the rail may still be filling this cache. Join that
       // listing only when needed. A warm picker never waits for a refresh.
       if (allAges && authorized.some(cwd => !history?.has(projectProviderKey(cwd)))) {
+        this.historyWaits?.get(provider)?.release();
         await this.adapterHistoryRuns?.get(provider);
       }
       for (const cwd of authorized) {
@@ -14166,6 +14165,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       new Promise<void>(resolve => { setTimeout(resolve, 3_000).unref?.(); })]);
     this.projectImport?.dispose();
     this.recentHistoryStopped = true;
+    this.releaseHistoryWaits();
     clearTimeout(this.recentHistoryTimer);
     this.worktreeWindowWatcher?.close();
     this.agentBridge?.dispose();
@@ -14476,6 +14476,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         // blocked x.ai, PR #129), so a short budget separates the two without
         // needing to detect which network we are on.
         const { stdout, stderr } = await this.execProviderCli("grok", cliPath, args, { timeout: 20_000 });
+        this.forgetCli("grok");
         if (stdout?.trim()) this.host.appendLine(stdout.trim());
         if (stderr?.trim()) this.host.appendLine(stderr.trim());
       } catch (e) {
@@ -14637,6 +14638,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         ["update", "--version", GROK_STDIO_DOWNGRADE_TARGET],
         { timeout: 180_000 },
       );
+      this.forgetCli("grok");
       if (stdout?.trim()) this.host.appendLine(stdout.trim());
       if (stderr?.trim()) this.host.appendLine(stderr.trim());
       const detail = reason === "proactive"
@@ -14786,6 +14788,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       }));
       await this.runGrokUpdate(cliPath, updateArgs);
     } finally {
+      this.forgetCli("grok");
       this.providerCliUpdate = undefined;
       release();
     }
@@ -15050,6 +15053,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         release();
         return "held";
       }
+      this.forgetCli(provider);
       // Drain the OLD memo before clearing it, above. Otherwise its late
       // response could overwrite the freshly observed version/catalog.
       if (provider === "codex") this.codexVersionProbe = undefined;
@@ -15964,10 +15968,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       if (res?.sessionId) session.activeSessionId = res.sessionId;
       this.cacheProviderModels(session.provider, client.availableModels, client.currentModelId);
       if (res?.sessionId) {
-        void this.updateSessionMeta((current) => ({
-          ...current,
-          [res.sessionId]: {
-            ...(current[res.sessionId] ?? {}),
+        void this.updateSessionMeta((current) => {
+          const previous = current[res.sessionId];
+          const binding = {
             provider: session.provider,
             providerCwd: cwd,
             ...(agyHistory ? { agyProgram: agyHistory } : {}),
@@ -15975,8 +15978,13 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
             ...(posture ? { musePosture: posture } : {}),
             ...(session.provider === "deepseek" ? { deepseekHarness: session.deepseekHarness ?? "default" } : {}),
             ...this.worktreeBindingMeta(session.worktree),
-          },
-        }));
+          };
+          // A resume normally confirms the same binding. Avoid rewriting the
+          // entire catalog when every field already matches.
+          if (previous && Object.entries(binding).every(([key, value]) =>
+            previous[key as keyof typeof previous] === value)) return null;
+          return { ...current, [res.sessionId]: { ...previous, ...binding } };
+        });
       }
       this.emit(session, {
         type: "session",
@@ -16794,11 +16802,14 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         // replayed messages makes this an untouched, switchable conversation.
         if (session.provider === "deepseek") await load();
         else await this.replayLoadedHistory(session, load, resumeId);
+        // A late load must not reclaim the id now owned by a replacement.
+        if (gen !== session.gen) { client.dispose(); return undefined; }
         if (client.replayedAgyHandoff) await this.consumePromptHandoff(resumeId);
         clock.record("replay(post)", clock.elapsed(replayAt));
         if (session.provider === "deepseek" && !warmDeepSeekResume) {
           await this.restoreDeepSeekTranscript(session, client, gen, resumeId, cwd, cliPath);
         }
+        if (gen !== session.gen) { client.dispose(); return undefined; }
         session.activeSessionId = replacedUnsent ? client.sessionId : resumeId;
         // A replaced unsent continuation's metadata moved to its new id.
         if (session.provider === "codex" && gen === session.gen) await this.restoreCodexApproval(session, client, session.activeSessionId ?? resumeId);
@@ -16884,7 +16895,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           this.sessionCache.delete(id);
         }
       }
-      if (gen !== session.gen) { client.dispose(); session.client = undefined; return undefined; }
+      if (gen !== session.gen) { client.dispose(); return undefined; }
       if (agyMethod === "google" && agyHistory) this.agyGoogleAuthenticated[agyHistory] = true;
       if (session.provider === "vibe") this.setProviderNeedsLogin("vibe", false);
       if (agyMethod) {
@@ -16930,7 +16941,14 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         });
       } else {
         this.bindSubscriptionUsage(session, env);
-        void this.refreshSubscriptionUsage(session);
+        if (resumeId && session.provider === "codex") {
+          this.publishSubscriptionUsage(session);
+          this.afterChatOpen(() => {
+            if (session.gen === gen && session.client === client) {
+              void this.refreshSubscriptionUsage(session, false, false);
+            }
+          });
+        } else void this.refreshSubscriptionUsage(session);
       }
       // Session is live — unlock the composer and flush anything typed during
       // the startup window (#37).
@@ -17211,6 +17229,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (msg.type === "searchRecentSessions") {
       const request = parseRecentSessionSearch(msg);
       if (request && !tab && (origin === "remote" || this.host.canSwitchWorkspaceFolder)) {
+        this.releaseHistoryWaits();
         await this.searchRecentSessions(request, clientId);
       }
       return;
@@ -18788,6 +18807,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         const term = this.host.createTerminal("Install Muse Code");
         term.show();
         term.sendText(museInstallCommand(process.platform));
+        this.forgetCli("muse");
         break;
       }
       case "runInstallCmd": {
@@ -18803,6 +18823,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           "Install",
         ))) break;
         const term = this.host.createTerminal("Install Grok");
+        this.forgetCli("grok");
         term.show();
         // Windows ships a native CLI installed via PowerShell; the default VS Code
         // terminal there is PowerShell, so use its syntax. Everything else is POSIX.
@@ -18817,6 +18838,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       case "runGrokLogin": {
         if (msg.provider !== undefined && !isInternalProvider(msg.provider)) break;
         const provider: AcpProvider = isInternalProvider(msg.provider) ? msg.provider : "grok";
+        this.forgetCli(provider);
         if (provider === "vibe") {
           const binary = this.locateProvider(provider);
           if (!binary) {
@@ -19124,6 +19146,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       case "recheckConnection": {
         if (msg.provider !== undefined && !isInternalProvider(msg.provider)) break;
         const provider: AcpProvider = isInternalProvider(msg.provider) ? msg.provider : session.provider;
+        this.forgetCli(provider);
         const cliPath = this.locateProvider(provider);
         if (provider === "muse") this.postMuseVoiceAvailability();
         if (!cliPath) {
@@ -19241,6 +19264,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         } else {
         this.postSessionsList({ offset: msg.offset, limit: msg.limit, query: msg.query, providerCursor: msg.providerCursor });
         }
+        this.releaseHistoryWaits();
         break;
       case "listRepoSessions":
         // Preview rows for a repo WITHOUT selecting it (the projects rail).
@@ -19250,6 +19274,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         } else {
           this.sendLocalRepoSessionsPreview(msg.cwd, msg.limit);
         }
+        this.releaseHistoryWaits();
         break;
       case "toggleSessionPin":
         // Rail pin. Remote always; local when any projects rail is live
@@ -21359,7 +21384,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (stamp && Date.now() - stamp.at < 10_000 && (stamp.refused || history.cache.has(key))) return;
     this.trackAdapterHistoryRun(provider, (provider === "codex"
       ? this.refreshCodexHistory(cwd, recentOnly)
-      : this.refreshAdapterHistory(provider, cwd, recentOnly))
+      : this.refreshAdapterHistory(provider, cwd, recentOnly, true))
       .catch((error) => {
         this.host.appendLine(`[${provider}] session listing failed: ${(error as Error).message}`);
         const credential = this.createProviderBackend(provider)?.isCredentialError(error);
@@ -21373,13 +21398,15 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   private trackAdapterHistoryRun(provider: AcpProvider, run: Promise<void>): void {
     const runs = this.adapterHistoryRuns ??= new Map();
     runs.set(provider, run);
-    const started = Date.now();
+    // Measure only the listing. Time ceded to the foreground chat must not
+    // multiply into a longer pause before the next Recent refresh.
+    const timing = this.historyWaits?.get(provider) ?? { started: Date.now() };
     void run.then(() => {
       // Codex reads its whole history for one listing: 8 seconds with 1,200
       // chats. The poll rests 20 times as long as the listing took, and at
       // most 10 minutes, also after one that timed out.
       const now = Date.now();
-      (this.adapterHistoryRestUntil ??= new Map()).set(provider, now + Math.min((now - started) * 20, 600_000));
+      (this.adapterHistoryRestUntil ??= new Map()).set(provider, now + Math.min((now - timing.started) * 20, 600_000));
       if (runs.get(provider) === run) runs.delete(provider);
     });
   }
@@ -21392,7 +21419,54 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   }
 
   private async refreshCodexHistory(cwd: string, recentOnly = false): Promise<void> {
-    return this.refreshAdapterHistory("codex", cwd, recentOnly);
+    return this.refreshAdapterHistory("codex", cwd, recentOnly, true);
+  }
+
+  // A direct History, search or project request can join a scheduled listing.
+  // Release it after registering the requested folders, before the next microtask.
+  private releaseHistoryWaits(): void {
+    for (const wait of this.historyWaits?.values() ?? []) wait.release();
+  }
+
+  private foregroundOpening(): boolean {
+    const opening = (session: Session) => session.priming || session.replaying || this.sessionStartTails?.has(session);
+    if (this.focused && opening(this.focused)) return true;
+    for (const tab of this.editorChats ?? []) {
+      if (tab.panel.active && opening(tab.session)) return true;
+    }
+    // A cold open reserves its id before selecting the session and starting it.
+    for (const load of this.sessionLoadReservations?.values() ?? []) {
+      if (!load.session || load.session === this.focused) return true;
+    }
+    return false;
+  }
+
+  private waitForForegroundChat(provider: AcpProvider): Promise<void> | undefined {
+    if (!this.foregroundOpening()) return;
+    const waits = this.historyWaits ??= new Map();
+    return new Promise<void>(resolve => {
+      const deadline = Date.now() + 3_000;
+      const release = () => {
+        clearTimeout(timer);
+        wait.started = Date.now();
+        waits.delete(provider);
+        resolve();
+      };
+      // Focus can change while the old start is still blocked on the agent.
+      const check = () => {
+        if (!this.foregroundOpening() || Date.now() >= deadline) release();
+        else timer = setTimeout(check, 50);
+      };
+      let timer = setTimeout(check, 50);
+      const wait = { release, started: Date.now() };
+      waits.set(provider, wait);
+      if (this.focused?.priming || this.sessionStartTails?.has(this.focused)) {
+        // The send waiting on this same start gets the first turn.
+        void this.waitForSessionStart(this.focused).then(() => setImmediate(() => {
+          if (waits.get(provider) === wait && !this.foregroundOpening()) release();
+        }));
+      }
+    });
   }
 
   /**
@@ -21519,15 +21593,17 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    * own request (clearing a project) queues behind a running one rather than
    * reading its answer. A previous listing's failure belongs to its own caller.
    */
-  private async refreshAdapterHistory(provider: AcpProvider, cwd: string, recentOnly = false): Promise<void> {
+  private async refreshAdapterHistory(provider: AcpProvider, cwd: string, recentOnly = false, background = recentOnly): Promise<void> {
     if (this.providerCliUpdate?.provider === provider) return;
     if (!usesAdapterHistory(provider)) return;
     if (!this.adapterHistory(provider)) return;
     if (!(provider === "agy" ? this.hasProviderConsent("agy") : this.connectedProviders().includes(provider))) return;
     this.adapterHistoryFolderMap(provider).set(projectProviderKey(cwd), cwd);
     const signal = this.providerRunSignal(provider);
-    const run = (this.adapterHistoryRuns?.get(provider) ?? Promise.resolve())
-      .then(() => { if (!signal.aborted) return this.listAdapterHistory(provider, recentOnly); });
+    const previous = this.adapterHistoryRuns?.get(provider);
+    if (!background) this.historyWaits?.get(provider)?.release();
+    const run = (previous ?? (background ? this.waitForForegroundChat(provider) : undefined) ?? Promise.resolve())
+      .then(() => { if (!signal.aborted && !this.shutdown) return this.listAdapterHistory(provider, recentOnly); });
     this.trackAdapterHistoryRun(provider, run.catch(() => { /* handled by whoever awaited it */ }));
     return run;
   }
@@ -21646,6 +21722,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       const chat = this.focused;
       const borrow = provider === "codex" && this.host.canSwitchWorkspaceFolder &&
         chat?.provider === provider && !this.adapterHistoryClients?.has(provider);
+      // Past the shared wait's limit too: a second Codex process would slow the chat it lists beside.
       if (borrow && chat.priming) await this.waitForSessionStart(chat);
       if (signal.aborted || this.providerCliUpdate?.provider === provider) return;
       const client = borrow && chat.client?.cliPath === cliPath && sessionReadyForPrompt(chat)
@@ -27160,6 +27237,16 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         modeId: this.displayMode(session) } : {}) });
   }
 
+  /** A held desktop Send crosses IPC after desktopLaunchSettled. Give it a
+   * turn before synchronous catalog walks, even if the renderer is still painting. */
+  private afterChatOpen(work: () => void): void {
+    setTimeout(() => {
+      if (this.shutdown) return;
+      try { work(); }
+      catch (error) { this.host.appendLine(`[sessions] background refresh failed: ${errorDetail(error)}`); }
+    }, 100).unref?.();
+  }
+
   private postInitialState(worktreeLaunch?: WorktreeWindowLaunch): void {
     // Once per host, and a no-op on every later boot (PROJECTS_INIT_KEY).
     void this.initializeProjects();
@@ -27261,8 +27348,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     void start.then(() => {
       const matched = reopen ? this.focused.activeSessionId === reopen : this.focused === initial;
       this.settleDesktopLaunch(matched ? this.focused : undefined);
-      this.postSessionsList();
-      this.sweepEmptySessions();
+      this.afterChatOpen(() => {
+        this.postSessionsList();
+        this.sweepEmptySessions();
+      });
     }, error => {
       this.settleDesktopLaunch();
       this.host.appendLine(`[sessions] startup failed: ${errorDetail(error)}`);
@@ -29343,8 +29432,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.setMetaUnread(session.activeSessionId, true, status === "error");
     }
     this.pushDot(session);
-    // Wake lock: a turn starting or ending can change turnInFlight.
-    this.refreshKeepAwake();
+    // Let the synchronous prompt handoff run before spawning a wake helper.
+    // Recompute from the live pool, including if this turn already ended.
+    if (status === "working") setImmediate(() => this.refreshKeepAwake());
+    else this.refreshKeepAwake();
     if (status === "done" || status === "error") this.refreshSessionOrderAfterTurn(session);
   }
 
@@ -29904,10 +29995,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     this.emit(session, subscriptionUsageMessage(session));
   }
 
-  private async refreshSubscriptionUsage(session: Session, pulled = false): Promise<void> {
+  private async refreshSubscriptionUsage(session: Session, pulled = false, publishCached = true): Promise<void> {
     const binding = session.subscriptionUsage;
     const client = session.client;
-    this.publishSubscriptionUsage(session);
+    if (publishCached) this.publishSubscriptionUsage(session);
     if (!binding) return;
     if ((session.provider === "agy" || session.provider === "vibe") && client?.sessionId) {
       await binding.refresh(() => client.getSubscriptionUsage());
@@ -30729,7 +30820,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // Opening a conversation is the other moment the user is looking straight at
     // this repo's history — and the moment the session they just left became
     // abandonable. Only on success: a load that threw has told us nothing.
-    this.sweepEmptySessions(this.sessionCwd(this.focused));
+    const openedCwd = this.sessionCwd(this.focused);
+    this.afterChatOpen(() => this.sweepEmptySessions(openedCwd));
     // The history list follows the conversation the LOCAL user just opened.
     // With a rail in VS Code you can open one from another project, and leaving
     // the list on the old project meant reading a conversation from B while the

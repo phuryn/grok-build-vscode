@@ -1,5 +1,18 @@
 # Changelog
 
+## 5.6.7 — 2026-12-31
+
+### Changed
+
+- AFK Pilot spends less time looking for installed agents when you start the app or open a chat.
+- Your chat gets a head start on background history updates. You can still open History, search or expand a project right away.
+- When a chat reopens or wakes up after sitting idle, cleanup and usage checks can wait while your first message goes out.
+- Claude chats without subagents skip the extra work of loading subagent history.
+
+### Fixed
+
+- If you switch chats while one is loading, finishing the earlier load no longer switches you back.
+
 ## 5.6.6 — 2026-12-31
 
 **Less CPU while an answer streams.**
