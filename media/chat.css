@@ -2985,7 +2985,8 @@ body.thinking-hidden .msg.thinking { display: none; }
 /* The orbit icon slowly spins to reinforce "working". */
 .grokking-icon svg {
   transform-origin: center;
-  animation: grokking-orbit 3.5s linear infinite;
+  /* In steps: a smooth turn repaints on every screen refresh. */
+  animation: grokking-orbit 3.5s steps(42) infinite;
 }
 @keyframes grokking-orbit { to { transform: rotate(-360deg); } }
 @media (prefers-reduced-motion: reduce) {

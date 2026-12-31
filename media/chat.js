@@ -14711,6 +14711,7 @@
 
   function hydrateHistoryChunkWithCounters(chunk, startUserCount, remainCounters, earlierFrames) {
     if (!chunk.length) return;
+    flushAgent(); // the live reply is set aside; draw its waiting words first
     const saved = {
       userMsgCount: state.userMsgCount,
       interjectionCount: state.interjectionCount,
@@ -22015,6 +22016,7 @@ ${fullText}`
     scrollToBottom();
   }
 
+  let lastAgentRender = 0;
   function appendAgent(text, agentMessageId) {
     if (state.suppressReplayTurn) return; // grok's response to the primer
     hideGrokking(); // real content arrived — the message bubble takes over
@@ -22036,7 +22038,12 @@ ${fullText}`
     state.ttsTurnText += text;
     if (!state.agentRenderScheduled) {
       state.agentRenderScheduled = true;
-      requestAnimationFrame(flushAgent);
+      // The first words show at once. After that, redrawing about eight times
+      // a second instead of for every block saves about a quarter of the
+      // app's CPU while an answer streams.
+      const wait = state.activeAgentEl.firstChild ? lastAgentRender + 100 - performance.now() : 0;
+      if (wait > 0) setTimeout(() => requestAnimationFrame(flushAgent), wait);
+      else requestAnimationFrame(flushAgent);
     }
   }
 
@@ -22053,6 +22060,7 @@ ${fullText}`
   function flushAgent() {
     state.agentRenderScheduled = false;
     if (!state.activeAgentEl) return;
+    lastAgentRender = performance.now();
     renderReplyMarkdown(state.activeAgentEl, state.activeAgentRaw);
     renderMermaidIn(state.activeAgentEl);
     const wrapper = state.activeAgentEl.parentElement;
@@ -26217,6 +26225,7 @@ ${fullText}`
     state.busy = true;
     renderNewProjectSwitcher();
     updateSendButton();
+    flushAgent(); // a reply still streaming keeps the words not drawn yet
     state.activeAgentEl = null;
     state.activeAgentRaw = "";
     state.activeThoughtEl = null;

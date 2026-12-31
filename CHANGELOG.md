@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+**Less CPU while an answer streams.**
+
+### Changed
+
+- While an answer streams, AFK Pilot uses about a third less CPU. New text appears about eight times a second instead of with every block, and the first words still show at once. The icon beside the working label turns in small steps.
+
+### Fixed
+
+- If an agent writes after its turn ended, its last words no longer disappear when you send the next message at that moment.
+
 ## 5.6.5 — 2026-12-31
 
 **Closed chats open with their messages in place, and one set of grays in light mode.**

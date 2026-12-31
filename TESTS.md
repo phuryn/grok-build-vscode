@@ -924,6 +924,9 @@ The operator runs `npm run smoke:acp -- --provider=<claude|muse> --scenario=<sto
   during sign-out. The phone must ask to reopen before changing agents,
   forking or editing, even if the chat was too large to keep.
   `provider-continuation` checks that an empty handover writes no file.
+- `stream-paint` checks that a reply's first words show at once, later ones are
+  drawn together, and the last ones stay when the answer ends, a tool starts or
+  the reader sends the next message.
 - `send-during-open` checks that Enter sends once after a successful load
   and that a failed open keeps both drafts through a switch away and back
   on desktop. It also checks a preview of a chat already clicked away from, the
