@@ -3,12 +3,14 @@ import { bootWebview, dispatch } from "./webview-harness";
 
 function stream() {
   const h = bootWebview();
+  // A still clock keeps the order of the waits the same on a busy machine.
+  Object.defineProperty(h.window.performance, "now", { value: () => 1000, configurable: true });
   const frame = (msg: { type: string; [key: string]: unknown }) => dispatch(h.window, msg);
   frame({ type: "session", sessionId: "s1", provider: "claude", models: [] });
   frame({ type: "userMessage", text: "hi", chips: [] });
   frame({ type: "agentStart" });
   return { ...h, frame,
-    chunk: (text: string) => frame({ type: "messageChunk", text }),
+    chunk: (text: string, agentMessageId?: string) => frame({ type: "messageChunk", text, agentMessageId }),
     shown: () => [...h.doc.querySelectorAll(".msg.agent .body")].map(el => el.textContent!.trim()),
     wait: (ms: number) => new Promise(resolve => setTimeout(resolve, ms)) };
 }
@@ -59,5 +61,22 @@ it("keeps a late reply's last words when the reader sends the next message", asy
     expect(h.posted).toContainEqual(expect.objectContaining({ type: "send", text: "next" }));
     await h.wait(200);
     expect(h.shown()[0]).toBe("one two");
+  } finally { await h.window.happyDOM.close(); }
+});
+
+it("does not let a waiting redraw draw the next reply early", async () => {
+  const h = stream();
+  try {
+    h.chunk("one", "a");
+    await h.wait(30);
+    h.chunk(" two", "a");
+    h.chunk("three", "b");
+    await h.wait(60);
+    expect(h.shown()).toEqual(["one two", "three"]);
+    h.chunk(" four", "b");
+    await h.wait(70);
+    expect(h.shown()[1]).toBe("three");
+    await h.wait(100);
+    expect(h.shown()[1]).toBe("three four");
   } finally { await h.window.happyDOM.close(); }
 });

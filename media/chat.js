@@ -22017,6 +22017,14 @@ ${fullText}`
   }
 
   let lastAgentRender = 0;
+  let agentRenderTimer = 0;
+  let agentRenderFrame = 0;
+  // One redraw waits at a time: an earlier one must not draw the next reply.
+  function cancelAgentRender() {
+    clearTimeout(agentRenderTimer);
+    cancelAnimationFrame(agentRenderFrame);
+    state.agentRenderScheduled = false;
+  }
   function appendAgent(text, agentMessageId) {
     if (state.suppressReplayTurn) return; // grok's response to the primer
     hideGrokking(); // real content arrived — the message bubble takes over
@@ -22042,8 +22050,9 @@ ${fullText}`
       // a second instead of for every block saves about a quarter of the
       // app's CPU while an answer streams.
       const wait = state.activeAgentEl.firstChild ? lastAgentRender + 100 - performance.now() : 0;
-      if (wait > 0) setTimeout(() => requestAnimationFrame(flushAgent), wait);
-      else requestAnimationFrame(flushAgent);
+      const draw = () => { agentRenderFrame = requestAnimationFrame(flushAgent); };
+      if (wait > 0) agentRenderTimer = setTimeout(draw, wait);
+      else draw();
     }
   }
 
@@ -22058,7 +22067,7 @@ ${fullText}`
   }
 
   function flushAgent() {
-    state.agentRenderScheduled = false;
+    cancelAgentRender();
     if (!state.activeAgentEl) return;
     lastAgentRender = performance.now();
     renderReplyMarkdown(state.activeAgentEl, state.activeAgentRaw);
@@ -30802,10 +30811,7 @@ ${fullText}`
         state.activeThoughtEl = null;
         state.activeThoughtHdrEl = null;
         state.thoughtStartTime = null;
-        // Also clear the rAF-scheduled flag so the next messageChunk arms its
-        // own rAF instead of relying on the stale one that might fire on a
-        // detached element.
-        state.agentRenderScheduled = false;
+        cancelAgentRender();
         break;
       }
       case "agentError":

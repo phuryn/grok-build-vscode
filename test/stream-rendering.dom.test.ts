@@ -11,7 +11,8 @@ function stream() {
   const { window, doc } = view = bootWebview();
   const send = async (text: string) => {
     dispatch(window, { type: "messageChunk", text });
-    await new Promise<void>(resolve => window.requestAnimationFrame(() => resolve()));
+    // Later text is drawn on the frame after at most 100 ms.
+    await new Promise<void>(resolve => window.setTimeout(() => window.requestAnimationFrame(() => resolve()), 100));
     return doc.querySelector(".msg.agent .body")!;
   };
   return { send, doc, window };

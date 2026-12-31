@@ -62,7 +62,7 @@ describe("syntax in replies", () => {
     const highlighter = (window as any).GrokSyntaxHighlight;
     const highlight = vi.spyOn(highlighter, "highlightCode");
     const send = (text: string) => dispatch(window, { type: "messageChunk", text });
-    const paint = () => new Promise<void>(resolve => window.requestAnimationFrame(() => resolve()));
+    const paint = () => new Promise<void>(resolve => window.setTimeout(() => window.requestAnimationFrame(() => resolve()), 100));
     send("```ts\n" + "const n = 1;\n".repeat(512));
     await paint();
     expect(highlight).not.toHaveBeenCalled();
