@@ -2658,6 +2658,41 @@ describe("rail transition (optimistic highlight)", () => {
     expect(welcomeStatus(doc)).toBe("Loading conversation");
   });
 
+  it("opens a chat on a phone without the keyboard, the start screen or a changing status line", () => {
+    const { doc, window } = boot("/work/alpha");
+    const real = window.matchMedia.bind(window);
+    (window as any).matchMedia = (query: string) => /hover: none/.test(query)
+      ? { matches: true, addEventListener() {}, removeEventListener() {} } : real(query);
+    dispatch(window, {
+      ...sessionsFrame([row("a1", "/work/alpha", "alpha one", 9), row("a2", "/work/alpha", "alpha two", 8)]),
+      activeId: "a1",
+    });
+    dispatch(window, { type: "sessionName", sessionId: "a1", name: "alpha one", cwd: "/work/alpha" });
+    dispatch(window, { type: "userMessage", text: "old transcript" });
+    const input = doc.getElementById("input")!;
+    input.blur();
+    const section = doc.querySelectorAll(".rail-repo")[repoNames(doc).indexOf("alpha")];
+    click(window, section.querySelectorAll(".rail-session")[1] as HTMLElement);
+    expect(doc.body.classList.contains("chat-opening")).toBe(true);
+
+    dispatch(window, { type: "clearMessages", resumeId: "a2" });
+    const strip = () => doc.getElementById("startup-strip")!;
+    for (const stage of ["starting", "opening", "loading"]) {
+      dispatch(window, { type: "startupStatus", stage, provider: "grok", elapsedMs: 0 });
+      expect(strip().hidden).toBe(true);
+    }
+    dispatch(window, { type: "startupStatus", stage: "loading", provider: "grok", elapsedMs: 3500 });
+    expect(strip().hidden).toBe(false);
+    dispatch(window, { type: "sessionName", sessionId: "a2", name: "alpha two", cwd: "/work/alpha", hasHistory: true });
+    expect(doc.activeElement).not.toBe(input);
+    dispatch(window, { type: "setBusy", value: false });
+    expect(doc.body.classList.contains("chat-opening")).toBe(false);
+
+    // A new chat still takes the cursor.
+    dispatch(window, { type: "sessionName", sessionId: "a3", name: "New session", cwd: "/work/alpha", newChat: true });
+    expect(doc.activeElement).toBe(input);
+  });
+
   it("switches the header and hides the old transcript before any host reply", () => {
     const { doc, window } = boot("/work/alpha");
     dispatch(window, {

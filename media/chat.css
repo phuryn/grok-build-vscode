@@ -1997,6 +1997,10 @@ body.thinking-hidden .msg.thinking.find-reveal { display: block; }
    clearWelcome()'s `hidden` attribute needs this companion rule ÔÇö without it
    the logo/byline block never actually disappears once chat content lands. */
 .welcome[hidden] { display: none; }
+/* Opening an existing chat: its messages come next, so no start screen between. */
+.chat-opening .welcome > :is(.welcome-mark, h2, .welcome-byline) { visibility: hidden; }
+/* .msg sets its own display, which beats the hidden attribute. */
+#messages > [data-pending-open-hide] { display: none; }
 .welcome:has(.chat-setup-purpose[hidden]) > :is(.welcome-mark, h2) { display: none; }
 @media (max-width: 600px) {
   .welcome:has(> .chat-setup) { padding-block-start: var(--pad); }

@@ -9797,8 +9797,17 @@
    * Navigation is deliberately NOT locked — supersession is the concurrency
    * model.
    */
+  /** An existing chat the person just opened, until it is ready: no start
+   *  screen flashes in between, and the status line waits until it takes long. */
+  let openingChat = null;
+  function setOpeningChat(id) {
+    openingChat = id || null;
+    document.body.classList.toggle("chat-opening", !!openingChat);
+  }
+
   function startRailTransition(fields) {
     if (editorChat) return; // The host binding commits editor navigation.
+    setOpeningChat(fields.kind === "resume" ? fields.sessionId : null);
     if (launchSend) {
       composerSessionId ||= launchDraftKey();
       finishLaunchSend(null);
@@ -9938,6 +9947,7 @@
     releaseNewComposerHold();
     const t = state.railTransition || pendingNewOpen;
     if (!t) return;
+    setOpeningChat(null);
     if (t.fromProjectSheet) {
       // A refused open before the host's clear leaves the old conversation
       // bound. A watchdog alone cannot establish that fact.
@@ -11019,7 +11029,7 @@
   function projectEntryContext() {
     const named = state.sessionName;
     const newChat = named?.sessionId === state.activeSessionId && named?.newChat === true && !named.hasHistory;
-    if (!touchRailLayout() || editorChat || visibleUserBubbleCount() > 0 || (!newChat && whereBtn.hidden)) return null;
+    if (openingChat || !touchRailLayout() || editorChat || visibleUserBubbleCount() > 0 || (!newChat && whereBtn.hidden)) return null;
     const cwd = named?.repoCwd || named?.cwd || state.activeRepoCwd || state.selectedRepoCwd;
     const repo = openConversationProject() || state.repos.find(r => sameCwd(r.cwd, cwd));
     if (!repo) return null;
@@ -14383,8 +14393,10 @@
     // the user is typing in the editor, and focusing then would yank keyboard
     // focus across panels. The same argument keeps a resync from focusing —
     // that path never reaches here because the chrome reset is held.
+    // On a phone this opens the keyboard, and someone opening a chat came to read.
+    if (openingChat && remoteUsesTouchComposer()) return;
     if (!projectSheet && !(state.railTransition || pendingNewOpen)?.fromProjectSheet &&
-        (typeof document.hasFocus !== "function" || document.hasFocus())) input.focus();
+        (typeof document.hasFocus !== "function" || document.hasFocus())) input.focus({ preventScroll: true });
   }
 
   function takeDesktopLaunchComposerFocus() {
@@ -25579,8 +25591,9 @@ ${fullText}`
       strip.querySelector("button").onclick = () => vscode.postMessage({ type: "showLogs" });
     }
     const link = hostWait.snapshot();
-    strip.hidden = !!(link && (!link.reachable || !link.restored));
     const seconds = Math.floor(Math.max(0, Date.now() - startup.startedAt) / 1000);
+    strip.hidden = !!(link && (!link.reachable || !link.restored))
+      || !!openingChat && seconds < 3 && startup.stage !== "updating" && !localOpening?.send;
     // A CLI update routinely takes minutes; only a stalled start is "slow".
     // DeepSeek's harness can take more than 20 seconds to boot.
     const slowAfter = startup.provider === "deepseek" ? 45 : 20;
@@ -29724,7 +29737,10 @@ ${fullText}`
         }
         pendingSessionChromeReset = false;
         // A new chat shows its model from the start, not after another tap.
-        if (next.newChat === true && !next.hasHistory && (!sameId || openingNew)) engageCompactComposer();
+        if (next.newChat === true && !next.hasHistory && (!sameId || openingNew)) {
+          setOpeningChat(null);
+          engageCompactComposer();
+        }
         if (prev && !sameId) {
           focusComposerIfAllowed();
           if (restoreScroll.kind === "none") {
@@ -31079,6 +31095,7 @@ ${fullText}`
         // CLI work.
         if (!msg.value) { state.startupStatus = null; renderStartupStatus(); syncProviderVoice(); }
         state.busy = !!msg.value;
+        if (!state.busy && !state.replaying) setOpeningChat(null);
         if (!state.busy) settleNewComposerHold();
         if (!contextPopover.hidden) renderContextPopover();
         // An @ typed while the chat was opening went unanswered: ask again.

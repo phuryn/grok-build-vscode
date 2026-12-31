@@ -5,6 +5,8 @@
 ### Fixed
 
 - On a phone, a new chat shows its model and mode in the message box right away. Before, you had to tap the box first.
+- Opening a chat no longer flickers. The previous chat's messages go away at once, no start screen or changing status line appears in between, and on a phone the keyboard stays closed.
+- A message sent to Grok while it was working no longer shows Grok's own instructions around your text after you reopen the chat.
 - In the phone's Project sheet, projects keep their places while the sheet is open.
 - After installing Codex from AFK Pilot, changing `grok.codexCliPath` takes effect right away.
 
