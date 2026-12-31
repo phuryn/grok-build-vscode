@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 5.6.5 — 2026-12-31
 
 **Closed chats open with their messages in place, and one set of grays in light mode.**
 
