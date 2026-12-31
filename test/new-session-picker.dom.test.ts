@@ -449,6 +449,18 @@ describe("Phone Project sheet", () => {
     expect(controls(h)).toEqual([]);
   });
 
+  it("keeps the rows where they were when the projects' activity changes while the sheet is open", () => {
+    const h = withActivity(6);
+    click(h.window, phoneEntry(h));
+    const before = sheetLabels(h);
+    dispatch(h.window, { type: "repoSessions", cwd: extra.cwd, dots: {}, entries: [{ id: "newest", cwd: extra.cwd, updatedAt: 900 }] });
+    dispatch(h.window, { type: "repos", entries: entries.map(repo => ({ ...repo })), selectedCwd: beta.cwd, activeCwd: beta.cwd });
+    expect(sheetLabels(h)).toEqual(before);
+    (h.window as any).afkpilotLayers.dismissTop();
+    click(h.window, phoneEntry(h));
+    expect(sheetLabels(h)[1]).toBe("Extra");
+  });
+
   it("names the groups in order and keeps Where in place with its descriptions and pressed state", () => {
     const h = boot({ caps: { newSessionInProject: true } });
     freshProject(h);

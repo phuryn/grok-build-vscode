@@ -50,6 +50,21 @@ describe("compact composer disclosure", () => {
     expect(h.open()).toBe(false);
   });
 
+  it("shows a new chat's model without a tap, and stays closed once the person closes it", () => {
+    const h = setup();
+    const named = (sessionId: string, extra = {}) => h.post("sessionName", { sessionId, name: "New session", cwd: "/repo", ...extra });
+    named("s1", { hasHistory: true });
+    expect(h.open()).toBe(false);
+    named("s2", { newChat: true });
+    expect(h.open()).toBe(true);
+    h.tap("#messages");
+    expect(h.open()).toBe(false);
+    named("s2", { newChat: true });
+    expect(h.open()).toBe(false);
+    named("s3", { hasHistory: true });
+    expect(h.open()).toBe(false);
+  });
+
   it.each(["keydown", "beforeinput", "paste"])("opens on %s without a prior tap", type => {
     const h = setup();
     h.input.focus();

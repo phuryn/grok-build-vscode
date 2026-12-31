@@ -4475,6 +4475,7 @@ export class GrokSidebar {
       if (e.affectsConfiguration("grok.showThinking")) {
         this.postShowThinking();
       }
+      if (e.affectsConfiguration("grok.codexCliPath")) this.codexInstalled = undefined;
       if (e.affectsConfiguration("grok.cliPath") || e.affectsConfiguration("grok.codexCliPath")) {
         this.postProviderState();
       }

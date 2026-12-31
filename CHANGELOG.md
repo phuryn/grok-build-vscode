@@ -1,5 +1,13 @@
 # Changelog
 
+## 5.6.8 — unreleased
+
+### Fixed
+
+- On a phone, a new chat shows its model and mode in the message box right away. Before, you had to tap the box first.
+- In the phone's Project sheet, projects keep their places while the sheet is open.
+- After installing Codex from AFK Pilot, changing `grok.codexCliPath` takes effect right away.
+
 ## 5.6.7 — 2026-12-31
 
 **Your chat opens before the background work, and a phone switches project in one tap.**

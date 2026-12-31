@@ -11229,6 +11229,8 @@
       sheet._refresh = current => { if (!current.canSwitch) rootPage(current); };
     }
 
+    // Rows keep the order they opened in, so none moves under a finger.
+    let rowOrder = null;
     function rootPage({ repo, canSwitch, where }, focusKey) {
       const content = document.createElement("div");
       const whereRows = [];
@@ -11240,6 +11242,10 @@
         const hasMore = state.repos.length > 5;
         const available = others.filter(other => other.available);
         sortProjectsByActivity(available);
+        if (rowOrder) {
+          const place = other => (rowOrder.indexOf(cwdKey(other.cwd)) + 1) || Infinity;
+          available.sort((a, b) => place(a) === place(b) ? 0 : place(a) - place(b));
+        } else rowOrder = available.map(other => cwdKey(other.cwd));
         const choices = hasMore ? available.slice(0, 3) : available.concat(others.filter(other => !other.available));
         for (const other of [repo, ...choices]) {
           const row = projectChoiceRow(other.label || cwdLeaf(other.cwd), repoMarkHTML(other), other === repo, () => pickProject(other));
@@ -29670,6 +29676,7 @@ ${fullText}`
           newComposerHold.identity.ignoredSessionId = msg.sessionId;
         }
         const prev = state.sessionName;
+        const openingNew = !!(pendingNewOpen || newComposerHold);
         const next = {
           sessionId: msg.sessionId,
           name: String(msg.name || "New session"),
@@ -29716,6 +29723,8 @@ ${fullText}`
           renderSessionHead();
         }
         pendingSessionChromeReset = false;
+        // A new chat shows its model from the start, not after another tap.
+        if (next.newChat === true && !next.hasHistory && (!sameId || openingNew)) engageCompactComposer();
         if (prev && !sameId) {
           focusComposerIfAllowed();
           if (restoreScroll.kind === "none") {
