@@ -1,12 +1,12 @@
 # Changelog
 
-## Unreleased
+## 5.6.6 — 2026-12-31
 
 **Less CPU while an answer streams.**
 
 ### Changed
 
-- While an answer streams, AFK Pilot uses about a third less CPU. New text appears about eight times a second instead of with every block, and the first words still show at once. The icon beside the working label turns in small steps.
+- While an answer streams, AFK Pilot uses about 40% less CPU in our test. New text appears about eight times a second instead of with every block, and the first words still show at once. The icon beside the working label turns in small steps.
 
 ### Fixed
 

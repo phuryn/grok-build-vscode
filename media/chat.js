@@ -22047,8 +22047,8 @@ ${fullText}`
     if (!state.agentRenderScheduled) {
       state.agentRenderScheduled = true;
       // The first words show at once. After that, redrawing about eight times
-      // a second instead of for every block saves about a quarter of the
-      // app's CPU while an answer streams.
+      // a second instead of for every block saves much of the app's
+      // CPU while an answer streams.
       const wait = state.activeAgentEl.firstChild ? lastAgentRender + 100 - performance.now() : 0;
       const draw = () => { agentRenderFrame = requestAnimationFrame(flushAgent); };
       if (wait > 0) agentRenderTimer = setTimeout(draw, wait);

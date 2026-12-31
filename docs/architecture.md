@@ -1867,8 +1867,10 @@ the steady-state fix.
   (grok 0.2.101+). The `model_changed` notification confirms the effective effort; a deferred effort choice for the previous model is retired when the model change itself lands (the client's `modelChanged` event). A combined model and effort choice applies only to its intended live model. Only idle changes can fall back to the
   Summarize/Restart flow on older CLIs or when resetting to the model default.
 - **Streaming is rAF-coalesced.** Message and thought chunks buffer into a raw
-  string and re-render at most once per animation frame — long responses stay
-  smooth under fast chunk rates.
+  string and re-render at most once per animation frame. A reply's first words
+  show at once; after that it redraws at most about every 100 ms, which saves
+  CPU. `flushAgent` draws waiting words at once when the reply ends or anything
+  else starts, and cancels the waiting redraw.
 - **`available_commands_update` drives slash autocomplete.** No hardcoded command
   list; the CLI tells the extension what's available, so plugin/skill installs
   surface immediately.
