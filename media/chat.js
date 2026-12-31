@@ -28889,7 +28889,9 @@ ${fullText}`
         // A phone reconnects after the vendor's page, and the "done" for its
         // sign-in may have gone to the connection it left. The account list is
         // sent again, so a connected account finishes the dialog the same way.
+        // Not while the dialog asks for a pasted code: that step is still ahead.
         else if (connectWizard && !connectWizard.settled
+          && !(state.deviceLoginByProvider[connectWizard.provider] || connectWizard.lastDevice)?.needsCode
           && state.providers.some(p => p.id === connectWizard.provider && p.connected && p.needsLogin !== true)) {
           delete state.deviceLoginByProvider[connectWizard.provider];
           syncConnectWizard(connectWizard.provider, { status: "done" });

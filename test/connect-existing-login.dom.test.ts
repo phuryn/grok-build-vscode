@@ -91,6 +91,15 @@ describe("a phone sign-in that finished while the phone was away", () => {
     await vi.waitFor(() => expect(dialog(h)).toBeNull(), { timeout: 4000 });
   });
 
+  it("never closes over a code the person still has to paste", () => {
+    const h = phone();
+    dispatch(h.window, { type: "onboarding", state: "claude-login", provider: "claude",
+      device: { status: "waiting", url: "https://example.com/device", needsCode: true } });
+    expect(dialog(h)!.querySelector('[data-act="submitDeviceLoginCode"]')).not.toBeNull();
+    connected(h, "claude", false);
+    expect(dialog(h)!.querySelector('[data-act="submitDeviceLoginCode"]')).not.toBeNull();
+  });
+
   it("stays open while the account still needs signing in, or another one connected", () => {
     const h = phone();
     waiting(h, "grok");

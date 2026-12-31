@@ -37,7 +37,8 @@ describe("sign-in browser ownership", () => {
     const sidebar = Object.create(GrokSidebar.prototype) as any;
     sidebar.providerConnectionState = { [provider]: true };
     sidebar.host = { appendLine: vi.fn(), openExternal: vi.fn(async () => true) };
-    sidebar.remoteClients = { tabToken: () => "tab" };
+    let live = "phone";
+    sidebar.remoteClients = { tabToken: () => "tab", clientForTabToken: () => live };
     sidebar.deviceLogins = new Map();
     sidebar.deviceLoginPreflightShown = new Set([provider]);
     sidebar.beginDeviceLoginWork = vi.fn(() => 1);
@@ -50,5 +51,12 @@ describe("sign-in browser ownership", () => {
     const send = remote ? sidebar.sendRemoteClient : sidebar.post;
     const frame = send.mock.calls.at(-1)[remote ? 1 : 0];
     expect(frame.device).toMatchObject({ status: "waiting", url: "https://example.com/device", code: "ABCD-EFGH" });
+    if (!remote) return;
+    // Back from the vendor's page on a new connection: the outcome follows the tab.
+    live = "phone-again";
+    sidebar.endDeviceLoginWork = vi.fn();
+    callbacks.onDone({ ok: false, failure: "expired", output: "" });
+    expect(sidebar.sendRemoteClient).toHaveBeenLastCalledWith("phone-again",
+      expect.objectContaining({ provider, device: expect.objectContaining({ status: "failed" }) }));
   });
 });

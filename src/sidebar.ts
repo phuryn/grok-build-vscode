@@ -3202,7 +3202,11 @@ export class GrokSidebar {
         if ((provider === "agy" || provider === "vibe") && isCloud) {
           this.postLocal(message);
           this.broadcastRemoteDevice(message);
-        } else if (entry.clientId) this.sendRemoteClient(entry.clientId, message);
+        } else if (entry.clientId) {
+          // A phone back from the vendor's page has a new connection.
+          const live = entry.tabToken ? this.remoteClients.clientForTabToken(entry.tabToken) : undefined;
+          this.sendRemoteClient(live ?? entry.clientId, message);
+        }
         // `post` also reaches every linked page, and this link signs a computer in.
         else if (provider === "vibe") this.postLocal(message);
         else this.post(message);

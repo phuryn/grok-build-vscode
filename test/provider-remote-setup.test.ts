@@ -181,7 +181,7 @@ describe("Vibe account lifecycle", () => {
     vi.stubEnv(CLOUD_ENVIRONMENT_ENV, "");
     const { s } = host();
     s.providerRunSignal = () => new AbortController().signal;
-    s.host.openExternal = vi.fn(); s.remoteClients.tabToken = () => "same-tab";
+    s.host.openExternal = vi.fn(); s.remoteClients.tabToken = () => "same-tab"; s.remoteClients.clientForTabToken = () => clientId;
     s.deviceLoginPreflightShown = new Set(); s.deviceLogins = new Map(); s.providerLoginAttempts = new Map();
     s.beginDeviceLoginWork = vi.fn(); s.endDeviceLoginWork = vi.fn();
     s.sendRemoteClient = vi.fn(); s.broadcastRemoteDevice = vi.fn(); s.sendRemoteSession = vi.fn(); s.switchRepo = vi.fn();
