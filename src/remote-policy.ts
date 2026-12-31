@@ -21,7 +21,7 @@ export const REMOTE_HISTORY_USER_LIMIT = 10;
 /** Keep reconnect history comfortably below the relay's 36 MiB WS ceiling. */
 export const REMOTE_HISTORY_BYTE_LIMIT = 8 * 1024 * 1024;
 /** A preview travels beside the real history, so it gets a smaller share. */
-const REMOTE_PREVIEW_MAX_CHARS = 4 * 1024 * 1024;
+const REMOTE_PREVIEW_BYTE_LIMIT = 4 * 1024 * 1024;
 
 type CounterPositioned = {
   afterUserMessage?: number;
@@ -1850,7 +1850,7 @@ export function transformHostMsgForRemote(msg: HostMsg, deps: MediaInlineDeps): 
     const { sessionId, messages } = msg.preview;
     const batch = transformHostMsgForRemote(bracketRemoteSnapshot(messages, false, sessionId)[1], deps);
     // The page bounds one restore as a whole, and the real history follows.
-    return batch?.type === "historyBatch" && JSON.stringify(batch).length <= REMOTE_PREVIEW_MAX_CHARS ? { type: "clearMessages", preview: {
+    return batch?.type === "historyBatch" && historyBatchBytes(batch.messages, 0) <= REMOTE_PREVIEW_BYTE_LIMIT ? { type: "clearMessages", preview: {
       sessionId, messages: batch.messages, droppedUserBubbles: (msg.preview.droppedUserBubbles ?? 0) + (batch.droppedUserBubbles ?? 0),
     } } : { type: "clearMessages", resumeId: sessionId };
   }

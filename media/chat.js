@@ -26204,7 +26204,9 @@ ${fullText}`
 
   function sendComposerText(text, visibleChips, requestedChips, launch) {
     // A linked chat with history cannot be replaced in place by a picker.
-    const firstPrompt = IS_REMOTE && !state.sessionName?.hasHistory && transcriptHasNoTurns(true);
+    // A chat the host reopened by name has history even if none of it is here.
+    const firstPrompt = IS_REMOTE && !state.sessionName?.hasHistory && transcriptHasNoTurns(true) &&
+      (!state.namedResumeId || state.namedResumeId !== state.activeSessionId);
     // An empty chat can change id with the first model pick. Only a host
     // that binds drafts can distinguish its first Send from the previous chat.
     const localId = !IS_REMOTE && state.hostCaps?.composerDraftSessionBound && !composerNewDraftKey && boundComposerSessionId();
@@ -31122,6 +31124,7 @@ ${fullText}`
         // sessionName. Keep renderedSessionId for the agent's real handshake.
         const resumeId = msg.preview?.sessionId || msg.resumeId;
         const opening = state.railTransition || pendingNewOpen;
+        state.namedResumeId = resumeId;
         // The person may have clicked another chat since. Its header and draft
         // are up already, so this one's messages must not appear under them.
         if (!resumeId || (opening && opening.sessionId !== resumeId)) break;
@@ -31129,7 +31132,9 @@ ${fullText}`
         state.activeSessionId = resumeId;
         // A dropped link or a reload must come back to the chat on screen. The
         // list that normally records it arrives only after the agent started.
-        if (opening) saveRememberedRemoteSession({ id: resumeId, repoCwd: opening.repoCwd || "", cwd: opening.sessionCwd || opening.repoCwd || "" });
+        // A worktree's folder is not a project the host could select.
+        if (opening) saveRememberedRemoteSession({ id: resumeId, cwd: opening.sessionCwd || opening.repoCwd || "",
+          repoCwd: state.repos.find(r => sameCwd(r.cwd, opening.repoCwd))?.cwd || state.selectedRepoCwd || opening.repoCwd || "" });
         if (msg.preview) showIdlePreview(msg.preview);
         break;
       case "onboarding":

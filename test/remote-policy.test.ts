@@ -42,10 +42,11 @@ const { countHistoryReplayCounters } = require("../media/webview-helpers.js") as
 const sorted = (a: readonly string[]) => [...a].sort();
 
 it("sends a small idle preview, and names the chat without one that is too large", () => {
-  const preview = (size: number): HostMsg => ({ type: "clearMessages",
-    preview: { sessionId: "chat", messages: [{ type: "userMessage", text: "x".repeat(size) }] } });
+  const preview = (size: number, letter = "x"): HostMsg => ({ type: "clearMessages",
+    preview: { sessionId: "chat", messages: [{ type: "userMessage", text: letter.repeat(size) }] } });
   expect(transformHostMsgForRemote(preview(10), {} as MediaInlineDeps)).toMatchObject({ preview: { sessionId: "chat" } });
   expect(transformHostMsgForRemote(preview(5 * 1024 * 1024), {} as MediaInlineDeps)).toEqual({ type: "clearMessages", resumeId: "chat" });
+  expect(transformHostMsgForRemote(preview(2 * 1024 * 1024, "漢"), {} as MediaInlineDeps)).toEqual({ type: "clearMessages", resumeId: "chat" });
 });
 
 describe("remote-policy classification tables", () => {

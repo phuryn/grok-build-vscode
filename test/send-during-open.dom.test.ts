@@ -1058,6 +1058,25 @@ it("comes back to the chat on screen when the link drops during its preview", as
   } finally { await h.window.happyDOM.close(); }
 });
 
+it("returns a worktree chat to its project, and can send again after its agent failed to start", async () => {
+  const h = bootChat({ remote: true });
+  const remembered = () => JSON.parse(h.window.sessionStorage.getItem(
+    Object.keys(h.window.sessionStorage).find(key => key.startsWith("grok.remote.tabSession:"))!)!);
+  try {
+    h.list("a", [conversation("a", alpha.cwd), conversation("wt", "/work/trees/wt")]);
+    click(h.window, h.doc.getElementById("history-btn")!);
+    click(h.window, [...h.doc.querySelectorAll("#history-popover .history-row")].find(row => /wt/i.test(row.textContent!))!);
+    h.frame({ type: "clearMessages", resumeId: "wt" });
+    expect(remembered()).toEqual({ id: "wt", cwd: "/work/trees/wt", repoCwd: alpha.cwd });
+    h.frame({ type: "setBusy", value: false });
+    h.frame({ type: "error", text: "Start failed", sessionId: "wt" });
+    h.typeDraft();
+    h.enter();
+    expect(h.requests()).toEqual([expect.objectContaining({ type: "send", text: prompt, sessionId: "wt" })]);
+    expect(h.requests()[0]).not.toHaveProperty("firstPrompt");
+  } finally { await h.window.happyDOM.close(); }
+});
+
 it("keeps the sign-in panel after a preview with one is replaced", async () => {
   const h = bootChat();
   try {
