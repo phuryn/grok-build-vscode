@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.6.7
+
+### Fixed
+
+- On a phone, the project row above the message box shows the full project name and where the chat runs, with a folder or branch icon. Only a name too long for the screen is shortened.
+
 ## 5.6.6 — 2026-12-31
 
 **Less CPU while an answer streams.**

@@ -81,6 +81,8 @@ function whereOptions(h: Harness, id = "fresh", canChoose = true, where = "proje
   dispatch(h.window, { type: "desktopWorktreeState", state: "options", sessionId: id, canChoose, where, remoteOptions: true });
 }
 
+/** The phone row marks the place with an icon; the desktop button with a dot. */
+const entryText = (surface: string, label: string, place: string) => label + (surface === "phone" ? "" : " · ") + place;
 const sheetRows = (h: Harness) => [...h.doc.querySelectorAll<HTMLButtonElement>(".project-sheet .project-choice-row")];
 const sheetValues = (h: Harness) => sheetRows(h).map(row => row.querySelector(".picker-value")?.textContent);
 const sheetDepth = (h: Harness) => (h.window as any).afkpilotLayers.depth;
@@ -150,7 +152,8 @@ describe("Composer Project menu", () => {
       click(h.window, h.doc.querySelector('[data-where="worktree"]')!);
       press(h, "Escape");
     }
-    expect(entry().textContent).toBe("Beta · New worktree");
+    expect(entry().textContent).toBe(entryText(surface, "Beta", "New worktree"));
+    if (surface === "phone") expect(entry().querySelector(".project-entry-location svg")).not.toBeNull();
     const pick = (label: string) => {
       if (surface !== "phone") click(h.window, entry());
       if (surface === "phone") click(h.window, h.doc.querySelector(".project-sheet .project-choice-row")!);
@@ -182,7 +185,7 @@ describe("Composer Project menu", () => {
     dispatch(h.window, { type: "setBusy", value: false });
     dispatch(h.window, { type: "composerDraftSession", sessionId: "alpha-new", draftId: request.draftId });
     if (surface === "desktop") expect((entry() as HTMLButtonElement).hidden).toBe(true);
-    else expect(entry().textContent).toBe(offered ? "Alpha \u00b7 New worktree" : "Alpha");
+    else expect(entry().textContent).toBe(offered ? entryText(surface, "Alpha", "New worktree") : "Alpha");
     if (surface === "phone") {
       dispatch(h.window, { type: "sessions", activeId: "alpha-new", entries: [{ id: "alpha-new", cwd: alpha.cwd }] });
       expect(sheetValues(h)).toEqual(offered ? ["Alpha", "New worktree"] : ["Alpha"]);
@@ -293,7 +296,7 @@ describe("Composer Project menu", () => {
     freshProject(h, "alpha-new", alpha.cwd);
     dispatch(h.window, { type: "composerDraftSession", sessionId: "alpha-new", draftId: controls(h).at(-1)!.draftId });
     whereOptions(h, "alpha-new", true, "worktree");
-    expect(entry().textContent).toBe("Alpha · New worktree");
+    expect(entry().textContent).toBe(entryText(surface, "Alpha", "New worktree"));
     expect(h.posted.filter(m => m.type === "desktopWorktree" && m.action === "where")).toEqual([]);
   });
 

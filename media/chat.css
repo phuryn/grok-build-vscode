@@ -1246,11 +1246,14 @@ body.desk:not(.desk-with-ft) .rail-action-btn { width: 24px; height: 24px; }
   min-height: 44px; max-width: 100%; gap: 8px; padding: 0 12px 0 0;
   font-size: 16px; font-weight: 400; background: transparent; border-color: transparent; border-radius: 22px;
 }
-#project-entry .project-entry-copy { min-width: 0; display: flex; align-items: center; overflow: hidden; white-space: nowrap; }
-#project-entry .model-chip-name, #project-entry .project-entry-location { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-#project-entry .project-entry-location { flex: 0 1 auto; max-width: 60%; white-space: pre; }
+#project-entry .project-entry-copy { min-width: 0; display: flex; align-items: center; gap: 12px; overflow: hidden; white-space: nowrap; }
+#project-entry .model-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* The place is never cut: a long project name gives way first. */
+#project-entry .project-entry-location { flex: none; display: inline-flex; align-items: center; gap: 6px; }
+#project-entry .project-entry-location svg { flex: none; color: var(--vscode-descriptionForeground); }
 /* The mark centers over the + below it, so the label starts where the message does. */
-#project-entry .new-project-mark { display: inline-flex; flex: 0 0 44px; justify-content: center; }
+/* A width, not a flex-basis: the button sizes itself from it, or its text is cut. */
+#project-entry .new-project-mark { display: inline-flex; flex: none; width: 44px; justify-content: center; }
 #new-chat-top-row #project-entry.project-entry-static { opacity: 1; cursor: default; background: transparent; border-color: transparent; }
 .project-sheet-surface {
   background: var(--vscode-editorWidget-background); border-radius: 24px 24px 0 0; display: flex; flex-direction: column;

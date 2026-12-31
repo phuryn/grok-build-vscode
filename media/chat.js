@@ -11094,7 +11094,7 @@
     button.setAttribute("aria-haspopup", actionable ? "dialog" : "false");
     button.setAttribute("aria-label", [label, location].filter(Boolean).join(", "));
     button.setAttribute("aria-expanded", String(!!projectSheet));
-    button.innerHTML = `<span class="new-project-mark rail-twisty" aria-hidden="true">${repoMarkHTML(repo)}</span><span class="project-entry-copy"><span class="model-chip-name">${escapeHtml(label)}</span>${location ? `<span class="project-entry-location"> · ${escapeHtml(location)}</span>` : ""}</span>${actionable ? ICON.chevronDown : ""}`;
+    button.innerHTML = `<span class="new-project-mark rail-twisty" aria-hidden="true">${repoMarkHTML(repo)}</span><span class="project-entry-copy"><span class="model-chip-name">${escapeHtml(label)}</span>${location ? `<span class="project-entry-location">${where.where === "worktree" ? ICON.gitBranch : ICON.folder}${escapeHtml(location)}</span>` : ""}</span>${actionable ? ICON.chevronDown : ""}`;
     const color = repoColorOf(repo);
     if (color) button.firstElementChild.dataset.repoColor = color;
     if (button.disabled && !projectSheetSwitch) closeProjectSheet();
