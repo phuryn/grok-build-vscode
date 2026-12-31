@@ -169,8 +169,9 @@ export async function writeContinuationTranscript(storage: string, source: Sourc
   const saved = source.recoverWorktree && replay.trim() === header.trim()
     ? await readFile(worktreeTranscriptPath(storage, source.id), "utf8").catch(() => undefined) : undefined;
   const contents = native || priorMarkdown || saved || replay;
-  if (source.recoverWorktree && contents.trim() === header.trim()) {
-    throw new Error("Could not read the conversation to continue it in the project folder.");
+  const trimmed = contents.trim();
+  if (!trimmed || trimmed === header.trim()) {
+    throw new Error("Could not read the conversation to continue it.");
   }
   const dir = path.resolve(storage, "handoffs", randomUUID());
   const file = path.join(dir, native ? "transcript.jsonl" : "transcript.md");

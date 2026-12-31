@@ -5,6 +5,10 @@ import type { HostMsg, ToolCallPayload } from "../src/protocol";
 import { REMOTE_HISTORY_USER_LIMIT } from "../src/remote-policy";
 import { historyEventCount, truncateReplayBuffer } from "../src/rewind";
 import { IdleHistory } from "../src/idle-history";
+import { FIRST_PROMPT_EDIT } from "../src/fork-points";
+import * as continuation from "../src/provider-continuation";
+import { parseRemoteWebviewMsg } from "../src/remote-frames";
+import { parseWebviewMsg } from "../src/desktop/webview-msg-validate";
 import { Session } from "../src/session";
 import type { SessionMetaOverride } from "../src/sessions";
 import { GrokSidebar } from "../src/sidebar";
@@ -31,6 +35,54 @@ function setup() {
     ({ type: "userMessage", text: String(i) }));
   return replayHost(session);
 }
+
+describe("card ownership", () => {
+  it.each(["local", "remote"] as const)("ignores %s answers after the view moves to another process with the same request id", async origin => {
+    const { sidebar, session } = setup();
+    const answer = vi.fn();
+    sidebar.answerPermission = sidebar.handleExitPlan = answer;
+    sidebar.syncHumanWait = vi.fn();
+    Object.assign(session.client!, { respondQuestion: answer, respondQuestionCancelled: answer });
+    const send = (message: object) => sidebar.onMessage(
+      origin === "remote" ? parseRemoteWebviewMsg(message) : parseWebviewMsg(message), origin, origin === "remote" ? "viewer" : undefined);
+    for (const action of [{ type: "permissionAnswer", optionId: "allow" }, { type: "exitPlanAnswer", verdict: "approved" },
+      { type: "questionAnswer", answers: {} }, { type: "questionCancel" }]) {
+      const message = { ...action, requestId: 7 };
+      session.pendingQuestions.set(7, undefined);
+      answer.mockClear();
+      await send({ ...message, sessionId: "previous" });
+      expect.soft(answer).not.toHaveBeenCalled();
+      expect.soft(session.pendingQuestions.has(7)).toBe(true);
+      await send({ ...message, sessionId: "chat" });
+      expect.soft(answer).toHaveBeenCalledTimes(1);
+      session.pendingQuestions.set(7, undefined);
+      await send(message);
+      expect.soft(answer).toHaveBeenCalledTimes(2);
+    }
+  });
+
+  it.each([false, true])("answers with the card's original session even after focus changes (phone=%s)", async remote => {
+    const h = bootWebview({ remote });
+    try {
+      const frame = (msg: Parameters<typeof dispatch>[1]) => dispatch(h.window, msg);
+      const req = { sessionId: "previous", id: 7 };
+      frame({ type: "session", sessionId: "previous", provider: "grok", models: [] });
+      frame({ type: "permissionRequest", req: { ...req, options: [{ optionId: "yes", name: "Yes", kind: "allow_once" }],
+        toolCall: { kind: "execute", title: "Test" } } });
+      frame({ type: "exitPlanRequest", req: { ...req, plan: "Example" } });
+      frame({ type: "questionRequest", req: { ...req, questions: [{ question: "Pick", options: [{ label: "OK" }] }] } });
+      frame({ type: "sessionName", sessionId: "chat", name: "Next" });
+      for (const [selector, type] of [['[data-perm-req-id="7"] button.primary', "permissionAnswer"],
+        ['[data-verdict="approved"]', "exitPlanAnswer"], [".question-skip", "questionCancel"]]) {
+        click(h.window, h.doc.querySelector(selector)!);
+        expect.soft(h.posted.find(m => m.type === type)).toMatchObject({ sessionId: "previous", requestId: 7 });
+      }
+      frame({ type: "questionRequest", req: { ...req, id: 8, questions: [{ question: "Pick", options: [{ label: "OK" }] }] } });
+      click(h.window, h.doc.querySelector('[data-question-req-id="8"] .question-option')!);
+      expect(h.posted.find(m => m.type === "questionAnswer")).toMatchObject({ sessionId: "previous", requestId: 8 });
+    } finally { await h.window.happyDOM.close(); }
+  });
+});
 
 describe("protected tool rows at the host presentation boundary", () => {
   const value = ["synthetic", "tool", "value"].join("-");
@@ -578,9 +630,12 @@ describe("idle history", () => {
     expect(cache.has("d")).toBe(false);
   });
 
-  it.each([1, 1024])("keeps a visible phone readable at the pool cap with a %i byte limit", limit => {
+  function stopPhoneChat(limit: number, connected = true) {
     const chat = idle("chat", "still reading");
+    chat.hasHistory = true;
     const { sidebar, remote } = replayHost(chat);
+    sidebar.providerConnectionState = { grok: connected, codex: true };
+    sidebar.connectedProviders = () => connected ? ["grok", "codex"] : ["codex"];
     sidebar.focused = new Session();
     sidebar.editorChats.clear();
     sidebar.pool = new Set([chat, ...Array.from({ length: 8 }, () => Object.assign(new Session(), { status: "working" }))]);
@@ -588,6 +643,36 @@ describe("idle history", () => {
     sidebar.idleHistory = new IdleHistory(limit);
     sidebar.disposeSession = (s: Session) => { s.client = undefined; sidebar.pool.delete(s); };
     sidebar.reapPool();
+    return { sidebar, chat, remote };
+  }
+
+  it("does not refill a disconnected provider's copies during sign-out", () => {
+    const { sidebar } = stopPhoneChat(1024, false);
+    expect(sidebar.idleHistory.has("chat")).toBe(false);
+  });
+
+  it.each([1, 1024])("asks to reopen a stopped phone chat before handover, fork or edit (limit %i)", async limit => {
+    const { sidebar, chat } = stopPhoneChat(limit);
+    const write = vi.spyOn(continuation, "writeContinuationTranscript").mockResolvedValue("synthetic");
+    try {
+      sidebar.context = { globalStorageUri: { fsPath: process.cwd() } };
+      sidebar.sessionCwdsForRepo = () => [process.cwd()];
+      sidebar.allAdapterCatalogs = () => [];
+      sidebar.spawnContinuation = vi.fn(async () => false);
+      sidebar.reportRequester = vi.fn();
+      for (const action of [{ type: "setModel", provider: "codex", modelId: "model" }, { type: "forkSession" },
+        { type: "editLastMessage", userBubbleIndex: 0, text: "edit" }, { type: "forkAtReply", messageId: FIRST_PROMPT_EDIT }]) {
+        await sidebar.onMessage({ ...action, sessionId: chat.activeSessionId }, "remote", "viewer");
+      }
+      expect(write).not.toHaveBeenCalled();
+      expect(sidebar.spawnContinuation).not.toHaveBeenCalled();
+      expect(sidebar.reportRequester.mock.calls.map((call: unknown[]) => call[2]))
+        .toEqual(Array(4).fill("Send a message to reopen this chat first."));
+    } finally { write.mockRestore(); }
+  });
+
+  it.each([1, 1024])("keeps a visible phone readable at the pool cap with a %i byte limit", limit => {
+    const { sidebar, remote, chat } = stopPhoneChat(limit);
     expect(remote.find(m => m.type === "historyBatch")?.messages).toEqual([{ type: "userMessage", text: "still reading" }]);
     expect(chat.buffer).toEqual([]);
     expect(!!sidebar.replayClear(chat).preview).toBe(limit === 1024);

@@ -101,6 +101,12 @@ describe("continuation transcript", () => {
     expect(await fs.readFile(file, "utf8")).toContain("User: Fix the login\nAssistant: I found the broken redirect.");
   });
 
+  it("refuses a handover with neither a provider record nor any loaded messages", async () => {
+    await expect(writeContinuationTranscript(dir, { id: "absent", cwd: dir, provider: "muse", buffer: [] }))
+      .rejects.toThrow("Could not read the conversation");
+    expect(await fs.readdir(dir)).toEqual([]);
+  });
+
   it("recovers DeepSeek's Minimal history for a missing checkout and reuses an unsent file handoff", async () => {
     const folder = path.join(dir, "deepseek-home", "minimal", "sessions", "--fixture--", "synthetic-minimal");
     await fs.mkdir(folder, { recursive: true });

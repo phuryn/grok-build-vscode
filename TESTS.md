@@ -918,9 +918,18 @@ The operator runs `npm run smoke:acp -- --provider=<claude|muse> --scenario=<sto
 - `open-timing`, `delete-session-rehome` and `sidebar-session-replay` hold a
   fake load open and check idle previews, eviction, deletion, switching views,
   a phone reading a chat at the pool cap, reopening a chat still held by a
-  linked tab, editor binding, remote filtering,
-  failed loads and the agent's counters and fork points. `send-during-open`
-  checks a waiting Enter when the same text appears in history.
+  linked tab, editor binding, remote filtering, failed loads and the agent's
+  counters and fork points. They also check refusals before startup on all
+  three surfaces, retry without a copy, detaching during replay and a sweep
+  during sign-out. The phone must ask to reopen before changing agents,
+  forking or editing, even if the chat was too large to keep.
+  `provider-continuation` checks that an empty handover writes no file.
+- `send-during-open` checks that Enter sends once after a successful load
+  and that a failed open keeps both drafts through a switch away and back
+  on desktop and in VS Code Projects. `sidebar-session-replay` gives two
+  chats the same request number and checks that late approvals and question
+  answers cannot settle the other chat's card. It also checks older pages
+  that omit the chat id.
 - `history-replay-scroll.dom` checks the preview at each frame, including a
   reader above the bottom, a typed draft, a failed load and an empty result.
   To repeat with jsdom 26 available to Node, set `TEST_JSDOM=1` and run

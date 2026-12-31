@@ -521,7 +521,9 @@ describe("startSession bounded spawn retry", () => {
     expect(live.textContent).toContain("echo Y");
     expect(h.doc.querySelectorAll(".perm-resolved button")).toHaveLength(0);
     click(h.window, live.querySelector("button.primary"));
-    expect(h.posted.filter(message => message.type === "permissionAnswer")).toEqual([{ type: "permissionAnswer", requestId: 0, optionId: "allow" }]);
+    expect(h.posted.filter(message => message.type === "permissionAnswer")).toEqual([
+      { type: "permissionAnswer", sessionId: "new-session", requestId: 0, optionId: "allow" },
+    ]);
   });
 
   it.each(["re-key", "crash", "unsettled Stop", "path change"])("keeps DeepSeek's held transcript on %s without replay", async cause => {
@@ -572,7 +574,7 @@ describe("startSession bounded spawn retry", () => {
     sidebar.deepseekCredential = async () => ({ key: "test-key", source: "saved" });
     expect(await sidebar.startSession("cold-session", session, "replace")).toBeDefined();
     expect(startErrors(sidebar)).toEqual([]);
-    expect(sidebar.posted).toContainEqual({ type: "clearMessages" });
+    expect(sidebar.posted).toContainEqual({ type: "clearMessages", resumeId: "cold-session" });
     expect(sidebar.posted.filter((m: HostMsg) => m.type === "planNotice")).toHaveLength(1);
     expect(session.hasHistory).toBe(true);
   });

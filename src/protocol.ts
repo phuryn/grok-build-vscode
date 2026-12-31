@@ -1067,7 +1067,7 @@ export type HostMsg =
   | { type: "summarizing" }
   | { type: "sessionContext" }
   // A page unaware of idle previews just clears and waits for the real replay.
-  | { type: "clearMessages"; preview?: { sessionId: string; messages: HostMsg[]; droppedUserBubbles?: number } }
+  | { type: "clearMessages"; resumeId?: string; preview?: { sessionId: string; messages: HostMsg[]; droppedUserBubbles?: number } }
   // "provider-connected" is the one SUCCESS state here: a re-check that worked
   // used to leave a bare empty session, indistinguishable from nothing having
   // happened. It clears itself when the first message paints.
@@ -1584,12 +1584,12 @@ export type WebviewMsg =
   // and the one we read a path out of. Sent once per drop, with no path, so a
   // drop that yields nothing still says so in the Output channel (#136).
   | { type: "dropFile"; path?: string; handle?: string; shift: boolean; types?: string[]; via?: string }
-  | { type: "permissionAnswer"; requestId: number | string; optionId: string }
+  | { type: "permissionAnswer"; sessionId?: string; requestId: number | string; optionId: string }
   | { type: "runAgentMessage"; id: string }
   | { type: "dismissAgentMessage"; id: string }
-  | { type: "exitPlanAnswer"; requestId: number | string; verdict: "approved" | "abandoned" | "rejected"; comment?: string }
-  | { type: "questionAnswer"; requestId: number | string; answers?: Record<string, string>; annotations?: Record<string, { notes?: string; preview?: string }>; vibeAnswers?: Record<string, string | string[]> }
-  | { type: "questionCancel"; requestId: number | string }
+  | { type: "exitPlanAnswer"; sessionId?: string; requestId: number | string; verdict: "approved" | "abandoned" | "rejected"; comment?: string }
+  | { type: "questionAnswer"; sessionId?: string; requestId: number | string; answers?: Record<string, string>; annotations?: Record<string, { notes?: string; preview?: string }>; vibeAnswers?: Record<string, string | string[]> }
+  | { type: "questionCancel"; sessionId?: string; requestId: number | string }
   | { type: "vibeTrustDecision"; sessionId: string; decision: VibeTrustDecision }
   // `effort` rides along when one close of the picker changed both. Sending it
   // as a second `setEffort` would race: the host does not serialize its async

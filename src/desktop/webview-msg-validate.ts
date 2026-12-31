@@ -408,21 +408,21 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
       if (!isString(raw.fullId) || !/^[A-Za-z0-9_-]{20,128}$/.test(raw.fullId) || !Number.isSafeInteger(raw.requestId)) return null;
       break;
     case "permissionAnswer":
-      if (!isStringOrNumber(raw.requestId) || !isString(raw.optionId)) return null;
+      if (!opt(raw.sessionId, isString) || !isStringOrNumber(raw.requestId) || !isString(raw.optionId)) return null;
       break;
     case "runAgentMessage":
     case "dismissAgentMessage":
       if (!isAgentMessageId(raw.id)) return null;
       return { type: type === "runAgentMessage" ? type : "dismissAgentMessage", id: raw.id };
     case "exitPlanAnswer":
-      if (!isStringOrNumber(raw.requestId)) return null;
+      if (!opt(raw.sessionId, isString) || !isStringOrNumber(raw.requestId)) return null;
       if (raw.verdict !== "approved" && raw.verdict !== "abandoned" && raw.verdict !== "rejected") {
         return null;
       }
       if (!opt(raw.comment, isString)) return null;
       break;
     case "questionAnswer":
-      if (!isStringOrNumber(raw.requestId)) return null;
+      if (!opt(raw.sessionId, isString) || !isStringOrNumber(raw.requestId)) return null;
       if (raw.vibeAnswers !== undefined && (!isObject(raw.vibeAnswers)
           || !Object.values(raw.vibeAnswers).every(answer => isString(answer) || Array.isArray(answer) && answer.every(isString)))) return null;
       break;
@@ -430,7 +430,7 @@ export function parseWebviewMsg(raw: unknown): WebviewMsg | null {
       if (typeof raw.sessionId !== "string" || !["trust_cwd", "trust_repo", "decline"].includes(raw.decision as string)) return null;
       break;
     case "questionCancel":
-      if (!isStringOrNumber(raw.requestId)) return null;
+      if (!opt(raw.sessionId, isString) || !isStringOrNumber(raw.requestId)) return null;
       break;
     case "setContextWindow":
       if (!isString(raw.sessionId) || !raw.sessionId || !isString(raw.modelId) || !raw.modelId) return null;

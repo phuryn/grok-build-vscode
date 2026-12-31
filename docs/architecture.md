@@ -693,7 +693,8 @@ window) loads it from its provider's history into a fresh pool member instead
 
 ### Reading a chat while its agent starts
 
-Only `reapPool` saves a preview. `IdleHistory` keeps up to 24 chats or 12 MiB
+Only `reapPool` saves a preview, and only while the provider is connected.
+`IdleHistory` keeps up to 24 chats or 12 MiB
 of UTF-8 JSON in this host, whichever fills first. Oldest entries go first.
 A larger chat skips the preview. With 30 synthetic prompts and 32 short reply
 chunks per turn, the messages took 0.067 MiB. Adding a 100,000-character command
@@ -701,20 +702,37 @@ result to every turn took the total to 3.04 MiB. Two 1 MiB images encoded as
 base64 brought it to 5.71 MiB. The limit fits two such chats or about three
 pools of smaller chats. Nothing is written to disk. If the pool cap closes an
 agent while a phone is reading the chat, the phone gets its usual last snapshot
-before the host releases the buffer, even for an oversized chat.
+before the host releases the buffer, even for an oversized chat. Once the
+buffer is gone, switching agents, forking and editing need the history again.
+The phone asks the reader to send a message to reopen the chat first.
+`writeContinuationTranscript` refuses to write a handover with no messages.
 
 `replayClear` checks the id, provider and folder. It puts the saved prompts,
 replies, media and finished tool rows on `clearMessages.preview`. An older page
 ignores the field. Each webview gets its own resource links. Linked views get
 the same recent window and filtering as a regular snapshot, including on an
 attach during loading. The preview carries no live requests. It never enters
-the new session's buffer, counters, fork points or saved cards.
+the new session's buffer, counters, fork points or saved cards. A refused
+open sends the same clear before the reason. Without a copy, the clear can
+name the chat in `resumeId`.
+
+The named clear puts the composer on the destination even if the agent
+never reports its name. VS Code's separate Projects view starts the same
+wait for Send through `sessionOpening` as a click in the desktop sidebar.
+On failure, the text stays in that chat's draft and the host keeps its id
+for retry. An ordinary send from a bound draft names its chat. A first
+message can still follow a change of agent in an empty chat.
+
+Permission, review and question cards return their chat id with the answer.
+The host ignores a mismatch before looking up the request number, which
+can be the same in two processes. Older pages can still omit the chat id.
 
 `showIdlePreview` draws a read-only replay. When `replayLoadedHistory` finishes,
 the page captures the reader's place, resets only transcript state and applies
 the held history in the same task. A successful empty load clears the preview
 too. An unsuccessful load leaves the preview readable with the error or
-sign-in prompt. Sending again retries that conversation. Removal, rewind,
+sign-in prompt. Detaching a client closes its replay before another process
+can take over the view. Removal, rewind,
 continuation under a new id and changes of account discard old copies.
 DeepSeek keeps its own resume path.
 

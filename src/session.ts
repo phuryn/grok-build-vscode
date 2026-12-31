@@ -375,7 +375,7 @@ export class Session {
    * *any* load is in progress (`runExclusiveHistoryLoad`).
    */
   replaying = false;
-  /** Identifies a display-only copy even before the agent confirms activeSessionId. */
+  /** The view has a transcript but the agent has not loaded it. Its saved copy may have been evicted. */
   idlePreviewId?: string;
   replayTimes?: Map<string, import("./sessions").ReplyTime>;
 

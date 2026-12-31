@@ -51,6 +51,9 @@ import { OpenClock, formatMs, formatOpenTimings } from "../src/open-timing";
 import { GrokSidebar } from "../src/sidebar";
 import { RemoteClientState } from "../src/remote-client-state";
 import { Session } from "../src/session";
+import { IdleHistory } from "../src/idle-history";
+import { replayHost } from "./sidebar-replay-harness";
+import { bootWebview, dispatch } from "./webview-harness";
 import type { HostMsg } from "../src/protocol";
 
 describe("formatMs", () => {
@@ -263,6 +266,122 @@ function makeSidebar(cwd: string): any {
   sidebar.view = { webview: { postMessage: vi.fn() } };
   return sidebar;
 }
+
+describe("opening a closed chat", () => {
+  it("retries the same id after a missing CLI, without a preview", async () => {
+    const host = makeSidebar("/repo");
+    const chat = host.focused;
+    chat.hasHistory = true;
+    host.locateProvider.mockReturnValueOnce(undefined);
+    expect(await host.startSession("chat", chat, "ensure")).toBeUndefined();
+    expect(chat.activeSessionId).toBe("chat");
+    expect((await host.ensureClient(chat))?.sessionId).toBe("chat");
+  });
+
+  it.each(["worktree", "disconnected", "declined", "no preview"])(
+    "clears once before a refused resume on all three surfaces (%s)", async reason => {
+      const chat = new Session();
+      chat.cwd = process.cwd();
+      const { sidebar, local, editor, remote } = replayHost(chat);
+      sidebar.pool = new Set([chat]);
+      sidebar.idleHistory = new IdleHistory();
+      const old = Object.assign(new Session(), { activeSessionId: "chat", client: { sessionId: "chat" },
+        buffer: [{ type: "userMessage", text: "B history" }] });
+      if (reason !== "no preview") sidebar.idleHistory.keep(old, chat.cwd);
+      sidebar.postProviderState = vi.fn();
+      sidebar.usableProviders = () => [];
+      sidebar.connectedProviders = () => reason === "disconnected" ? [] : ["grok"];
+      sidebar.confirmRepoForcedAutoApprove = async () => false;
+      if (reason === "worktree") {
+        chat.worktree = { managedId: "removing", path: chat.cwd, label: "test", sourceGitRoot: chat.cwd };
+        sidebar.managedWorktrees = { isRemoving: () => true };
+      }
+      sidebar.findRemoteResumeTarget = () => ({ kind: "cold", actualCwd: chat.cwd, selectedCwd: chat.cwd, provider: "grok" });
+      sidebar.noticeMissingDesktopWorktree = async () => false;
+      sidebar.setSessionCwd = sidebar.parkRemoteSession = sidebar.dropRemoteVoice = sidebar.sendRemoteSessionList = vi.fn();
+      chat.activeSessionId = "chat";
+      sidebar.remoteClients.setActive("viewer", Object.assign(new Session(), { activeSessionId: "previous" }));
+      const { reservation } = sidebar.reserveSessionLoad("chat");
+      await sidebar.openRemoteSessionReserved("viewer", "chat", reservation);
+      expect(sidebar.remoteClients.active("viewer")).toBe(chat);
+      for (const frames of [remote, local, editor]) {
+        const clears = frames.filter(m => m.type === "clearMessages");
+        expect(clears).toHaveLength(1);
+        expect(clears[0].preview?.messages).toEqual(reason === "no preview" ? undefined : old.buffer);
+        expect(frames.findIndex(m => m.type === (reason === "disconnected" ? "onboarding" : "error")))
+          .toBeGreaterThan(frames.indexOf(clears[0]));
+      }
+      expect(chat.buffer).not.toContainEqual(old.buffer[0]);
+      expect(chat.activeSessionId).toBe("chat");
+      const page = bootWebview({ remote: true });
+      try {
+        dispatch(page.window, { type: "sessionName", sessionId: "previous", name: "Previous" });
+        dispatch(page.window, { type: "userMessage", text: "A history" });
+        for (const message of remote) dispatch(page.window, message);
+        await new Promise(resolve => page.window.requestAnimationFrame(resolve));
+        const messages = page.doc.getElementById("messages")!;
+        expect(messages.textContent).not.toContain("A history");
+        if (reason !== "no preview") expect(messages.textContent).toContain("B history");
+        if (reason === "disconnected") expect(messages.querySelector("#welcome-onboarding")?.parentElement).toBe(messages);
+        else expect(messages.textContent).toContain(remote.find(m => m.type === "error")!.text);
+      } finally { await page.window.happyDOM.close(); }
+    });
+
+  it.each(["disconnected", "declined"])("keeps an open chat's messages when its restart is refused (%s)", async reason => {
+    const chat = new Session();
+    chat.cwd = process.cwd();
+    chat.activeSessionId = "chat";
+    const { sidebar, local, editor, remote } = replayHost(chat);
+    sidebar.pool = new Set([chat]);
+    sidebar.postProviderState = sidebar.refreshWorkflowCompletions = vi.fn();
+    sidebar.usableProviders = () => [];
+    sidebar.connectedProviders = () => reason === "disconnected" ? [] : ["grok"];
+    sidebar.confirmRepoForcedAutoApprove = async () => false;
+    sidebar.buildPinnedSessions = () => ({ type: "pinnedSessions", entries: [] });
+    sidebar.buildRecentSessions = () => ({ type: "recentSessions", entries: [] });
+    chat.buffer = [{ type: "session", sessionId: "chat" }, { type: "userMessage", text: "Held prompt" }] as HostMsg[];
+    await sidebar.startSession("chat", chat, "ensure");
+    expect(chat.buffer).toContainEqual(expect.objectContaining({ type: "userMessage", text: "Held prompt" }));
+    for (const frames of [local, editor, remote]) {
+      const last = frames.map(m => m.type).lastIndexOf("clearMessages");
+      expect(JSON.stringify(frames.slice(last))).toContain("Held prompt");
+    }
+  });
+
+  it.each(["muse", "agy"] as const)("closes a detached %s replay on the desk and in the editor", async provider => {
+    const host = makeSidebar("/repo");
+    const chat = host.focused;
+    chat.provider = provider;
+    chat.client = { setHumanWaitActive: vi.fn() };
+    chat.idlePreviewId = "chat";
+    host.emitEditorSession = vi.fn();
+    await host.replayLoadedHistory(chat, async () => { host.detachClient(chat); }, "chat");
+    const end = { type: "historyReplay", active: false, failed: true };
+    expect(host.view.webview.postMessage).toHaveBeenCalledWith(end);
+    expect(host.emitEditorSession).toHaveBeenCalledWith(chat, end);
+    expect(chat.idlePreviewId).toBe("chat");
+    expect(chat.replaying).toBe(false);
+  });
+
+  it("does not end a replacement's replay when the detached load settles", async () => {
+    const host = makeSidebar("/repo");
+    const chat = host.focused;
+    chat.client = { setHumanWaitActive: vi.fn() };
+    let release!: () => void;
+    const load = host.replayLoadedHistory(chat, () => new Promise<void>(resolve => { release = resolve; }), "chat");
+    host.detachClient(chat);
+    // The replacement owns the screen before the previous RPC has unwound.
+    chat.gen++;
+    chat.client = { sessionId: "chat" };
+    host.emit(chat, { type: "clearMessages" });
+    host.emit(chat, { type: "historyReplay", active: true });
+    release();
+    await load;
+    const frames = host.view.webview.postMessage.mock.calls.map(([m]: HostMsg[]) => m);
+    expect(frames.flatMap((m: HostMsg) => m.type === "historyReplay" ? [m.active] : []))
+      .toEqual([true, false, true]);
+  });
+});
 
 describe("startSession open-timing line", () => {
   it("logs one summary with every phase after a fake-client resume", async () => {

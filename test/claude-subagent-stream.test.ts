@@ -273,7 +273,7 @@ describe("Claude child stream", () => {
     }
   });
 
-  it.each(["local", "remote"] as const)("answers a child-only tool's permission from the %s card", async (origin) => {
+  it.each([["local", sessionId], ["remote", sessionId], ["local", "child-session"], ["remote", "child-session"]] as const)("answers a child-only tool's permission from the %s card, asked by %s", async (origin, asker) => {
     const { client, frames } = setup();
     client.sessionId = sessionId;
     const written: unknown[] = [];
@@ -281,6 +281,7 @@ describe("Claude child stream", () => {
     const session = new Session();
     session.provider = "claude";
     session.client = client;
+    session.activeSessionId = sessionId;
     session.cwd = process.cwd();
     const webview = view(origin === "remote");
     const sidebar = Object.create(GrokSidebar.prototype);
@@ -303,18 +304,19 @@ describe("Claude child stream", () => {
     update(client, background.launch[0]);
     const call = child(tool("child-read", "Read child file"), agentId, "Read");
     update(client, call);
+    dispatch(webview.window, { type: "session", sessionId });
     for (const frame of frames) dispatch(webview.window, frame);
     expect(webview.doc.querySelector(".subagent-tool")?.getAttribute("data-tool-call-id")).toBe("child-read");
     expect(frames.filter(frame => frame.type === "toolCall").map(frame => frame.call.toolCallId)).toEqual([agentId]);
     (client as any).onLine(JSON.stringify({ jsonrpc: "2.0", id: 91, method: "session/request_permission", params: {
-      sessionId, toolCall: call, options: [{ optionId: "allow-child", kind: "allow_once", name: "Allow once" }],
+      sessionId: asker, toolCall: call, options: [{ optionId: "allow-child", kind: "allow_once", name: "Allow once" }],
     } }));
     expect(session.pendingPermissions.get(91)?.toolCallId).toBe("child-read");
     const button = webview.doc.querySelector<HTMLButtonElement>(".card.permission .card-actions button")!;
     expect(button.textContent).toContain("Allow once");
     button.click();
     const answer = webview.posted.find(message => message.type === "permissionAnswer");
-    expect(answer).toEqual({ type: "permissionAnswer", requestId: 91, optionId: "allow-child" });
+    expect(answer).toEqual({ type: "permissionAnswer", sessionId, requestId: 91, optionId: "allow-child" });
     await sidebar.onMessage(answer, origin, origin === "remote" ? "phone" : undefined);
     expect(written).toEqual([{ jsonrpc: "2.0", id: 91, result: { outcome: { outcome: "selected", optionId: "allow-child" } } }]);
     expect(session.pendingPermissions.has(91)).toBe(false);

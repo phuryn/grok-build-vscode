@@ -963,10 +963,82 @@ it("keeps a bound New's draft if the link drops before the screen changes", asyn
   } finally { await h.window.happyDOM.close(); }
 });
 
-it("sends once after the idle preview is replaced, even with the same prompt", async () => {
+it.each(["desktop", "VS Code Projects"])("keeps a failed opening's draft through a switch back to A on %s", async surface => {
+  const h = bootChat({ vscode: surface !== "desktop" });
+  try {
+    h.typeDraft("only for A");
+    if (surface === "desktop") h.openB();
+    h.frame({ type: "sessionOpening", sessionId: "b" });
+    const preview = { sessionId: "b", messages: [{ type: "userMessage", text: "B history" }] };
+    h.frame({ type: "clearMessages", preview });
+    h.frame({ type: "setBusy", value: true, locked: true });
+    h.typeDraft();
+    h.enter();
+    h.frame({ type: "setBusy", value: false });
+    h.frame({ type: "error", sessionId: "b", text: "Start failed" });
+    h.frame({ type: "sessionOpening", sessionId: "b", failed: true });
+    expect.soft(h.requests()).toEqual([]);
+    expect.soft(h.input.value).toBe(prompt);
+    h.frame({ type: "clearMessages" });
+    h.identify("a", alpha.cwd);
+    expect.soft(h.input.value).toBe("only for A");
+    h.frame({ type: "clearMessages", preview });
+    h.identify("b", alpha.cwd);
+    h.frame({ type: "setBusy", value: false });
+    expect(h.input.value).toBe(prompt);
+  } finally { await h.window.happyDOM.close(); }
+});
+
+it("retries B with its saved text after a failed replay before sessionName", async () => {
   const h = bootChat();
   try {
+    h.typeDraft("A draft");
     h.openB();
+    h.frame({ type: "clearMessages", preview: { sessionId: "b", messages: [{ type: "userMessage", text: "B history" }] } });
+    h.frame({ type: "setBusy", value: true, locked: true });
+    h.frame({ type: "historyReplay", active: true });
+    h.typeDraft();
+    h.expectWaiting();
+    h.frame({ type: "historyReplay", active: false, failed: true });
+    h.frame({ type: "setBusy", value: false });
+    h.frame({ type: "error", text: "Load failed", sessionId: "b" });
+    h.frame({ type: "sessionOpening", sessionId: "b", failed: true });
+    expect(h.requests()).toEqual([]);
+    h.enter();
+    expect(h.requests()).toEqual([{ type: "send", text: prompt, sessionId: "b" }]);
+  } finally { await h.window.happyDOM.close(); }
+});
+
+it("names an existing chat on an ordinary desktop send", async () => {
+  const h = bootChat();
+  try {
+    h.typeDraft();
+    h.enter();
+    expect(h.requests()).toEqual([{ type: "send", sessionId: "a", text: prompt }]);
+  } finally { await h.window.happyDOM.close(); }
+});
+
+it("still names B when retrying a failed open without a kept copy", async () => {
+  const h = bootChat();
+  try {
+    h.typeDraft("only for A");
+    h.openB();
+    h.frame({ type: "clearMessages", resumeId: "b" });
+    h.frame({ type: "setBusy", value: false });
+    h.frame({ type: "error", text: "Worktree is being removed", sessionId: "b" });
+    h.frame({ type: "sessionOpening", sessionId: "b", failed: true });
+    expect(h.input.value).toBe("");
+    h.typeDraft();
+    h.enter();
+    expect(h.requests()).toEqual([{ type: "send", text: prompt, sessionId: "b" }]);
+  } finally { await h.window.happyDOM.close(); }
+});
+
+it.each(["desktop", "VS Code Projects"])("sends once on %s after the idle preview is replaced, even with the same prompt", async surface => {
+  const h = bootChat({ vscode: surface !== "desktop" });
+  try {
+    if (surface === "desktop") h.openB();
+    h.frame({ type: "sessionOpening", sessionId: "b" });
     h.frame({ type: "clearMessages", preview: { sessionId: "b", messages: [{ type: "userMessage", text: prompt }] } });
     h.frame({ type: "setBusy", value: true, locked: true });
     h.frame({ type: "historyReplay", active: true });

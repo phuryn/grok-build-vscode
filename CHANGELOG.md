@@ -11,6 +11,8 @@
 
 ### Fixed
 
+- If a chat fails to reopen, its messages and draft stay together. Send retries that chat. A late approval or answer stays with the chat that asked.
+- On a phone, a stopped chat asks you to reopen it before switching agents, forking or editing. Changing agent settings during a load no longer freezes the transcript.
 - **Ask agent to pull** stands out from its card on a phone.
 - In a light VS Code theme, the cards under Connect an agent are outlined, as in dark.
 - After you update a cloud machine from its chat, the notice stays until the machine is back and says the page reconnects by itself.

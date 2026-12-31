@@ -678,6 +678,7 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
     case "dismissAgentMessage":
       return isAgentMessageId(value.id) ? { type: value.type, id: value.id } : null;
     case "exitPlanAnswer": {
+      if (value.sessionId !== undefined && typeof value.sessionId !== "string") return null;
       const validRequestId = typeof value.requestId === "string" || typeof value.requestId === "number";
       if (
         !validRequestId ||
@@ -686,6 +687,7 @@ export function parseRemoteWebviewMsg(msg: unknown): WebviewMsg | null {
       if (value.comment !== undefined && typeof value.comment !== "string") return null;
       return {
         type: "exitPlanAnswer",
+        ...(value.sessionId !== undefined ? { sessionId: value.sessionId } : {}),
         requestId: value.requestId as number | string,
         verdict: value.verdict,
         ...(value.comment !== undefined ? { comment: value.comment } : {}),

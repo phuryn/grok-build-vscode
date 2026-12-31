@@ -5911,9 +5911,16 @@ export class GrokSidebar {
     return true;
   }
 
+  private needsReopen(session: Session, requester?: RemoteRequester): boolean {
+    if (!session.idlePreviewId) return false;
+    this.reportRequester(requester, "warning", this.l10n("Send a message to reopen this chat first."));
+    return true;
+  }
+
   private async continueWithProvider(session: Session, provider: AcpProvider, modelId: string, requester?: RemoteRequester): Promise<void> {
+    if (this.needsReopen(session, requester)) return;
     const id = session.activeSessionId;
-    if (!id || session.idlePreviewId || session.priming || sessionHasWorkInFlight(session) || session.replaying
+    if (!id || session.priming || sessionHasWorkInFlight(session) || session.replaying
       || session.suppressContent || agentAwaitsPermission(session) || session.forkInFlight
       || session.client?.contextWindowSelection?.changing) {
       this.reportRequester(requester, "warning", this.l10n("Wait for the current turn or session setup to finish before switching providers."));
@@ -8751,7 +8758,8 @@ Only continue if you trust this code.`,
     const { activeSessionId: parentId, provider } = session;
     const agy = provider === "agy";
     const textFork = usesTextFork(provider);
-    if (!parentId || session.idlePreviewId || (!session.client && !textFork)) {
+    if (this.needsReopen(session, requester)) return;
+    if (!parentId || (!session.client && !textFork)) {
       this.reportRequester(requester, "warning", "Start a session before forking it.");
       return;
     }
@@ -9053,7 +9061,7 @@ Only continue if you trust this code.`,
     confirmed = false,
     keepFiles = false,
   ): Promise<void> {
-    if (session.idlePreviewId || !session.client || !session.activeSessionId) {
+    if (!session.client || !session.activeSessionId) {
       return void this.reportRequester(requester, "warning", "Start a session before editing a message.");
     }
     if (session.status === "working" || session.status === "needs-you") {
@@ -15303,11 +15311,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           if (!client && !resumeId) this.postOtherAgentModels(target);
           return client;
         } finally {
-          // A failed wake or preview can clear the id before the first session event.
-          // Restore it before a viewer's next prompt gets past the start lock.
-          if ((opts.backgroundMessage || target.idlePreviewId) && !target.client && !target.deleted) {
-            target.activeSessionId ??= resumeId;
-          }
+          // A failed resume still owns the next Send. Restore the id before
+          // releasing the start lock, even if the agent never identified itself.
+          if (resumeId && !target.client && !target.deleted) target.activeSessionId ??= resumeId;
           if (resumeId && claim) this.releaseSessionLoad(resumeId, claim.reservation);
         }
       });
@@ -15354,6 +15360,17 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       // the same load error they would see on a manual reopen.
       if (!opts.silent || opts.backgroundMessage) this.emit(session, { type: "error", text, ...(resumeId ? { sessionId: resumeId } : {}) });
     };
+    const refuseStart = () => {
+      // The view has already moved. Commit its transcript before any notice,
+      // including when the agent never starts. Leave a live process alone, and
+      // keep the messages of a chat whose agent stopped while it was open.
+      if (resumeId && !target.client) {
+        if (this.holdsTranscript(target, resumeId)) this.showHeldTranscript(target);
+        else this.emit(target, this.replayClear(target, resumeId));
+      }
+      target.priming = false;
+      this.emit(target, { type: "setBusy", value: false });
+    };
     // Desktop with no open folder: empty rail is valid — do not spawn grok
     // against process.cwd(). Unlock the baked "Starting" welcome; returning
     // silently here left first-run / last-project-removed on that spinner
@@ -15391,8 +15408,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       return undefined;
     }
     if (target.worktree?.managedId && this.managedWorktrees.isRemoving(target.worktree.path)) {
-      target.priming = false;
-      this.emit(target, { type: "setBusy", value: false });
+      refuseStart();
       emitStartError(target, this.l10n("This worktree is being removed."));
       return undefined;
     }
@@ -15435,8 +15451,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         testDelay.started();
         await testDelay.wait;
       }
-      target.priming = false;
-      this.emit(target, { type: "setBusy", value: false });
+      refuseStart();
       this.postProviderState();
       this.emit(target, {
         type: "onboarding",
@@ -15450,13 +15465,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // yet, so declining is a clean no-op rather than a half-started session.
     const consentAt = clock.now();
     if (target.provider === "grok" && !(await this.confirmRepoForcedAutoApprove(this.sessionCwd(target)))) {
-      // Back to idle, the same two steps as the early return above: a caller
-      // that locked the conversation for this start (sign-out replacement,
-      // connect) set `priming` and busy. Leaving `priming` set would queue the
-      // next Send against a start that never comes; clearing both lets that
-      // Send start the session again, which asks again.
-      target.priming = false;
-      this.emit(target, { type: "setBusy", value: false });
+      refuseStart();
+      if (resumeId) emitStartError(target, this.l10n("This chat needs your approval to always allow actions in this project."));
       return undefined;
     }
     // Its own phase because a modal is a PERSON reading a dialog, and folded
@@ -15498,7 +15508,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // A cold open may have reserved activeSessionId but has no such frame.
     const warmDeepSeekResume = session.provider === "deepseek" && !!resumeId
       && session.activeSessionId === resumeId
-      && session.buffer.some(m => m.type === "session" && m.sessionId === resumeId);
+      && this.holdsTranscript(session, resumeId);
     if (replacedClient) {
       this.queueInFlightPlanCommentsOnExit(session, replacedClient, session.gen);
       replacedClient.disconnectBackgroundCommands?.();
@@ -17251,6 +17261,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const requester = origin === "remote" && clientId
       ? this.captureRemoteRequester(clientId)
       : undefined;
+    // Request ids are local to the agent process. Even a bound tab can
+    // change conversations while its answer is on the way.
+    if ((msg.type === "permissionAnswer" || msg.type === "exitPlanAnswer" ||
+         msg.type === "questionAnswer" || msg.type === "questionCancel") &&
+        msg.sessionId !== undefined && msg.sessionId !== session.activeSessionId) return;
     if (origin === "local" && !tab && msg.type === "send" && msg.sessionId && msg.sessionId !== session.activeSessionId) {
       this.postLocal({ type: "restoreComposer", sessionId: msg.sessionId, text: msg.text });
       return;
@@ -17837,6 +17852,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         if (typeof msg.sessionId !== "string" || !msg.sessionId || this.refuseMismatchedSessionId(msg.sessionId, session, requester)) break;
         if (msg.draft !== undefined && typeof msg.draft !== "string") break;
         if (msg.messageId === FIRST_PROMPT_EDIT) {
+          if (this.needsReopen(session, requester)) break;
           await this.editFirstPromptInNewChat(session, origin, requester, msg.draft ?? "", tab);
           break;
         }
@@ -17997,6 +18013,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       }
       case "editLastMessage":
         if (this.refuseMismatchedSessionId(msg.sessionId, session, requester, tab)) break;
+        if (this.needsReopen(session, requester)) break;
         if (session.provider === "vibe") {
           await this.handleVibeRewind(msg, session, requester, tab);
           break;
@@ -27391,10 +27408,26 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       : chip);
   }
 
+  /** A session frame proves this host already holds the chat's messages, even
+   *  after its agent stopped. */
+  private holdsTranscript(session: Session, id: string): boolean {
+    return session.buffer.some(m => m.type === "session" && m.sessionId === id);
+  }
+
+  /** Repaint every view of a chat that has no agent from its own buffer. */
+  private showHeldTranscript(session: Session): void {
+    if (session === this.focused) this.rehydrateWebviewFromFocused();
+    const tab = this.editorChatFor(session);
+    if (tab?.ready) this.replayEditorChat(tab);
+    for (const clientId of this.remoteClients.clientsForActiveValue(session)) {
+      for (const message of this.buildRemoteSnapshot(clientId)) this.sendRemoteClient(clientId, message);
+    }
+  }
+
   private replayClear(session: Session, id = session.idlePreviewId): Extract<HostMsg, { type: "clearMessages" }> {
-    const messages = id && !session.deleted && (!session.activeSessionId || session.activeSessionId === id)
-      && this.idleHistory?.read(id, session.provider, this.sessionCwd(session));
-    if (!messages) return { type: "clearMessages" };
+    if (!id || session.deleted || (session.activeSessionId && session.activeSessionId !== id)) return { type: "clearMessages" };
+    const messages = this.idleHistory?.read(id, session.provider, this.sessionCwd(session));
+    if (!messages) return { type: "clearMessages", resumeId: id };
     return { type: "clearMessages", preview: { sessionId: id, messages } };
   }
 
@@ -29154,6 +29187,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     session.replacingEffort = undefined;
     session.removedQueue = undefined;
     if (session.startup) this.setStartupStage(session, null);
+    // Close the old process's replay before changing generations. Its late
+    // onFinish must leave a replacement's replay alone.
+    if (client && session.replaying) this.emit(session, {
+      type: "historyReplay", active: false, ...(session.idlePreviewId ? { failed: true } : {}),
+    });
     session.gen++;
     this.clearAgentMessages(session);
     this.clearPendingHumanRequests(session);
@@ -29264,7 +29302,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     for (const c of doomed) {
       const visibleClients = this.remoteClients.clientsForActiveValue(c.session);
       const id = c.session.client && c.session.provider !== "deepseek" && c.session.activeSessionId;
-      if (id) (this.idleHistory ??= new IdleHistory()).keep(c.session, this.sessionCwd(c.session));
+      if (id && this.hasProviderConsent(c.session.provider)) {
+        (this.idleHistory ??= new IdleHistory()).keep(c.session, this.sessionCwd(c.session));
+      }
       this.disposeSession(c.session);
       for (const clientId of visibleClients) {
         this.remoteClients.setActive(clientId, c.session);
@@ -29278,7 +29318,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       // on older pages and for oversized chats. Then release the held buffer.
       if (id) {
         c.session.buffer = [];
-        c.session.idlePreviewId = this.idleHistory?.has(id) ? id : undefined;
+        c.session.idlePreviewId = id;
       }
     }
   }
@@ -30617,8 +30657,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       if (this.remoteClients.active(clientId) === session) this.focusRemoteSession(clientId, session, notifyCatalog);
       return;
     }
-    // The resume clear carries the preview. A separate clear can flush a frame earlier.
-    if (!this.idleHistory?.has(id)) this.sendRemoteClient(clientId, { type: "clearMessages" });
+    // DeepSeek resumes a chat this host holds without clearing or replaying it.
+    if (provider === "deepseek" && this.holdsTranscript(session, id)) this.showHeldTranscript(session);
     await this.startSession(id, session, "ensure", clock, { agyRemoteClientId: clientId });
     this.markRead(session);
     if (notifyCatalog) this.postRepoCatalog();
@@ -30677,8 +30717,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     } finally {
       this.releaseSessionLoad(id, claim.reservation, failure);
     }
-    // The failed open may have left a readable preview in the view.
-    if (seq === this.localOpenSeq && (this.focused.activeSessionId !== id || this.focused.idlePreviewId === id)) {
+    // A failed resume keeps its id for retry. A read-only chat needs no agent.
+    if (seq === this.localOpenSeq && (this.focused.activeSessionId !== id ||
+        (!this.focused.client && !this.continuationMeta(id)?.continuedIn))) {
       this.postLocal({ type: "sessionOpening", sessionId: id, failed: true });
     }
     // Opening a conversation is the other moment the user is looking straight at
@@ -30840,6 +30881,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       // It may still hold the file or selection that was open when it was left.
       this.refreshImplicitChip(true);
       await this.followSessionWorkspace(held);
+      if (held.provider === "deepseek" && this.holdsTranscript(held, id)) this.showHeldTranscript(held);
       await this.startSession(id, held, "ensure", clock);
       if (held === this.focused) this.markRead(held);
       this.postRepoCatalog();

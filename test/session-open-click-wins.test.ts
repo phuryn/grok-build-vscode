@@ -40,6 +40,7 @@ function makeSidebar(): any {
   sidebar.openSessionReserved = vi.fn(async (id: string) => {
     sidebar.loads.push(id);
     sidebar.focused.activeSessionId = id;
+    sidebar.focused.client = { sessionId: id };
   });
   sidebar.openRemoteSessionReserved = vi.fn(async (_clientId: string, id: string) => { sidebar.loads.push(`remote:${id}`); });
   sidebar.refuseRemoteResume = vi.fn();
@@ -138,7 +139,10 @@ describe("a click on a conversation another view is loading", () => {
 
   it("tells the view when the open ends without the conversation", async () => {
     const sidebar = makeSidebar();
-    sidebar.openSessionReserved = vi.fn(async () => { /* startSession swallowed a failed load */ });
+    sidebar.openSessionReserved = vi.fn(async () => {
+      // A failed load keeps the requested id but has no live client.
+      sidebar.focused.activeSessionId = "conv-1";
+    });
     await sidebar.openSession("conv-1");
     expect(sidebar.local.at(-1)).toEqual({ type: "sessionOpening", sessionId: "conv-1", failed: true });
   });

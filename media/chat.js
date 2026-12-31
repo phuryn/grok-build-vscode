@@ -9390,6 +9390,12 @@
    *  The highlight stays on it until the host confirms or reports `failed`,
    *  rather than snapping back after ten seconds of a slow load. */
   function noteSessionOpening(msg) {
+    // VS Code's Projects view sends the click to the host directly. Give it
+    // the same draft and pending Send as a click in this page's rail.
+    if (!IS_REMOTE && !IS_DESKTOP_CLIENT && !editorChat && !state.railTransition && !pendingNewOpen &&
+        msg?.sessionId && !msg.failed && !msg.queued && state.hostCaps?.composerDraftSessionBound) {
+      startRailResumeTransition(msg.sessionId);
+    }
     const t = state.railTransition;
     const expected = state.railExpectedIdentity;
     if (msg?.failed && msg.sessionId && (msg.sessionId === expected?.sessionId || msg.sessionId === localOpening?.sessionId)) {
@@ -23377,6 +23383,12 @@ ${fullText}`
     collapsePermissionCard(el, opt && opt.kind, fallbackTitle);
   }
 
+  /** The chat this card is drawn in. `req.sessionId` can name a subagent's own
+   *  session, which the host would not recognise as the chat. */
+  function cardOwner() {
+    return renderedSessionId ? { sessionId: renderedSessionId } : {};
+  }
+
   function renderPermissionActions(el, requestId, cardTitle, rawOptions) {
     const oldActions = el.querySelector(".card-actions");
     if (oldActions) oldActions.remove();
@@ -23411,6 +23423,7 @@ ${fullText}`
         if (state.sessionSuperseded) return;
         vscode.postMessage({
           type: "permissionAnswer",
+          ...el._cardOwner,
           requestId,
           optionId: opt.optionId,
         });
@@ -23476,6 +23489,7 @@ ${fullText}`
     const hasPlan = !!planText.trim();
     const el = document.createElement("div");
     el.className = "card plan permission";
+    el._cardOwner = cardOwner();
     el.dataset.permReqId = String(req.id);
     el._permTitle = req.toolCall?.title || "Plan review";
     el._planShown = hasPlan;
@@ -23933,6 +23947,7 @@ ${fullText}`
     const options = helperConsent ? req.options?.map(option => ({ ...option,
       name: option.optionId === "yes" ? l10n("Yes, in this project") : l10n("No, {0} does it alone", helperConsent.lead),
     })) : req.options;
+    el._cardOwner = cardOwner();
     const { buttons, defaultIndex } = renderPermissionActions(el, req.id, cardTitle, options);
     appendTranscriptChild(el);
     el.querySelectorAll("pre").forEach((pre) => pre._syncOverflowAffordance?.());
@@ -24105,6 +24120,7 @@ ${fullText}`
   }
 
   function addQuestionCard(req, questionKey) {
+    const owner = cardOwner();
     clearWelcome();
     hideGrokking();
     commitAgentTurn();
@@ -24255,7 +24271,7 @@ ${fullText}`
       const vibeAnswers = (claude || state.activeProvider === "vibe") && questions.every(q => typeof q.key === "string")
         ? Object.fromEntries(questions.map((q, i) => claude && otherSelected[i]
           ? [q.key + "_custom", otherText[i].trim()] : [q.key, q.multiSelect ? picked[i] : picked[i][0]])) : undefined;
-      vscode.postMessage({ type: "questionAnswer", requestId: req.id, answers, annotations: {}, ...(vibeAnswers ? { vibeAnswers } : {}) });
+      vscode.postMessage({ type: "questionAnswer", ...owner, requestId: req.id, answers, annotations: {}, ...(vibeAnswers ? { vibeAnswers } : {}) });
     };
 
     const sizeRestoredInputs = [];
@@ -24421,7 +24437,7 @@ ${fullText}`
       skipped = true;
       el._showsAnswer = true;
       collapse();
-      vscode.postMessage({ type: "questionCancel", requestId: req.id });
+      vscode.postMessage({ type: "questionCancel", ...owner, requestId: req.id });
     };
     el.appendChild(skip);
 
@@ -24653,6 +24669,7 @@ ${fullText}`
   }
 
   function addPlanCard(req) {
+    const owner = cardOwner();
     clearWelcome();
     hideGrokking();
     // Finalize any in-flight Thinking / agent / tool group so it doesn't sit
@@ -24701,6 +24718,7 @@ ${fullText}`
         const comment = withComment ? feedback.value.trim() : "";
         vscode.postMessage({
           type: "exitPlanAnswer",
+          ...owner,
           requestId: req.id,
           verdict,
           ...(comment ? { comment } : {}),
@@ -25766,7 +25784,7 @@ ${fullText}`
     remoteBtn.setAttribute("aria-label", remoteBtn.title);
   }
 
-  function focusedRemoteHandoffSessionId() {
+  function boundComposerSessionId() {
     // The composer follows the navigation gesture, including correlated New
     // drafts. activeSessionId can still name the conversation being left.
     if (composerExpectedSessionId || pendingComposerDrafts.has(composerSessionId)) return undefined;
@@ -25775,7 +25793,7 @@ ${fullText}`
 
   function syncFocusedRemoteHandoff() {
     if (!remoteHandoff?.followsFocus) return;
-    const sessionId = focusedRemoteHandoffSessionId();
+    const sessionId = boundComposerSessionId();
     if (remoteHandoff.sessionId === sessionId) return;
     remoteHandoff.sessionId = sessionId;
     remoteHandoff.result = null;
@@ -25805,7 +25823,7 @@ ${fullText}`
       return;
     }
     remoteHandoff = { source, followsFocus: !sessionId,
-      sessionId: sessionId || focusedRemoteHandoffSessionId(),
+      sessionId: sessionId || boundComposerSessionId(),
       repoCwd, afterLink: !!afterLink, requested: false, requestId: ++remoteHandoffSerial };
     if (!remoteHandoffPopover) {
       remoteHandoffPopover = document.createElement("div");
@@ -26187,7 +26205,10 @@ ${fullText}`
   function sendComposerText(text, visibleChips, requestedChips, launch) {
     // A linked chat with history cannot be replaced in place by a picker.
     const firstPrompt = IS_REMOTE && !state.sessionName?.hasHistory && transcriptHasNoTurns(true);
-    const sessionId = IS_REMOTE && !firstPrompt ? state.activeSessionId : launch?.sessionId;
+    // An empty chat can change id with the first model pick. Only a host
+    // that binds drafts can distinguish its first Send from the previous chat.
+    const localId = !IS_REMOTE && state.hostCaps?.composerDraftSessionBound && !composerNewDraftKey && boundComposerSessionId();
+    const sessionId = IS_REMOTE && !firstPrompt ? state.activeSessionId : launch?.sessionId || localId;
     agentErrorHandBack = null;
     state.busy = true;
     renderNewProjectSwitcher();
@@ -31097,6 +31118,13 @@ ${fullText}`
           el._resolveConfirm();
         }
         resetForNewSession();
+        // A named clear commits the destination even if startup fails before
+        // sessionName. Keep renderedSessionId for the agent's real handshake.
+        const resumeId = msg.preview?.sessionId || msg.resumeId;
+        if (resumeId) {
+          confirmComposerSession(resumeId);
+          state.activeSessionId = resumeId;
+        }
         if (msg.preview) showIdlePreview(msg.preview);
         break;
       case "onboarding":
