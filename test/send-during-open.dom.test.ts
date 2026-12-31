@@ -962,3 +962,24 @@ it("keeps a bound New's draft if the link drops before the screen changes", asyn
     expect(h.input.value).toBe(prompt);
   } finally { await h.window.happyDOM.close(); }
 });
+
+it("sends once after the idle preview is replaced, even with the same prompt", async () => {
+  const h = bootChat();
+  try {
+    h.openB();
+    h.frame({ type: "clearMessages", preview: { sessionId: "b", messages: [{ type: "userMessage", text: prompt }] } });
+    h.frame({ type: "setBusy", value: true, locked: true });
+    h.frame({ type: "historyReplay", active: true });
+    h.typeDraft();
+    h.expectWaiting();
+    h.frame({ type: "userMessageChunk", text: prompt });
+    h.frame({ type: "messageChunk", text: "old answer" });
+    h.frame({ type: "historyReplay", active: false });
+    h.identify("b", alpha.cwd);
+    expect(h.requests()).toEqual([]);
+    h.frame({ type: "setBusy", value: false });
+    expect(h.requests()).toEqual([{ type: "send", sessionId: "b", text: prompt }]);
+    h.frame({ type: "userMessage", text: prompt });
+    expect([...h.doc.querySelectorAll("#messages .msg")].map(el => el.classList[1])).toEqual(["user", "agent", "user"]);
+  } finally { await h.window.happyDOM.close(); }
+});

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Reopen a recently closed idle chat and read its messages while the agent starts. The latest history replaces them in place.
+
 ## 5.6.4 — 2026-12-31
 
 **Tag any chat with `@`, and clearer tool names.**

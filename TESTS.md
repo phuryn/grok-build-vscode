@@ -915,6 +915,19 @@ The operator runs `npm run smoke:acp -- --provider=<claude|muse> --scenario=<sto
   and sends standalone media for image generation and agent-message images.
   `test/remote-policy.test.ts` checks that remote inlining preserves the tool ID
   and full-image handle when inlining a file within the 25 MiB full-image cap. Thumbnail tests also check the 96 KiB thumbnail cap.
+- `open-timing`, `delete-session-rehome` and `sidebar-session-replay` hold a
+  fake load open and check idle previews, eviction, deletion, switching views,
+  a phone reading a chat at the pool cap, reopening a chat still held by a
+  linked tab, editor binding, remote filtering,
+  failed loads and the agent's counters and fork points. `send-during-open`
+  checks a waiting Enter when the same text appears in history.
+- `history-replay-scroll.dom` checks the preview at each frame, including a
+  reader above the bottom, a typed draft, a failed load and an empty result.
+  To repeat with jsdom 26 available to Node, set `TEST_JSDOM=1` and run
+  `npx vitest run test/history-replay-scroll.dom.test.ts -t "idle history handover"`.
+- After `npm run compile`, run `node test/transcript-readability.screens.mjs .verification/idle --idle`
+  to sample animation frames during a slow fake load and save the preview,
+  held and loaded views at desktop and phone widths in both themes.
 - After `npm run compile`, run `node test/transcript-readability.screens.mjs .screens chrome`
   to capture both themes at desk and 390 px touch widths in an installed Chrome.
   The local browser fixture also checks the strip and scroll position before and

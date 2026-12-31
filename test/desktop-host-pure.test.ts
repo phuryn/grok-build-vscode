@@ -4402,7 +4402,13 @@ describe("local workspace switch serialization (P1-2)", () => {
     const reservedEnd = sidebar.indexOf("private revealAndFocusComposer", reservedStart);
     const reservedBody = sidebar.slice(reservedStart, reservedEnd);
     expect(reservedBody).toContain("await this.followSessionWorkspace(s)");
-    expect(reservedBody).toContain("await this.followSessionWorkspace(this.focused)");
+    // A later click can change focus during the workspace switch. Each cold
+    // path must start the same session whose project it followed.
+    for (const session of ["held", "target"]) {
+      const follow = reservedBody.indexOf(`await this.followSessionWorkspace(${session})`);
+      expect(follow).toBeGreaterThanOrEqual(0);
+      expect(reservedBody.indexOf(`await this.startSession(id, ${session},`)).toBeGreaterThan(follow);
+    }
     expect(reservedBody).not.toMatch(/await this\.switchLocalWorkspaceFolder\(/);
     expect(sidebar).toContain("await this.switchLocalWorkspaceFolderExclusive(target, { warnOnRefusal: false })");
   });

@@ -4922,6 +4922,7 @@
 
   /** Destinations under "Continue in a new chat". */
   function continueChatDestinations() {
+    if (state.idlePreviewId) return [];
     const legacyFork = globalThis.GrokWebviewHelpers.providerSupports(state.activeProvider, "fork") || state.wholeForkSessionId === state.activeSessionId && !!state.activeSessionId;
     const fork = legacyFork || turnForkAvailable();
     const dests = fork ? [
@@ -10097,7 +10098,7 @@
   function finishOpeningSend(msg) {
     const t = localOpening;
     const sessionId = t.boundSessionId || t.sessionId;
-    if (!sessionId || state.busyLocked || state.startupStatus) return;
+    if (!sessionId || state.busyLocked || state.startupStatus || state.idlePreviewId) return;
     if (t.kind === "resume" && (msg.type !== "setBusy" || renderedSessionId !== sessionId)) return;
     const named = state.sessionName?.sessionId;
     if (!named || !renderedSessionId || (named !== sessionId && named === t.previousSessionId)) return;
@@ -14570,7 +14571,7 @@
     }
   }
 
-  function applyHistoryWindow(held) {
+  function applyHistoryWindow(held, turns = historyWindowTurns()) {
     const dropped = held.find(m => m.type === "historyBatch" && "droppedUserBubbles" in m)?.droppedUserBubbles;
     state.droppedUserBubbles = !IS_REMOTE ? 0
       : Number.isSafeInteger(dropped) && dropped >= 0 ? dropped : null;
@@ -14587,7 +14588,7 @@
         || countHistoryReplayCounters(frames).userMsgCount >= LEGACY_REMOTE_HISTORY_USER_LIMIT;
       state.rewindNeedsReplay = state.legacyHistoryMayBeTrimmed && frames.some(m => m.type === "truncateMessages");
     }
-    const split = splitHistoryWindow(held, historyWindowTurns());
+    const split = splitHistoryWindow(held, turns);
     if (split.suffix.some((m) => m.type === "forkPointsCleared")) {
       split.prefix = stripForkActions(split.prefix);
     } else {
@@ -14685,7 +14686,7 @@
   }
 
   function loadEarlierHistory(all) {
-    if (state.replaying || state.historyHydrating) return false;
+    if ((state.replaying && !state.idlePreviewId) || state.historyHydrating) return false;
     if (!state.historyPrefix.length) return false;
     const turns = all ? state.historyPrefixUserCount : HISTORY_PREPEND_USER_TURNS;
     const split = splitHistoryWindow(state.historyPrefix, Math.max(1, turns));
@@ -14818,7 +14819,7 @@
   }
 
   function maybeLoadEarlierHistory() {
-    if (state.replaying || state.historyHydrating) return;
+    if ((state.replaying && !state.idlePreviewId) || state.historyHydrating) return;
     if (!state.historyPrefix.length) return;
     if (state.stickToBottom) return;
     if (messagesEl.scrollTop > HISTORY_PREPEND_PX) return;
@@ -14874,7 +14875,58 @@
     }
   }
 
+  // A second pass over the same chat must keep its composer, startup lock,
+  // identity and any plan/permission queues sent just before session/load.
+  function resetTranscript() {
+    state.pendingDiffByToolCallId.clear();
+    state.toolItemsByToolCallId.clear();
+    state.hiddenHelperTools.clear();
+    state.agentMessageTargets.clear();
+    state.toolFailuresById.clear();
+    state.mediaGenCallIds.clear();
+    clearWorkflowPin();
+    state.subagentCards.clear();
+    state.runProgressCards.clear();
+    submittedDelegatedStops.clear();
+    // Question/restored-card maps too, or a new session's tool updates could
+    // attach to the previous session's (now-detached) cards by toolCallId.
+    state.questionToolCalls.clear();
+    state.restoredCardsByToolCallId.clear();
+    state.pendingCommandDetails = [];
+    liveCommandOutputs.clear();
+    state.toolExpandOverride = null; // the Expand/Collapse All latch is per-session; a swap/restore starts clean (the replay buffer re-applies it for a warm re-focus)
+    state.turnAgentActionsEl = null;
+    clearWorkingRow();
+    state.turn = newTurn();
+    state.activeAgentEl = null;
+    state.activeAgentRaw = "";
+    state.activeThoughtEl = null;
+    state.activeThoughtHdrEl = null;
+    state.thoughtBuffer = "";
+    state.activeToolGroupEl = null;
+    clearHistoryWindow();
+    state.exportEvents = [];
+    state.exportWindowed = false;
+    state.userMsgCount = 0;
+    state.interjectionCount = 0;
+    state.historyEventCount = 0;
+  }
+
+  function showIdlePreview(preview) {
+    state.idlePreviewId = preview.sessionId;
+    // The usual deferred clear keeps the old title until sessionName. This
+    // transcript already belongs to the destination, even if its name is late.
+    if (state.sessionName && state.sessionName.sessionId !== preview.sessionId) resetSessionChrome();
+    handleHostMessage({ type: "historyReplay", active: true });
+    handleHostMessage({ ...preview, type: "historyBatch" });
+    handleHostMessage({ type: "historyReplay", active: false, preview: true });
+  }
+
   function resetForNewSession() {
+    if (state.idlePreviewId && $("welcome-onboarding")?.parentElement === messagesEl) {
+      $("welcome").appendChild($("welcome-onboarding"));
+    }
+    state.idlePreviewId = null;
     dismissQueueUndo();
     state.nextEffort = null;
     renderedSessionId = null;
@@ -14942,41 +14994,12 @@
       }
     }
     state.welcomeVisible = true;
-    state.pendingDiffByToolCallId.clear();
-    state.toolItemsByToolCallId.clear();
-    state.hiddenHelperTools.clear();
-    state.agentMessageTargets.clear();
-    state.toolFailuresById.clear();
-    state.mediaGenCallIds.clear();
-    clearWorkflowPin();
-    state.subagentCards.clear();
-    state.runProgressCards.clear();
-    submittedDelegatedStops.clear();
-    // Question/restored-card maps too, or a new session's tool updates could
-    // attach to the previous session's (now-detached) cards by toolCallId.
-    state.questionToolCalls.clear();
-    state.restoredCardsByToolCallId.clear();
-    state.pendingCommandDetails = [];
-    liveCommandOutputs.clear();
-    state.toolExpandOverride = null; // the Expand/Collapse All latch is per-session; a swap/restore starts clean (the replay buffer re-applies it for a warm re-focus)
-    state.turnAgentActionsEl = null;
-    clearWorkingRow();
-    state.turn = newTurn();
-    state.activeAgentEl = null;
-    state.activeAgentRaw = "";
-    state.activeThoughtEl = null;
-    state.activeThoughtHdrEl = null;
-    state.thoughtBuffer = "";
-    state.activeToolGroupEl = null;
+    resetTranscript();
     state.replaying = false;
     state.replayDepth = 0;
     receiveBackgroundCommands([]);
-    clearHistoryWindow();
-    state.exportEvents = [];
-    state.exportWindowed = false;
     state.planHistoryQueue = [];
     state.permissionHistoryQueue = [];
-    state.userMsgCount = 0;
     state.feedbackAvailable = false;
     state.turnRating = 0;
     state.steerSupported = false;
@@ -14985,8 +15008,6 @@
     state.turnForkSessionId = null;
     state.wholeForkSessionId = null;
     document.body.classList.remove("turn-fork-supported");
-    state.interjectionCount = 0;
-    state.historyEventCount = 0;
     state.lastTurnUsage = null;
     state.sessionUsage = null;
     state.subscriptionWindows = [];
@@ -16356,7 +16377,7 @@
       // that stopped being true when the confirmation moved in-chat. Visibility
       // is decided in refreshUserRewindButtons, which also owns the provider
       // gate — so a session that switches provider does not need re-rendering.
-      if (role === "user") {
+      if (role === "user" && !state.idlePreviewId) {
         const rewindBtn = document.createElement("button");
         rewindBtn.className = "msg-action-btn msg-rewind-btn";
         rewindBtn.type = "button";
@@ -16450,6 +16471,7 @@
   }
 
   function addForkAction(actions, messageId, edit = false) {
+    if (state.idlePreviewId) return;
     if (!actions || typeof messageId !== "string" || !messageId) return;
     let btn = actions.querySelector(".msg-fork-btn");
     if (!btn) {
@@ -28401,7 +28423,7 @@ ${fullText}`
     if (!msg || typeof msg !== "object") return;
     observeInputNeededSound(msg);
     observePreferences(msg);
-    if (state.replayHold && msg.type !== "historyReplay" && REPLAY_HOLD_TYPES.has(msg.type)) {
+    if (state.replayHold && !state.historyHydrating && msg.type !== "historyReplay" && REPLAY_HOLD_TYPES.has(msg.type)) {
       state.replayHeld.push(msg);
       return;
     }
@@ -29960,6 +29982,13 @@ ${fullText}`
           addMessage("user", msg.text);
           break;
         }
+        // A stored prompt cannot acknowledge a new submission with the same text.
+        if (state.idlePreviewId && state.replaying) {
+          state.skipUserBubble = false;
+          beginPrompt(msg.steer);
+          addMessage("user", wire, msg.chips || [], { steer: msg.steer, timestampMs: msg.timestampMs });
+          break;
+        }
         if (Array.isArray(msg.contributionIds)) {
           for (const id of msg.contributionIds) confirmQueueSubmit(id, !msg.stopAndSend, msg.steerUncertain);
         }
@@ -30122,8 +30151,25 @@ ${fullText}`
             state.replayHold = false;
             const held = state.replayHeld;
             state.replayHeld = [];
-            applyHistoryWindow(held);
-            pruneReplayedQuestionDrafts();
+            let turns = historyWindowTurns();
+            if (state.idlePreviewId && !msg.preview && !msg.failed) {
+              // Keep any earlier pages the reader reached during the load.
+              if (!state.stickToBottom) {
+                const total = countHistoryReplayCounters(flattenHistoryMessages(held)).userMsgCount;
+                turns = Math.max(turns, total - state.historyPrefixUserCount);
+              }
+              if (restoreScroll.kind === "none") captureRestoreScroll();
+              state.idlePreviewId = null;
+              markTranscriptPendingClear();
+              resetTranscript();
+            }
+            if (state.idlePreviewId && msg.failed) {
+              state.planHistoryQueue = [];
+              state.permissionHistoryQueue = [];
+            } else {
+              applyHistoryWindow(held, turns);
+              if (!msg.preview) pruneReplayedQuestionDrafts();
+            }
           }
           // Startup also sets busy, but only an unlocked turn can still stream.
           const running = state.busy && !state.busyLocked;
@@ -31039,6 +31085,7 @@ ${fullText}`
           el._resolveConfirm();
         }
         resetForNewSession();
+        if (msg.preview) showIdlePreview(msg.preview);
         break;
       case "onboarding":
           if (!msg.provider || msg.provider === state.onboardingChecking) state.onboardingChecking = "";
@@ -31048,6 +31095,12 @@ ${fullText}`
           showOnboarding(msg.state, { platform: msg.platform, reason: msg.reason, provider: msg.provider, device: msg.device }, () => {
             if (msg.launched) markOnboardingLaunchedByHost(msg.provider);
           });
+          // A failed resume can leave a readable preview instead of the welcome.
+          // Keep the original sign-in/install actions available below the messages.
+          if (state.idlePreviewId && $("welcome-onboarding")?.childElementCount) {
+            appendTranscriptChild($("welcome-onboarding"));
+            scrollToBottom();
+          }
           // Mirror the device flow into Settings → Providers. The welcome card
           // above cannot render over a painted conversation, so for a click
           // made from the settings overlay this mirror IS the feedback.

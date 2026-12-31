@@ -375,6 +375,8 @@ export class Session {
    * *any* load is in progress (`runExclusiveHistoryLoad`).
    */
   replaying = false;
+  /** Identifies a display-only copy even before the agent confirms activeSessionId. */
+  idlePreviewId?: string;
   replayTimes?: Map<string, import("./sessions").ReplyTime>;
 
   /**

@@ -4,12 +4,16 @@ import { mkdir } from "node:fs/promises";
 import { relative, resolve } from "node:path";
 import { chromium } from "playwright";
 import { GrokSidebar } from "../out/sidebar.js";
+import { IdleHistory } from "../out/idle-history.js";
+import { Session } from "../out/session.js";
+import { bracketRemoteSnapshot, transformHostMsgForRemote } from "../out/remote-policy.js";
 import { Uri } from "../out/host.js";
 import { DESKTOP_THEME_CSS } from "../out/desktop/electron-webview.js";
 import { hostMsg } from "../scripts/desk-stick-to-bottom.mjs";
 
 const out = resolve(process.argv[2] || ".screens");
-const channel = process.argv[3];
+const idleOnly = process.argv.includes("--idle");
+const channel = process.argv[3] === "--idle" ? undefined : process.argv[3];
 const origin = "https://transcript.test";
 const sidebar = Object.assign(Object.create(GrokSidebar.prototype), {
   host: { language: "en" },
@@ -172,7 +176,10 @@ async function captureStageOne(page, surface, theme, width, height) {
   const keep = dialog.getByRole("button", { name: "Keep files", exact: true });
   const undo = dialog.getByRole("button", { name: "Undo files", exact: true });
   const cancel = dialog.getByRole("button", { name: "Cancel", exact: true });
-  await page.locator(".msg-rewind-btn:not([hidden])").click();
+  // Older prompts reveal their actions on hover, tap or keyboard focus.
+  const rewind = page.locator(".msg-rewind-btn:not([hidden])");
+  await rewind.focus();
+  await rewind.click();
   assert.equal(await dialog.locator(".confirm-body").innerText(),
     "This also removes one later turn. The prompt returns to the composer. Grok can also undo the file changes it made after that point.");
   assert.ok(await keep.evaluate(el => document.activeElement === el && el.classList.contains("confirm-primary") && getComputedStyle(el).outlineStyle !== "none"));
@@ -450,6 +457,83 @@ async function captureCommandStepAndMuseReply(page, surface, theme, width, heigh
   console.log(`Codex command step and Muse follow-up checked at ${surface} ${width}px, ${theme}`);
 }
 
+async function captureIdleResume(page, surface, theme) {
+  const phone = surface === "phone";
+  const pinned = theme === "dark";
+  const id = "garden";
+  const session = new Session();
+  const post = frame => hostMsg(page, frame);
+  const idleHistory = new IdleHistory();
+  const turns = Array.from({ length: 10 }, (_, i) => [
+    { type: "userMessage", text: `What should I plant in bed ${i + 1}?` },
+    { type: "messageChunk", text: "Plant **carrots** in the loose soil along the sunny edge. Leave room for a row of spring onions and water the seeds gently." },
+  ]).flat();
+  Object.assign(session, { activeSessionId: id, client: {}, buffer: turns });
+  idleHistory.keep(session, "/garden");
+  session.buffer = [];
+  session.idlePreviewId = id;
+  const frames = [];
+  const host = Object.assign(Object.create(GrokSidebar.prototype), {
+    idleHistory, sessionCwd: () => "/garden", refreshWorkflowCompletions() {},
+    emit(s, m) { s.buffer.push(m); if (!phone) frames.push(m); },
+    sendRemoteHistorySnapshot(s) { if (phone) frames.push(...bracketRemoteSnapshot(s.buffer)); },
+  });
+  const clear = host.replayClear(session);
+  await post({ type: "sessionName", sessionId: "previous", name: "Previous chat" });
+  await post({ type: "sessionOpening", sessionId: id });
+  await post(phone ? transformHostMsgForRemote(clear, {}) : clear);
+  await post({ type: "setBusy", value: true, locked: true });
+  await post({ type: "startupStatus", provider: "grok", stage: "loading", elapsedMs: 200 });
+  await post({ type: "session", sessionId: id, provider: "grok", currentModelId: "grok-build",
+    models: [{ modelId: "grok-build", name: "Grok Build" }] });
+  let release;
+  const slowLoad = host.replayLoadedHistory(session, async () => {
+    for (const m of turns) host.emit(session, m.type === "userMessage" ? { ...m, type: "userMessageChunk" } : m);
+    await new Promise(resolve => { release = resolve; });
+    host.emit(session, { type: "messageChunk", text: " Add mulch once the seedlings come up." });
+  }, id);
+  const flush = async () => { for (const m of frames.splice(0)) await post(m); };
+  await flush();
+  const messages = page.locator("#messages");
+  await messages.evaluate((el, pinned) => {
+    if (!pinned) {
+      el.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true }));
+      el.scrollTop -= 320;
+    }
+  }, pinned);
+  await page.locator(pinned ? "#messages.stick-to-bottom" : "#messages:not(.stick-to-bottom)").waitFor();
+  await messages.evaluate(el => {
+    window.samples = [];
+    function sample() {
+      window.samples.push([el.querySelectorAll(".msg.user").length, el.querySelectorAll(".msg.agent").length,
+        el.scrollTop, el.scrollHeight - el.scrollTop - el.clientHeight, el.querySelector("#welcome").hidden]);
+      window.sampling = requestAnimationFrame(sample);
+    }
+    sample();
+  });
+  const shot = phase => page.screenshot({ path: `${out}/idle-${surface}-${pinned ? "bottom" : "reading"}-${phase}.png` });
+  assert.ok(!((await page.locator(".top-bar").innerText()).includes("Previous chat")));
+  await shot("preview");
+  await page.waitForTimeout(350);
+  release();
+  await slowLoad;
+  const end = frames.pop();
+  await flush();
+  await shot("held");
+  await post(end);
+  await post({ type: "sessionName", sessionId: id, name: "Planning a kitchen garden", hasHistory: true });
+  await post({ type: "setBusy", value: false });
+  await shot("loaded");
+  assert.match(await messages.innerText(), /Add mulch/);
+  const samples = await page.evaluate(() => { cancelAnimationFrame(window.sampling); return window.samples; });
+  assert.ok(samples.length > 3);
+  for (const [users, replies, top, gap, hidden] of samples) {
+    assert.deepEqual([users, replies, hidden], [10, 10, true]);
+    assert.ok(pinned ? Math.abs(gap) <= 2 : Math.abs(top - samples[0][2]) <= 1, JSON.stringify([samples[0], top, gap]));
+  }
+  console.log(`Idle resume ${surface} ${theme} checked ${samples.length} frames`);
+}
+
 const browser = await chromium.launch({ channel });
 try {
   for (const [surface, width, height] of [["desk", 1280, 800], ["phone", 390, 844]]) {
@@ -490,6 +574,12 @@ try {
         models: [{ modelId: "grok-build", name: "Grok Build" }] });
       await hostMsg(page, { type: "modeChanged", modeId: "agent", modes: [{ id: "agent", name: "Agent" }] });
       await hostMsg(page, { type: "setBusy", value: false });
+      if (idleOnly) {
+        await captureIdleResume(page, surface, theme);
+        assert.deepEqual(errors, []);
+        await page.close();
+        continue;
+      }
       const images = await page.evaluate(() => ["#126a66", "#314d82", "#634584"].map((color, i) => {
         const canvas = document.createElement("canvas");
         canvas.width = 480;
@@ -595,6 +685,7 @@ try {
       await captureStageThree(page, surface, theme, width, height);
       await captureCommandStepAndMuseReply(page, surface, theme, width, height);
       await captureLiveCommandOutput(page, surface, theme, width, height);
+      await captureIdleResume(page, surface, theme);
       assert.deepEqual(errors, []);
       await page.close();
     }

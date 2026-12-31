@@ -1013,7 +1013,7 @@ export type HostMsg =
   /** Original file bytes for device-local clipboard conversion. Unlike imageFull,
    *  these are never resized. An absent src means unavailable, never a thumbnail. */
   | { type: "imageOriginal"; fullId: string; requestId: number; src?: string }
-  | { type: "historyReplay"; active: boolean }
+  | { type: "historyReplay"; active: boolean; failed?: true }
   /** Remote reconnect snapshot delivered as one browser event. Updated clients
    *  render every nested message synchronously; older per-message frames remain
    *  valid and continue through their existing handlers. */
@@ -1066,7 +1066,8 @@ export type HostMsg =
   | { type: "backgroundCommands"; commands: BackgroundCommand[] }
   | { type: "summarizing" }
   | { type: "sessionContext" }
-  | { type: "clearMessages" }
+  // A page unaware of idle previews just clears and waits for the real replay.
+  | { type: "clearMessages"; preview?: { sessionId: string; messages: HostMsg[]; droppedUserBubbles?: number } }
   // "provider-connected" is the one SUCCESS state here: a re-check that worked
   // used to leave a bare empty session, indistinguishable from nothing having
   // happened. It clears itself when the first message paints.

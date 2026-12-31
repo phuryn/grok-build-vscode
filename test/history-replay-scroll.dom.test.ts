@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
+import { createRequire } from "node:module";
 import { bootWebview, dispatch } from "./webview-harness";
 
 const INIT = {
@@ -189,5 +190,107 @@ describe("history replay end follows the pin", () => {
     replayTranscript(window, setHeight, 1400, "fresh");
     expect(messagesOf(doc).scrollTop).toBe(1400);
     expect(messagesOf(doc).classList.contains("stick-to-bottom")).toBe(true);
+  });
+});
+
+describe("idle history handover", () => {
+  it.each(["reading", "bottom", "failed", "empty"])("keeps the transcript and draft while %s", async mode => {
+    // The usual suite needs only happy-dom. Also run these frames against jsdom
+    // with an isolated install, without adding it to the extension's dependencies.
+    const jsdom = process.env.TEST_JSDOM === "1" && new (createRequire(import.meta.url)("jsdom").JSDOM)("", {
+      url: "https://localhost/", runScripts: "outside-only", pretendToBeVisual: true,
+    });
+    const observers: MutationObserver[] = [];
+    const errors: Error[] = [];
+    if (jsdom) {
+      jsdom.window.CSS = { escape: String };
+      jsdom.window.addEventListener("error", (e: ErrorEvent) => errors.push(e.error));
+      jsdom.window.MutationObserver = class extends jsdom.window.MutationObserver {
+        constructor(fn: MutationCallback) { super(fn); observers.push(this); }
+      };
+      jsdom.window.matchMedia = () => ({ matches: false, addEventListener() {} });
+      jsdom.window.HTMLElement.prototype.scrollIntoView = () => {};
+    }
+    const { window, doc } = bootWebview({ window: jsdom ? jsdom.window : undefined });
+    try {
+      const chat = doc.getElementById("messages")!;
+      const input = doc.querySelector("textarea")!;
+      let height = 900;
+      Object.defineProperties(chat, {
+        scrollHeight: { get: () => height }, clientHeight: { value: 250 },
+      });
+      const opening = [
+        { type: "userMessage", text: "prompt", forkBefore: "old" },
+        { type: "messageChunk", text: "kept answer", forkPoint: "old" },
+        { type: "agentEnd" },
+      ];
+      const next = (type: string, fields = {}) => dispatch(window, { type, ...fields });
+      dispatch(window, INIT);
+      next("sessionName", { sessionId: "previous", name: "Previous" });
+      next("userMessage", { text: "other chat" });
+      next("sessionOpening", { sessionId: "chat" });
+      next("clearMessages", { preview: { sessionId: "chat", messages: opening } });
+      const check = () => {
+        expect(chat.querySelectorAll(".msg.user")).toHaveLength(1);
+        expect(chat.querySelectorAll(".msg.agent")).toHaveLength(1);
+        expect(chat.textContent).toContain("kept answer");
+        expect(chat.textContent).not.toMatch(/other chat|fresh answer/);
+        expect(chat.querySelector(".msg-edit-btn,.msg-rewind-btn,.msg-fork-btn")).toBeNull();
+        expect(doc.getElementById("welcome")!.hidden).toBe(true);
+      };
+      check();
+      next("setBusy", { value: true, locked: true });
+      await new Promise(resolve => window.requestAnimationFrame(resolve));
+      check();
+      input.value = "draft";
+      input.dispatchEvent(new window.Event("input", { bubbles: true }));
+      next("planHistoryQueue", { plans: [] });
+      next("historyReplay", { active: true });
+      check();
+      if (mode === "reading") {
+        chat.dispatchEvent(new window.WheelEvent("wheel", { deltaY: -120 }));
+        chat.scrollTop = 264;
+        chat.dispatchEvent(new window.Event("scroll"));
+      }
+      if (mode !== "empty") {
+        next("userMessageChunk", { text: "prompt" });
+        check();
+        next("messageChunk", { text: "fresh answer" });
+        check();
+      }
+      next("session", { sessionId: "chat", provider: "grok", models: [] });
+      await new Promise(resolve => window.requestAnimationFrame(resolve));
+      check();
+      height = 1200;
+      next("historyReplay", { active: false, failed: mode === "failed" });
+      if (mode === "failed") {
+        next("setBusy", { value: false });
+        next("error", { text: "Load failed" });
+        check();
+        expect(chat.textContent).toContain("Load failed");
+        next("onboarding", { state: "missing-cli", provider: "grok" });
+        expect(chat.querySelector("#welcome-onboarding")?.parentElement).toBe(chat);
+        expect(chat.textContent).toContain("kept answer");
+        next("clearMessages");
+        expect(doc.querySelector("#welcome #welcome-onboarding")).not.toBeNull();
+      } else if (mode === "empty") {
+        expect(chat.querySelector(".msg")).toBeNull();
+        expect(doc.getElementById("welcome")!.hidden).toBe(false);
+      } else {
+        expect(chat.querySelectorAll(".msg.user")).toHaveLength(1);
+        expect(chat.querySelectorAll(".msg.agent")).toHaveLength(1);
+        expect(chat.textContent).toContain("fresh answer");
+        expect(chat.textContent).not.toContain("kept answer");
+        next("sessionName", { sessionId: "chat", name: "Chat", hasHistory: true });
+        next("setBusy", { value: false });
+        expect(chat.scrollTop).toBe(mode === "reading" ? 264 : height);
+      }
+      expect(input.value).toBe("draft");
+      expect(errors).toEqual([]);
+    } finally {
+      for (const observer of observers) observer.disconnect();
+      if (jsdom) jsdom.window.close();
+      else await window.happyDOM.close();
+    }
   });
 });

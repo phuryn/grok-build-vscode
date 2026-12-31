@@ -7,7 +7,7 @@ vi.mock("../src/acp", async (importOriginal) => {
     setHumanWaitActive = vi.fn();
     supportsInterject(): boolean { return true; }
     // A Grok client: no standard fork route, as AcpClient answers for Grok.
-    supportsTurnFork(): boolean { return false; }
+    supportsTurnFork(): boolean { return !!slowLoad; }
     provider = "grok" as const;
     usesClientPlanGate = false;
     sessionId: string | undefined;
@@ -30,7 +30,11 @@ vi.mock("../src/acp", async (importOriginal) => {
     async loadSession(sessionId: string): Promise<{ sessionId: string }> {
       this.sessionId = sessionId;
       this.emit("session", { sessionId });
-      this.emit("messageChunk", "replayed turn");
+      if (slowLoad) {
+        this.emit("userMessageChunk", "actual prompt");
+        await slowLoad();
+      }
+      this.emit("messageChunk", "replayed turn", undefined, "actual-reply");
       this.emit("sessionLoaded", { sessionId });
       return { sessionId };
     }
@@ -173,6 +177,8 @@ describe("OpenClock", () => {
   });
 });
 
+let slowLoad: (() => Promise<void>) | undefined;
+
 function makeSidebar(cwd: string): any {
   const sidebar = Object.create(GrokSidebar.prototype) as any;
   const memento: Record<string, unknown> = {};
@@ -310,5 +316,63 @@ describe("startSession open-timing line", () => {
     // swap have no click to measure from, and a phase that vanished on those
     // paths would break the fixed-shape line a pasted log is grepped against.
     expect(line).toMatch(/^session open: resolve 0ms · /);
+  });
+});
+
+describe("reopening an idle conversation", () => {
+  it.each(["cold", "held", "switch", "failed"])("shows only its own preview during a %s load", async kind => {
+    const host = makeSidebar("/repo");
+    const old = Object.assign(new Session(), {
+      activeSessionId: "chat", cwd: "/repo", lastActiveAt: 0, hasHistory: true,
+      client: { sessionId: "chat", dispose: vi.fn(), setHumanWaitActive: vi.fn() },
+      buffer: [{ type: "userMessage", text: "previous" }, { type: "messageChunk", text: "old answer", forkPoint: "old" },
+        { type: "planHistoryQueue", plans: [{ text: "obsolete" }] }],
+    });
+    host.pool.add(old);
+    host.post = host.refreshKeepAwake = host.markRead = host.parkFocused = vi.fn();
+    host.noticeMissingDesktopWorktree = host.openManagedWorktreeWindow = vi.fn(async () => false);
+    host.dotForId = () => "none";
+    host.followSessionWorkspace = host.refreshImplicitChip = host.bindSubscriptionUsage = vi.fn();
+    host.state.get.mockImplementation((key: string, fallback: unknown) => key === "grok.sessionMeta"
+      ? { chat: { forkReplyIds: ["actual-reply"] } } : fallback);
+    GrokSidebar.prototype["reapPool"].call(host);
+    expect(host.pool.has(old)).toBe(false);
+    expect(old.buffer).toEqual([]);
+    if (kind === "held") {
+      host.remoteClients.ready("phone");
+      host.remoteClients.setActive("phone", old);
+    }
+    const frames = (): HostMsg[] => host.view.webview.postMessage.mock.calls.map(([m]: HostMsg[]) => m);
+    let release!: () => void;
+    slowLoad = () => new Promise((resolve, reject) => {
+      release = () => kind === "failed" ? reject(new Error("synthetic load failure")) : resolve();
+    });
+    try {
+      const open = kind === "held" ? host.openSessionReserved("chat") : host.startSession("chat", host.focused, "ensure");
+      await vi.waitFor(() => expect(release).toBeDefined());
+      const target = host.focused;
+      expect(target === old).toBe(kind === "held");
+      expect(frames().find(m => m.type === "clearMessages")?.preview?.messages).toEqual([
+        { type: "userMessage", text: "previous" }, { type: "messageChunk", text: "old answer", forkPoint: "old" },
+      ]);
+      expect(JSON.stringify(target.buffer)).not.toMatch(/previous|obsolete|old answer/);
+      expect(target.userMessageCount).toBe(1);
+      expect(target.historyEventCount).toBe(0);
+      expect(target.forkPoints.observed.size).toBe(0);
+      if (kind === "switch") host.focused = new Session();
+      release();
+      await open;
+      const ends = frames().filter(m => m.type === "historyReplay" && !m.active);
+      if (kind === "failed") {
+        expect(ends).toEqual([{ type: "historyReplay", active: false, failed: true }]);
+        expect(frames().some(m => m.type === "error" && m.text.includes("synthetic load failure"))).toBe(true);
+        return;
+      }
+      expect(ends).toHaveLength(kind === "switch" ? 0 : 1);
+      expect(frames().filter(m => m.type === "messageChunk")).toHaveLength(kind === "switch" ? 0 : 1);
+      expect(target.historyEventCount).toBe(1);
+      expect([...target.forkPoints.observed]).toEqual(["actual-reply"]);
+      expect(host.idleHistory.has("chat")).toBe(false);
+    } finally { slowLoad = undefined; }
   });
 });

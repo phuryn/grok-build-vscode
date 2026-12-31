@@ -107,6 +107,8 @@ export function presentChatMentions(frame: HostMsg): HostMsg {
         items: frame.items.map(text => decodeChatMentions(text).text),
         queued: frame.queued?.map(visibleText),
       };
+    case "clearMessages":
+      return frame.preview ? { ...frame, preview: { ...frame.preview, messages: presentChatMentionHistory(frame.preview.messages) } } : frame;
     case "historyBatch":
       return { ...frame, messages: presentChatMentionHistory(frame.messages) };
     default:

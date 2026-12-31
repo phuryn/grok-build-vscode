@@ -4,6 +4,7 @@ import path from "node:path";
 import type { HostMsg, ToolCallPayload } from "../src/protocol";
 import { REMOTE_HISTORY_USER_LIMIT } from "../src/remote-policy";
 import { historyEventCount, truncateReplayBuffer } from "../src/rewind";
+import { IdleHistory } from "../src/idle-history";
 import { Session } from "../src/session";
 import type { SessionMetaOverride } from "../src/sessions";
 import { GrokSidebar } from "../src/sidebar";
@@ -546,5 +547,111 @@ describe("live state after replay without a buffered handshake", () => {
     sidebar.emit(session, steering);
     expect(session.buffer).toEqual(before);
     for (const frames of [local, editor, remote]) expect(frames).toEqual([steering]);
+  });
+});
+
+describe("idle history", () => {
+  function idle(id: string, text = id) {
+    const s = new Session();
+    s.activeSessionId = id;
+    s.client = { sessionId: id } as Session["client"];
+    s.buffer = [{ type: "userMessage", text }];
+    return s;
+  }
+
+  it("evicts oldest by both count and UTF-8 bytes and skips one oversized chat", () => {
+    const size = Buffer.byteLength(JSON.stringify(idle("a", "🌱").buffer));
+    const cache = new IdleHistory(2 * size, 2);
+    for (const id of ["a", "b", "c"]) cache.keep(idle(id), "/work");
+    expect(cache.has("a")).toBe(false);
+    expect(cache.has("b")).toBe(true);
+    cache.keep(idle("big", "🌱".repeat(size)), "/work");
+    expect(cache.has("big")).toBe(false);
+    expect(cache.has("b")).toBe(true);
+    cache.keep(idle("d", "🌱🌱"), "/work");
+    expect(cache.has("b")).toBe(false);
+    expect(cache.has("c")).toBe(false); // One UTF-8 byte over with c.
+    expect(cache.has("d")).toBe(true);
+    expect(cache.read("d", "claude", "/work")).toBeUndefined();
+    expect(cache.read("d", "grok", "/elsewhere")).toBeUndefined();
+    cache.forgetProvider("grok");
+    expect(cache.has("d")).toBe(false);
+  });
+
+  it.each([1, 1024])("keeps a visible phone readable at the pool cap with a %i byte limit", limit => {
+    const chat = idle("chat", "still reading");
+    const { sidebar, remote } = replayHost(chat);
+    sidebar.focused = new Session();
+    sidebar.editorChats.clear();
+    sidebar.pool = new Set([chat, ...Array.from({ length: 8 }, () => Object.assign(new Session(), { status: "working" }))]);
+    sidebar.buildPinnedSessions = sidebar.buildRecentSessions = () => ({ entries: [] });
+    sidebar.idleHistory = new IdleHistory(limit);
+    sidebar.disposeSession = (s: Session) => { s.client = undefined; sidebar.pool.delete(s); };
+    sidebar.reapPool();
+    expect(remote.find(m => m.type === "historyBatch")?.messages).toEqual([{ type: "userMessage", text: "still reading" }]);
+    expect(chat.buffer).toEqual([]);
+    expect(!!sidebar.replayClear(chat).preview).toBe(limit === 1024);
+  });
+
+  it("skips crashed, deleted and DeepSeek sessions and unresolved work", () => {
+    const cache = new IdleHistory();
+    cache.keep(Object.assign(idle("crashed"), { client: undefined }), "/work");
+    cache.keep(Object.assign(idle("deleted"), { deleted: true }), "/work");
+    cache.keep(Object.assign(idle("deepseek"), { provider: "deepseek" }), "/work");
+    for (const id of ["crashed", "deleted", "deepseek"]) expect(cache.has(id)).toBe(false);
+    const s = idle("chat");
+    s.buffer.push({ type: "agentStart" }, { type: "toolCall", call: { toolCallId: "unfinished", status: "in_progress" } },
+      { type: "questionRequest" } as HostMsg, { type: "permissionRequest" } as HostMsg);
+    cache.keep(s, "/work");
+    expect(cache.read("chat", "grok", "/work")).toEqual([{ type: "userMessage", text: "chat" }]);
+  });
+
+  it.each([false, true])("shows the trimmed preview on attach and replaces it on load success only (failure=%s)", async failed => {
+    const old = idle("chat");
+    old.buffer = Array.from({ length: 12 }, (_, i) => ({ type: "userMessage", text: "turn-" + i }));
+    old.buffer.push({ type: "media", media: "video", src: "desk-only", path: "video.mp4" });
+    const target = idle("chat");
+    target.buffer = [];
+    const { sidebar, tab, editor, local, remote } = replayHost(target);
+    delete sidebar.localizeHistoryMessage;
+    sidebar.view.webview.asWebviewUri = () => "sidebar-link";
+    Object.assign(tab.panel.webview, { asWebviewUri: () => "editor-link" });
+    sidebar.idleHistory = new IdleHistory();
+    sidebar.idleHistory.keep(old, process.cwd());
+    sidebar.emit(target, sidebar.replayClear(target, "chat"));
+    expect(JSON.stringify(local)).toContain("sidebar-link");
+    expect(JSON.stringify(editor)).toContain("editor-link");
+    expect(JSON.stringify(remote)).not.toContain("video.mp4");
+    const page = bootWebview({ remote: true });
+    const desk = bootWebview();
+    let release!: () => void;
+    const load = sidebar.replayLoadedHistory(target, async () => {
+      sidebar.emit(target, { type: "userMessageChunk", text: "actual prompt" });
+      await new Promise<void>(resolve => { release = resolve; });
+      if (failed) throw new Error("load rejected");
+      sidebar.emit(target, { type: "messageChunk", text: "actual reply" });
+    }, "chat");
+    const snapshot: HostMsg[] = sidebar.buildRemoteSnapshot("viewer");
+    const preview = snapshot.find(m => m.type === "clearMessages")?.preview;
+    expect(preview?.droppedUserBubbles).toBe(2);
+    expect(preview?.messages).toHaveLength(10);
+    expect(JSON.stringify(snapshot)).not.toMatch(/actual prompt|video.mp4/);
+    editor.length = remote.length = 0;
+    sidebar.replayEditorChat(tab);
+    for (const m of snapshot) dispatch(page.window, m);
+    for (const m of editor.splice(0)) dispatch(desk.window, m);
+    try {
+      expect(page.doc.querySelectorAll(".msg.user")).toHaveLength(10);
+      expect(desk.doc.querySelectorAll(".msg.user")).toHaveLength(12);
+      release();
+      if (failed) await expect(load).rejects.toThrow("load rejected");
+      else await load;
+      for (const [view, frames, count] of [[desk, editor, 12], [page, remote, 10]] as const) {
+        for (const m of frames) dispatch(view.window, m);
+        expect(view.doc.querySelectorAll(".msg.user")).toHaveLength(failed ? count : 1);
+        expect(view.doc.querySelectorAll(".msg.agent")).toHaveLength(failed ? 0 : 1);
+        expect(view.doc.getElementById("messages")?.textContent).toContain(failed ? "turn-11" : "actual reply");
+      }
+    } finally { await page.window.happyDOM.close(); await desk.window.happyDOM.close(); }
   });
 });

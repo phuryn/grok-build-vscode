@@ -1545,6 +1545,10 @@ export function mayDeliverRemoteHostMsg(
     || (msg.state === "options" && !msg.remoteOptions))) return false;
   if (msg.type === "desktopWorktreeState" && msg.state === "options" && msg.remoteFileCwd
     && (!scopeCwd || !sameCwd(msg.remoteFileCwd, scopeCwd))) return false;
+  if (msg.type === "clearMessages" && msg.preview) {
+    return !!scopeCwd && cwdIsAuthorized(scopeCwd, authorizedCwds, sameCwd)
+      && msg.preview.messages.every(nested => mayDeliverRemoteHostMsg(nested, authorizedCwds, scopeCwd, sameCwd));
+  }
   if (msg.type === "historyBatch") {
     return msg.messages.every((nested) =>
       mayDeliverRemoteHostMsg(nested, authorizedCwds, scopeCwd, sameCwd),
@@ -1839,6 +1843,13 @@ export function transformHostMsgForRemote(msg: HostMsg, deps: MediaInlineDeps): 
         return _wt.managed ? { ...rest, managedWorktree: true as const } : rest;
       }),
     };
+  }
+  if (msg.type === "clearMessages" && msg.preview) {
+    const { sessionId, messages } = msg.preview;
+    const batch = transformHostMsgForRemote(bracketRemoteSnapshot(messages, false, sessionId)[1], deps);
+    return batch?.type === "historyBatch" ? { type: "clearMessages", preview: {
+      sessionId, messages: batch.messages, droppedUserBubbles: (msg.preview.droppedUserBubbles ?? 0) + (batch.droppedUserBubbles ?? 0),
+    } } : { type: "clearMessages" };
   }
   if (msg.type === "historyBatch") {
     return {

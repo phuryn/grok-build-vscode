@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { GrokSidebar } from "../src/sidebar";
 import { RemoteClientState } from "../src/remote-client-state";
+import { IdleHistory } from "../src/idle-history";
 import { Session } from "../src/session";
 import type { HostMsg } from "../src/protocol";
 import type { SessionListEntry } from "../src/sessions";
@@ -132,6 +133,24 @@ function seedRemote(sidebar: any, clientId: string, session: Session): void {
 }
 
 describe("deleting a conversation re-homes to a neighbour", () => {
+  it("forgets a reaped chat and never keeps the live one on deletion", async () => {
+    const sidebar = makeSidebar();
+    const cache = sidebar.idleHistory = new IdleHistory();
+    const old = liveSession("old");
+    old.buffer.push({ type: "messageChunk", text: "old reply" });
+    cache.keep(old, cwd);
+    expect(cache.has("old")).toBe(true);
+    const current = sidebar.focused = liveSession("current");
+    current.buffer.push({ type: "messageChunk", text: "live reply" });
+    sidebar.pool.add(current);
+    sidebar.listEntries = [listEntry("old"), listEntry("current")];
+    await sidebar.deleteSession("old", undefined, "local");
+    expect(cache.has("old")).toBe(false);
+    sidebar.listEntries = [listEntry("current")];
+    await sidebar.deleteSession("current", undefined, "local");
+    expect(cache.has("current")).toBe(false);
+  });
+
   it("focuses a sibling and creates nothing when the focused conversation has neighbours", async () => {
     const sidebar = makeSidebar();
     const focused = liveSession("empty-a", { hasHistory: false });

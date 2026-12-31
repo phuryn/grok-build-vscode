@@ -179,6 +179,7 @@ import {
   turnWasStopped,
 } from "./session";
 import { grokSetupDetail } from "./grok-backend";
+import { IdleHistory } from "./idle-history";
 import { buildReapCandidates, selectReapable, computeDot, Dot } from "./session-pool";
 import { resolveVoiceKey, extractGrokAuthKey, parseVoiceCommand, buildSttKeyterms, voiceSettingForRepo, voiceSettingWriteTarget, sanitizeVoiceSendPhrase, sanitizeVoiceKeyterms, voiceConfiguredFingerprint, DEFAULT_SEND_PHRASE, MAX_RECORDING_SECONDS } from "./voice";
 import { VoiceRecorder, transcribeAudio, resolveWindowsAudioDevice } from "./voice-recorder";
@@ -1138,6 +1139,7 @@ export class GrokSidebar {
    * (switch-away of an empty one, delete, logout, reap, teardown).
    */
   private pool = new Set<Session>();
+  private idleHistory?: IdleHistory;
   private readonly agentSessionDirectory = new AgentSessionDirectory<Session>();
   private readonly chatTargets = new ChatMentionTargets();
   private mentionFolders?: { epoch: number; at: number; cwds: string[] };
@@ -2702,6 +2704,7 @@ export class GrokSidebar {
     if (!!current[provider] === needsLogin) return;
     this.providerNeedsLogin = { ...current, [provider]: needsLogin };
     if (needsLogin) this.invalidateSubscriptionUsage(provider);
+    else this.idleHistory?.forgetProvider(provider);
     // A recovered account must be able to re-list at once; the freshness stamp
     // would otherwise hold the empty catalog for its full back-off window.
     if (!needsLogin && usesAdapterHistory(provider)) this.adapterHistoryStamps?.delete(provider);
@@ -5438,7 +5441,8 @@ export class GrokSidebar {
       ...(tab.restoreKey ? { restoreKey: tab.restoreKey } : {}),
       ...((tab.restoring || tab.restoreError) ? { restoreBlocked: true } : {}),
     });
-    send({ type: "clearMessages" });
+    const clear = this.replayClear(session, session.idlePreviewId ?? tab.targetId);
+    send(clear);
     send({ ...this.buildInitialStateMsg(session), cwd: this.sessionCwd(session), readRepliesAloud: false });
     send(this.providerStateMessage());
     send(this.modelPinsMessage());
@@ -5447,16 +5451,19 @@ export class GrokSidebar {
     this.postEditorVoiceConfigured(tab);
     this.postLocalVoiceBusy(tab);
     this.refreshWorkflowCompletions(session);
-    send({ type: "historyReplay", active: true });
+    const replay = !clear.preview || session.replaying;
+    if (replay) send({ type: "historyReplay", active: true });
     if (session.activeSessionId) {
       send({ type: "sessionDot", id: session.activeSessionId, dot: this.dotForId(session.activeSessionId) });
     }
     for (const message of session.buffer) {
-      if (message.type !== "historyReplay" && message.type !== "clearMessages") send(message);
+      if (message.type === "historyReplay" || message.type === "clearMessages") continue;
+      if (!replay && !session.priming && message.type !== "error" && message.type !== "onboarding") continue;
+      send(message);
     }
     // A cold load already owns the matching historyReplay(false) in emit().
     // Opening a second bracket here would hold all transcript and turn frames.
-    if (!session.replaying) send({ type: "historyReplay", active: false });
+    if (replay && !session.replaying) send({ type: "historyReplay", active: false });
     this.refreshImplicitChip(false, session);
     for (const message of this.uiSnapshot(session, this.localPreviewChips(session, webview))) send(message);
     for (const pending of this.pendingConfirms?.values() ?? []) {
@@ -5906,7 +5913,7 @@ export class GrokSidebar {
 
   private async continueWithProvider(session: Session, provider: AcpProvider, modelId: string, requester?: RemoteRequester): Promise<void> {
     const id = session.activeSessionId;
-    if (!id || session.priming || sessionHasWorkInFlight(session) || session.replaying
+    if (!id || session.idlePreviewId || session.priming || sessionHasWorkInFlight(session) || session.replaying
       || session.suppressContent || agentAwaitsPermission(session) || session.forkInFlight
       || session.client?.contextWindowSelection?.changing) {
       this.reportRequester(requester, "warning", this.l10n("Wait for the current turn or session setup to finish before switching providers."));
@@ -8687,6 +8694,7 @@ Only continue if you trust this code.`,
         ...this.worktreeBindingMeta(worktree),
       },
     }));
+    if (!continuation.keepSource) this.idleHistory?.delete(parent.id);
     this.sessionCache.delete(id);
   }
 
@@ -8730,6 +8738,7 @@ Only continue if you trust this code.`,
       }
       return next;
     });
+    this.idleHistory?.delete(oldId);
     this.sessionCache.delete(oldId);
   }
 
@@ -8742,7 +8751,7 @@ Only continue if you trust this code.`,
     const { activeSessionId: parentId, provider } = session;
     const agy = provider === "agy";
     const textFork = usesTextFork(provider);
-    if (!parentId || (!session.client && !textFork)) {
+    if (!parentId || session.idlePreviewId || (!session.client && !textFork)) {
       this.reportRequester(requester, "warning", "Start a session before forking it.");
       return;
     }
@@ -9044,7 +9053,7 @@ Only continue if you trust this code.`,
     confirmed = false,
     keepFiles = false,
   ): Promise<void> {
-    if (!session.client || !session.activeSessionId) {
+    if (session.idlePreviewId || !session.client || !session.activeSessionId) {
       return void this.reportRequester(requester, "warning", "Start a session before editing a message.");
     }
     if (session.status === "working" || session.status === "needs-you") {
@@ -9291,7 +9300,7 @@ Only continue if you trust this code.`,
       session = tab?.session ?? this.focused;
       tab?.panel.reveal();
     }
-    if (!session.client || !session.activeSessionId) {
+    if (session.idlePreviewId || !session.client || !session.activeSessionId) {
       return void this.reportRequester(requester, "warning", "Start a session before rewinding it.");
     }
     if (session.status === "working" || session.status === "needs-you") {
@@ -15219,6 +15228,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       };
     }
     void this.state.update(SESSION_META_KEY, next);
+    this.idleHistory?.delete(oldId);
     this.sessionCache.delete(oldId);
     this.postSessionsList();
   }
@@ -15293,9 +15303,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           if (!client && !resumeId) this.postOtherAgentModels(target);
           return client;
         } finally {
-          // A failed wake can clear the id before the first session event.
+          // A failed wake or preview can clear the id before the first session event.
           // Restore it before a viewer's next prompt gets past the start lock.
-          if (opts.backgroundMessage && !target.client && !target.deleted) target.activeSessionId ??= resumeId;
+          if ((opts.backgroundMessage || target.idlePreviewId) && !target.client && !target.deleted) {
+            target.activeSessionId ??= resumeId;
+          }
           if (resumeId && claim) this.releaseSessionLoad(resumeId, claim.reservation);
         }
       });
@@ -15660,7 +15672,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     this.emit(session, sessionModeMessage(session, museStartMode ?? agyFirstMode
       ?? (session.autoApprove ? "yolo" : session.nativeAuto ? "auto" : "agent")));
     if (configAutoApprove) this.noticeAlwaysApproveOnce(this.sessionCwd(session));
-    if (resumeId && !warmDeepSeekResume) this.emit(session, { type: "clearMessages" });
+    if (!resumeId) session.idlePreviewId = undefined;
+    if (resumeId && !warmDeepSeekResume) this.emit(session, this.replayClear(session, resumeId));
 
     // Lock the composer (spinner, disabled) for start() + newSession()/load so a
     // prompt cannot be sent before the session exists. Success and failure paths
@@ -22035,6 +22048,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const removed = this.recentRemovedIds ??= new Set();
     for (const id of ids) {
       removed.add(id);
+      this.idleHistory?.delete(id);
       this.recentSends?.delete(id);
     }
     const catalog = this.recentCatalog;
@@ -24634,6 +24648,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   private applyRewindToView(session: Session, surviving: number): void {
     const discardedHelpers = new Set(this.agentHelpers?.rewind(session, surviving));
     if (session.activeSessionId) {
+      this.idleHistory?.delete(session.activeSessionId);
       for (const id of this.helperCards?.truncate(session.activeSessionId, surviving) ?? []) discardedHelpers.add(id);
     }
     const secrets = this.secretConversation(session);
@@ -27289,14 +27304,15 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     this.markRead(session);
     this.refreshWorkflowCompletions(session);
     if (session.provider === "deepseek") void session.client?.refreshCommands?.();
-    void wv.postMessage({ type: "clearMessages" });
+    const clear = this.replayClear(session);
+    void wv.postMessage(this.localizeHistoryMessage(clear, wv));
     const identity = this.sessionIdentityFrame(session);
     if (identity) void wv.postMessage(identity);
-    void wv.postMessage({ type: "historyReplay", active: true });
+    if (!clear.preview) void wv.postMessage({ type: "historyReplay", active: true });
     for (const m of session.buffer) {
       void wv.postMessage(this.localizeHistoryMessage(m, wv));
     }
-    void wv.postMessage({ type: "historyReplay", active: false });
+    if (!clear.preview) void wv.postMessage({ type: "historyReplay", active: false });
     for (const m of this.uiSnapshot(session, this.localPreviewChips(session, wv))) {
       void wv.postMessage(presentChatMentions(m));
     }
@@ -27375,7 +27391,18 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       : chip);
   }
 
+  private replayClear(session: Session, id = session.idlePreviewId): Extract<HostMsg, { type: "clearMessages" }> {
+    const messages = id && !session.deleted && (!session.activeSessionId || session.activeSessionId === id)
+      && this.idleHistory?.read(id, session.provider, this.sessionCwd(session));
+    if (!messages) return { type: "clearMessages" };
+    return { type: "clearMessages", preview: { sessionId: id, messages } };
+  }
+
   private localizeHistoryMessage(message: HostMsg, webview: HostWebview): HostMsg {
+    if (message.type === "clearMessages" && message.preview) {
+      return { ...message, preview: { ...message.preview,
+        messages: message.preview.messages.map(frame => this.localizeHistoryMessage(frame, webview)) } };
+    }
     message = presentChatMentions(message);
     if (message.type === "media" && message.path && message.src && !message.src.startsWith("data:")) {
       return { ...message, src: webview.asWebviewUri(Uri.file(message.path)) };
@@ -27671,7 +27698,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     }
   }
 
-  private sendRemoteHistorySnapshot(session: Session, clearFirst = false): void {
+  private sendRemoteHistorySnapshot(session: Session, clearFirst = false, failed = false): void {
     const scope = this.sessionCwd(session);
     if (!this.isAuthorizedCwd(scope)) {
       this.host.appendLine(
@@ -27690,6 +27717,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       ...this.uiSnapshot(session),
       { type: "setBusy", ...rehydrateBusyChrome(session) },
     ];
+    if (failed) {
+      for (const m of snapshot) if (m.type === "historyReplay" && !m.active) m.failed = true;
+    }
     for (const clientId of clientIds) {
       for (const message of snapshot) this.sendRemoteClient(clientId, message, scope);
     }
@@ -28236,6 +28266,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const buffered = !session.replaying && (message.type === "userMessage" || message.type === "agentEnd") && message.timestampMs === undefined
       ? { ...message, timestampMs: Date.now() } : message;
     if (message.type === "clearMessages") {
+      session.idlePreviewId = message.preview?.sessionId;
       protectedToolFiles.delete(session);
       session.buffer = [];
     }
@@ -28389,8 +28420,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // Join an in-flight load rather than superseding it: session/load cannot
     // be aborted, and a second stream would interleave into the same buffer.
     // `replaying` stays a boolean so remotes still see "any replay in progress".
+    const gen = session.gen;
+    let loaded = false;
     await runExclusiveHistoryLoad(session, async () => {
       await load();
+      if (session.gen !== gen) return;
+      loaded = true;
       // A saved id may still be an untouched shell. Only a successful replay
       // can prove that; failed loads retain the provider lock.
       session.hasHistory = session.historyEventCount > 0 || session.userMessageCount > 0;
@@ -28413,9 +28448,15 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         session.replayTimes = undefined;
         const cards = this.replayHelperCards?.get(session);
         this.replayHelperCards?.delete(session);
+        if (session.gen !== gen) return;
         for (const card of cards ?? []) this.emit(session, card.frame);
-        this.emit(session, { type: "historyReplay", active: false });
-        this.sendRemoteHistorySnapshot(session);
+        const failed = !loaded && !!session.idlePreviewId;
+        this.emit(session, { type: "historyReplay", active: false, ...(failed ? { failed: true } : {}) });
+        if (loaded && id) {
+          this.idleHistory?.delete(id);
+          session.idlePreviewId = undefined;
+        }
+        this.sendRemoteHistorySnapshot(session, false, failed);
       },
     });
   }
@@ -28699,11 +28740,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // re-focusing a live conversation never said which agent it belongs to.
     const identity = this.sessionIdentityFrame(session);
     if (wv) {
-      wv.postMessage({ type: "clearMessages" });
+      const clear = this.replayClear(session);
+      wv.postMessage(this.localizeHistoryMessage(clear, wv));
       if (identity) wv.postMessage(identity);
-      wv.postMessage({ type: "historyReplay", active: true });
+      if (!clear.preview) wv.postMessage({ type: "historyReplay", active: true });
       for (const m of session.buffer) wv.postMessage(this.localizeHistoryMessage(m, wv));
-      wv.postMessage({ type: "historyReplay", active: false });
+      if (!clear.preview) wv.postMessage({ type: "historyReplay", active: false });
       for (const m of this.uiSnapshot(session, this.localPreviewChips(session, wv))) wv.postMessage(presentChatMentions(m));
     }
     // Remote clients don't share the webview, so replay the same clear + buffer
@@ -28715,10 +28757,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // The targeted send applies the normal remote transform; the calls below
     // refresh current mode, repository, and history chrome independently.
     if (this.uplink && !localOnly) {
+      const clear = this.replayClear(session);
       const replay: HostMsg[] = [
-        { type: "clearMessages" },
+        clear,
         ...(identity ? [identity] : []),
-        ...bracketRemoteSnapshot(session.buffer, !!session.client, session.activeSessionId),
+        ...(clear.preview ? [] : bracketRemoteSnapshot(session.buffer, !!session.client, session.activeSessionId)),
         ...this.uiSnapshot(session),
       ];
       for (const m of replay) {
@@ -28908,6 +28951,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       delete next[id];
       void this.state.update(SESSION_META_KEY, next);
     }
+    this.idleHistory?.delete(id);
     this.sessionCache.delete(id);
     return removed;
   }
@@ -29080,6 +29124,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       void this.removeUploadsForSessions(removed, overrides);
       for (const id of removed) {
         delete next[id];
+        this.idleHistory?.delete(id);
         this.sessionCache.delete(id);
       }
       void this.state.update(SESSION_META_KEY, next);
@@ -29218,6 +29263,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     });
     for (const c of doomed) {
       const visibleClients = this.remoteClients.clientsForActiveValue(c.session);
+      const id = c.session.client && c.session.provider !== "deepseek" && c.session.activeSessionId;
+      if (id) (this.idleHistory ??= new IdleHistory()).keep(c.session, this.sessionCwd(c.session));
       this.disposeSession(c.session);
       for (const clientId of visibleClients) {
         this.remoteClients.setActive(clientId, c.session);
@@ -29226,6 +29273,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           type: "error",
           text: "This session was unloaded to keep the live session pool bounded. It will reload automatically when you next send.",
         });
+      }
+      // A phone already showing this chat gets its usual final snapshot, even
+      // on older pages and for oversized chats. Then release the held buffer.
+      if (id) {
+        c.session.buffer = [];
+        c.session.idlePreviewId = this.idleHistory?.has(id) ? id : undefined;
       }
     }
   }
@@ -29540,6 +29593,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         await client.start();
       }
       await client.deleteSession(id);
+      this.idleHistory?.delete(id);
       const history = this.adapterHistory(provider);
       if (history) {
         for (const [key, entries] of history.cache) {
@@ -29785,6 +29839,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   }
 
   private invalidateSubscriptionUsage(provider: AcpProvider): void {
+    // All credential changes, including switching the Antigravity sign-in method.
+    this.idleHistory?.forgetProvider(provider);
     for (const [key, cache] of this.subscriptionUsageCaches ?? []) {
       if (key.startsWith(`${provider}:`)) {
         cache.invalidate();
@@ -30054,14 +30110,17 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     this.remoteClients.setActive(clientId, session);
     this.touch(session);
     this.markRead(session);
-    this.sendRemoteClient(clientId, { type: "clearMessages" });
+    const clear = this.replayClear(session);
+    this.sendRemoteClient(clientId, clear);
     // Before the transcript, so the replay renders under the right agent rather
     // than being relabelled after the fact. See sessionIdentityFrame.
     const identity = this.sessionIdentityFrame(session);
     if (identity) this.sendRemoteClient(clientId, identity);
     this.refreshWorkflowCompletions(session);
     if (session.provider === "deepseek") void session.client?.refreshCommands?.();
-    for (const msg of bracketRemoteSnapshot(session.buffer, !!session.client, session.activeSessionId)) this.sendRemoteClient(clientId, msg);
+    if (!clear.preview) {
+      for (const msg of bracketRemoteSnapshot(session.buffer, !!session.client, session.activeSessionId)) this.sendRemoteClient(clientId, msg);
+    }
     for (const msg of this.uiSnapshot(session)) {
       this.sendRemoteClient(clientId, msg);
     }
@@ -30410,6 +30469,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   }
 
   private async prepareReadOnlyContinuation(session: Session, id: string): Promise<void> {
+    this.idleHistory?.delete(id);
+    session.idlePreviewId = undefined;
     session.hasHistory = true;
     session.activeSessionId = id;
     session.priming = false;
@@ -30556,7 +30617,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       if (this.remoteClients.active(clientId) === session) this.focusRemoteSession(clientId, session, notifyCatalog);
       return;
     }
-    this.sendRemoteClient(clientId, { type: "clearMessages" });
+    // The resume clear carries the preview. A separate clear can flush a frame earlier.
+    if (!this.idleHistory?.has(id)) this.sendRemoteClient(clientId, { type: "clearMessages" });
     await this.startSession(id, session, "ensure", clock, { agyRemoteClientId: clientId });
     this.markRead(session);
     if (notifyCatalog) this.postRepoCatalog();
@@ -30615,9 +30677,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     } finally {
       this.releaseSessionLoad(id, claim.reservation, failure);
     }
-    // A load that failed inside startSession reports its error in the view and
-    // leaves the view on something else; the click it answered is over.
-    if (seq === this.localOpenSeq && this.focused.activeSessionId !== id) {
+    // The failed open may have left a readable preview in the view.
+    if (seq === this.localOpenSeq && (this.focused.activeSessionId !== id || this.focused.idlePreviewId === id)) {
       this.postLocal({ type: "sessionOpening", sessionId: id, failed: true });
     }
     // Opening a conversation is the other moment the user is looking straight at
@@ -30778,9 +30839,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.pool.add(this.focused);
       // It may still hold the file or selection that was open when it was left.
       this.refreshImplicitChip(true);
-      await this.followSessionWorkspace(this.focused);
-      await this.startSession(id, this.focused, "ensure", clock);
-      this.markRead(this.focused);
+      await this.followSessionWorkspace(held);
+      await this.startSession(id, held, "ensure", clock);
+      if (held === this.focused) this.markRead(held);
       this.postRepoCatalog();
       return;
     }
@@ -30797,12 +30858,13 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.postRepoCatalog();
       return;
     }
-    if (reservation) this.bindSessionLoad(id, reservation, this.focused);
-    await this.followSessionWorkspace(this.focused);
+    const target = this.focused;
+    if (reservation) this.bindSessionLoad(id, reservation, target);
+    await this.followSessionWorkspace(target);
     // Keep the provider binding even if the provider cannot start right now.
-    this.focused.hasHistory = true;
-    await this.startSession(id, this.focused, "ensure", clock);
-    this.markRead(this.focused);
+    target.hasHistory = true;
+    await this.startSession(id, target, "ensure", clock);
+    if (target === this.focused) this.markRead(target);
     this.postRepoCatalog();
   }
 
@@ -32032,7 +32094,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // A demoted tab already has a frozen transcript. clearMessages here would
     // wipe it on a same-page reconnect (mobile thaw). A rebuilt page starts
     // empty, so skipping the clear is a no-op there.
-    if (!demoted) snap.push({ type: "clearMessages" });
+    const clear: Extract<HostMsg, { type: "clearMessages" }> = session && sessionCwdOk ? this.replayClear(session) : { type: "clearMessages" };
+    if (!demoted) snap.push(clear);
     // The history window can omit both the handshake and the original session.
     if (!demoted && session && sessionCwdOk) {
       const identity = this.sessionIdentityFrame(session);
@@ -32041,8 +32104,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // Conversation buffer only when the bound session still lives under an
     // authorized cwd (revoke disposes doomed sessions; this is the belt).
     if (session && sessionCwdOk && !session.replaying) {
-      this.refreshWorkflowCompletions(session);
-      snap.push(...bracketRemoteSnapshot(session.buffer, !!session.client, session.activeSessionId));
+      if (clear.preview) {
+        snap.push(...session.buffer.filter(m => m.type === "error" || m.type === "onboarding"));
+      } else {
+        this.refreshWorkflowCompletions(session);
+        snap.push(...bracketRemoteSnapshot(session.buffer, !!session.client, session.activeSessionId));
+      }
     }
     if (session && sessionCwdOk) {
       snap.push(...this.uiSnapshot(session));

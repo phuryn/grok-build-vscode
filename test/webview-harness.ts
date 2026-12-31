@@ -94,6 +94,7 @@ export interface Harness {
 }
 
 export function bootWebview(opts: {
+  window?: Window;
   ready?: boolean;
   remote?: boolean;
   vscode?: boolean;
@@ -101,7 +102,7 @@ export function bootWebview(opts: {
   postMessage?: (message: Posted) => unknown;
   beforeScripts?: (window: Window) => void;
 } = {}): Harness {
-  const window = new Window({ url: "https://localhost/" });
+  const window = opts.window ?? new Window({ url: "https://localhost/" });
   const posted: Posted[] = [];
   (window as any).acquireVsCodeApi = () => ({
     postMessage: (m: Posted) => {
