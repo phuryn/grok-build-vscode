@@ -13131,6 +13131,7 @@
       child.setAttribute("data-pending-open-hide", "1");
       child.hidden = true;
     }
+    updateScrollBtn();
     // A host clear already owns these nodes; revealing the empty state on top
     // of them is the reconnect flash. The click path veils *before* that clear.
     if (welcome && !hasPendingClearNodes() && !identityRestoring()) {
@@ -13150,6 +13151,7 @@
       child.hidden = false;
       restored++;
     }
+    updateScrollBtn();
     const welcome = $("welcome");
     if (welcome && restored > 0) {
       welcome.hidden = true;
@@ -22816,8 +22818,10 @@ ${fullText}`
   // (position:absolute over the input), so it rides the chat's `--chat-zoom`
   // scale and stays pinned above the input area at any font scale.
   function updateScrollBtn() {
-    scrollBottomBtn.classList.toggle("visible", !state.stickToBottom);
-    scrollBottomBtn.disabled = state.stickToBottom;
+    // The chat being left is hidden: its arrows would float over an empty page.
+    const away = !state.stickToBottom && !messagesEl.querySelector(":scope > [data-pending-open-hide]");
+    scrollBottomBtn.classList.toggle("visible", away);
+    scrollBottomBtn.disabled = !away;
     updatePromptNav();
   }
 
@@ -22837,7 +22841,7 @@ ${fullText}`
 
   function promptPosition(firstOnly = false) {
     // Count the DOM, not history ordinals: a remote snapshot has only its tail.
-    const selector = ".msg.user:not(.queued)";
+    const selector = ".msg.user:not(.queued):not([data-pending-open-hide])";
     const first = firstOnly && messagesEl.querySelector(selector);
     const prompts = firstOnly && (!first || (!chatSetupCard?.contains(first) && !isPendingClearNode(first)))
       ? (first ? [first] : []) : liveTranscriptQueryAll(selector);

@@ -1,6 +1,6 @@
 # Changelog
 
-## 5.6.8 — unreleased
+## 5.6.8 — 2026-12-31
 
 ### Fixed
 

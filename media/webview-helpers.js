@@ -1659,7 +1659,7 @@
     if (!isInterjectionText(raw)) return raw;
     const body = raw.replace(INTERJECTION_RE, "");
     // Grok also adds its own instruction after the closing tag.
-    const wrapped = /^\s*<user_query>\s*\r?\n?([\s\S]*?)\r?\n?\s*<\/user_query>(?:\s*If the user is asking for a response,[\s\S]*)?\s*$/i.exec(body);
+    const wrapped = /^\s*<user_query>\s*\r?\n?([\s\S]*)\r?\n?\s*<\/user_query>(?:\s*If the user is asking for a response,[\s\S]*)?\s*$/i.exec(body);
     return (wrapped ? wrapped[1] : body).trim();
   }
 

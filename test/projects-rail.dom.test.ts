@@ -2712,6 +2712,7 @@ describe("rail transition (optimistic highlight)", () => {
 
     expect(doc.getElementById("session-head-title")!.textContent).toBe("alpha two");
     expect((doc.querySelector(".msg.user") as HTMLElement).hidden).toBe(true);
+    expect([...doc.querySelectorAll(".scroll-bottom-btn.visible, .prompt-prev-btn.visible")]).toEqual([]);
     expect(welcomeStatus(doc)).toBe("Loading conversation");
 
     dispatch(window, { type: "sessionName", sessionId: "a2", name: "alpha two", cwd: "/work/alpha" });

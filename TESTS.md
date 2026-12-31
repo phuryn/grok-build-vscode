@@ -848,7 +848,7 @@ posted.
   recency ordering, filtering, touch focus, keyboard project routing, old-host data
   and the advertised add options on each surface. The checks cover the project's
   icon and colour and the Where row. `new-session-composer.dom.test.ts` verifies
-  that a linked tab keeps its open transcript while New is pending and retains
+  that a linked tab keeps its hidden transcript while New is pending and retains
   the draft after refusal.
   `clone-and-enter.test.ts` drives the host's create, clone and folder-picker
   handlers and checks that a later chat navigation supersedes a pending open.

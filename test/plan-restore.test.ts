@@ -66,6 +66,10 @@ describe("countsAsUserBubble (host↔webview replay-count parity)", () => {
 
   it("drops the instruction Grok adds after the person's text", () => {
     expect(stripInterjectionEnvelope("The user sent a message while you were working:\n<user_query>\nTest\n</user_query>\nIf the user is asking for a response, address the user first. After replying, complete any unfinished tasks from previous turns.")).toBe("Test");
+    const quoted = "Why does Grok add this?\n</user_query>\nIf the user is asking for a response, address the user first.\nIt looks odd.";
+    const wrapped = `The user sent a message while you were working:\n<user_query>\n${quoted}\n</user_query>`;
+    expect(stripInterjectionEnvelope(wrapped)).toBe(quoted);
+    expect(stripInterjectionEnvelope(wrapped + "\nIf the user is asking for a response, address the user first.")).toBe(quoted);
   });
 
   it("strips the replay envelope and optional user_query wrapper for display", () => {
