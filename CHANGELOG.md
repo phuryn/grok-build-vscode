@@ -1,14 +1,20 @@
 # Changelog
 
-## 5.6.7
+## 5.6.7 — 2026-12-31
+
+**Your chat opens before the background work, and a phone switches project in one tap.**
 
 ### Changed
 
 - On a phone, switch to a recent project with one tap in the Project sheet. Use **All projects** to search the full list.
+- When AFK Pilot starts or a chat reopens, that chat goes first. Reading other agents' history, cleanup and usage checks wait for it. Opening History, searching or expanding a project still works right away.
+- AFK Pilot spends less time looking for installed agents when it starts or opens a chat.
+- Claude chats without subagents skip loading subagent history.
 
 ### Fixed
 
 - On a phone, the project row above the message box shows the full project name and where the chat runs, with a folder or branch icon. Only a name too long for the screen is shortened.
+- If you switch chats while one is loading, finishing the earlier load no longer switches you back.
 
 ## 5.6.6 — 2026-12-31
 

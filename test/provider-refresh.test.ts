@@ -8,7 +8,9 @@
  * connected, must not spawn a CLI for an account that was never connected, and
  * must never leave the button's spinner running after the probes are done.
  */
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import * as muse from "../src/muse-cli-locator";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
@@ -25,8 +27,7 @@ function makeSidebar(connections: Record<string, boolean>): AnySidebar {
   sidebar.providerCliVersions = {};
   sidebar.providerRefreshInFlight = false;
   sidebar.cliPath = "/cached/grok";
-  sidebar.codexCliPath = "/cached/codex";
-  sidebar.claudeCliPath = "/cached/claude";
+  sidebar.cliLookups = new Map(["codex", "claude"].map(id => [id, { path: "/cached/" + id, at: Date.now(), configured: "" }]));
   sidebar.testForceMissingGrokCli = false;
   sidebar.locatedProviders = vi.fn(() => ({ grok: true, codex: true, claude: true }));
   sidebar.connectedProviders = vi.fn(() =>
@@ -52,6 +53,51 @@ function makeSidebar(connections: Record<string, boolean>): AnySidebar {
 
 const refresh = (sidebar: AnySidebar, opts?: { credentials?: boolean }): Promise<void> =>
   (GrokSidebar.prototype as AnySidebar).refreshProviderStates.call(sidebar, opts);
+
+it("reuses CLI discovery across picker builds, then finds a CLI installed after a miss", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "afk-locate-"));
+  const first = path.join(dir, "first");
+  const second = path.join(dir, "second");
+  let configured = first;
+  const sidebar = makeSidebar({});
+  sidebar.host.getConfiguration = () => ({ get: () => configured });
+  delete sidebar.locatedProviders;
+  const locate = sidebar.locateProvider.bind(sidebar);
+  sidebar.locateProvider = (id: string, ...args: unknown[]) => id === "muse" ? locate(id, ...args) : undefined;
+  const discovery = vi.spyOn(muse, "locateMuseCli");
+  let now = Date.now();
+  const time = vi.spyOn(Date, "now").mockImplementation(() => now);
+  try {
+    expect(sidebar.locatedProviders().muse).toBe(false);
+    expect(sidebar.locatedProviders().muse).toBe(false);
+    expect(discovery).toHaveBeenCalledOnce();
+    writeFileSync(first, "", { mode: 0o755 });
+    await refresh(sidebar);
+    expect(sidebar.locatedProviders().muse).toBe(true);
+    expect(sidebar.locateProvider("muse")).toBe(first);
+    expect(discovery).toHaveBeenCalledTimes(2);
+    configured = second;
+    expect(sidebar.locatedProviders().muse).toBe(false);
+    writeFileSync(second, "", { mode: 0o755 });
+    now += 2_000;
+    expect(sidebar.locatedProviders().muse).toBe(true);
+    expect(sidebar.locateProvider("muse")).toBe(second);
+    expect(discovery).toHaveBeenCalledTimes(4);
+    sidebar.probeProviderVersion = vi.fn(async () => "");
+    sidebar.disposeAdapterHistoryClient = vi.fn();
+    sidebar.museSessionCache = new Map();
+    for (const connected of [true, false]) {
+      discovery.mockClear();
+      sidebar.setProviderConnectedInMemory("muse", connected);
+      expect(sidebar.locateProvider("muse")).toBe(second);
+      expect(discovery).toHaveBeenCalledOnce();
+    }
+  } finally {
+    time.mockRestore();
+    discovery.mockRestore();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 describe("Settings → Providers refresh", () => {
   it.each([false, true])("does not inspect Antigravity credentials without consent, even when installed=%s", async installed => {
@@ -134,7 +180,7 @@ describe("Settings → Providers refresh", () => {
     const sidebar = makeSidebar({ grok: true });
     let pathsAtProbe: unknown[] = [];
     sidebar.reprobeProviderCredentials = vi.fn(async () => {
-      pathsAtProbe = [sidebar.cliPath, sidebar.codexCliPath, sidebar.claudeCliPath];
+      pathsAtProbe = [sidebar.cliPath, sidebar.cliLookups.get("codex"), sidebar.cliLookups.get("claude")];
       return true;
     });
     await refresh(sidebar, { credentials: true });
@@ -243,7 +289,7 @@ describe("Providers refresh: the local half never contacts anybody (#171)", () =
   it("still re-runs the locators, so a CLI installed since boot appears", async () => {
     const sidebar = makeSidebar({ grok: true });
     await refresh(sidebar, { credentials: false });
-    expect([sidebar.cliPath, sidebar.codexCliPath, sidebar.claudeCliPath])
+    expect([sidebar.cliPath, sidebar.cliLookups.get("codex"), sidebar.cliLookups.get("claude")])
       .toEqual([undefined, undefined, undefined]);
   });
 

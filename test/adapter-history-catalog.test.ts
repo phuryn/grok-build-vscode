@@ -124,6 +124,92 @@ it.each(["codex", "claude"] as const)("keeps %s's first-seen activity after a pr
 });
 
 describe("codex: one catalog read serves every project", () => {
+  it.each(["ready", "editor", "failed", "replaced", "timeout", "listSessions", "listRepoSessions", "searchRecentSessions"])(
+    "holds one background listing during a foreground load until %s", async outcome => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      const calls = { pages: 0 };
+      const sidebar = makeSidebar("codex", client(new CodexBackend(), codexRequest(calls)));
+      sidebar.host.workspaceRoot = () => FOLDERS[0];
+      const desktop = outcome === "listSessions" || outcome === "timeout";
+      sidebar.host.canSwitchWorkspaceFolder = desktop;
+      const chat = sidebar.focused = { provider: "claude", priming: true, cwd: FOLDERS[0] };
+      if (outcome === "editor") {
+        sidebar.editorChats = new Set([{ panel: { active: true }, session: chat }]);
+        sidebar.focused = { provider: "grok", priming: false };
+      }
+      let finish!: () => void;
+      const loading = sidebar.runExclusiveSessionStart(chat, () => new Promise<void>((resolve, reject) => {
+        finish = () => {
+          chat.priming = false;
+          if (outcome === "failed") reject(new Error("load failed"));
+          else resolve();
+        };
+      })).catch((error: Error) => error.message);
+      try {
+        for (const cwd of FOLDERS) sidebar.scheduleAdapterHistoryRefresh("codex", cwd);
+        await settle();
+        expect(calls.pages).toBe(0);
+        if (outcome === "searchRecentSessions") {
+          sidebar.host.canSwitchWorkspaceFolder = true;
+          sidebar.searchRecentSessions = vi.fn();
+          await sidebar.onMessage({ type: outcome, query: "alpha", requestId: 1 }, "local");
+          expect(sidebar.searchRecentSessions).toHaveBeenCalledOnce();
+        } else if (outcome === "listSessions" || outcome === "listRepoSessions") {
+          sidebar.postSessionsList = sidebar.sendLocalRepoSessionsPreview = () =>
+            sidebar.scheduleAdapterHistoryRefresh("codex", FOLDERS[0]);
+          await sidebar.onMessage({ type: outcome, cwd: FOLDERS[0] }, "local");
+        } else if (outcome === "replaced") {
+          sidebar.focused = { provider: "grok", priming: false };
+          await vi.advanceTimersByTimeAsync(100);
+        } else if (outcome === "timeout") {
+          await vi.advanceTimersByTimeAsync(3_000);
+        } else {
+          finish();
+          expect(await loading).toBe(outcome === "failed" ? "load failed" : undefined);
+          await vi.advanceTimersByTimeAsync(100);
+        }
+        await settle();
+        expect(calls.pages).toBe(PAGES.length);
+        expect(sidebar.codexSessionCache.get(projectProviderKey(FOLDERS[0]))[0].id).toBe("a1");
+        if (outcome === "timeout") expect(sidebar.adapterHistoryRestUntil.get("codex")).toBe(Date.now());
+      } finally {
+        finish();
+        await loading;
+        vi.useRealTimers();
+      }
+    });
+
+  it("waits past the limit for a starting Codex chat, then lists through it instead of a second process", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const calls = { pages: 0 };
+    const chat = client(new CodexBackend(), codexRequest(calls));
+    const sidebar = makeSidebar("codex", client(new CodexBackend(), codexRequest(calls)));
+    sidebar.host.canSwitchWorkspaceFolder = true;
+    sidebar.focused = { provider: "codex", priming: true, cwd: FOLDERS[0] };
+    let finish!: () => void;
+    const loading = sidebar.runExclusiveSessionStart(sidebar.focused, () => new Promise<void>(resolve => {
+      finish = () => {
+        (chat as any).sessionId = "chat";
+        Object.assign(sidebar.focused, { priming: false, client: chat, activeSessionId: "chat" });
+        resolve();
+      };
+    }));
+    try {
+      sidebar.scheduleAdapterHistoryRefresh("codex", FOLDERS[0]);
+      await vi.advanceTimersByTimeAsync(4_000);
+      await settle();
+      expect(calls.pages).toBe(0);
+      finish();
+      await loading;
+      await settle();
+      expect(calls.pages).toBe(PAGES.length);
+      expect(sidebar.adapterHistoryClient).not.toHaveBeenCalled();
+    } finally {
+      finish();
+      vi.useRealTimers();
+    }
+  });
+
   it("borrows the starting chat after initialization and never disposes it, even for Recent", async () => {
     const calls = { pages: 0 };
     const chat = client(new CodexBackend(), codexRequest(calls));

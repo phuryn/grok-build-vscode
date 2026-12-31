@@ -191,11 +191,30 @@ describe("Claude child stream", () => {
     expect(doc.querySelector(".permission .card-subtitle")?.textContent).toContain("src/a.ts");
   });
 
-  it("loads the bundled SDK's child transcripts beside their cards before the next parent turn", async () => {
-    const cwd = mkdtempSync(join(process.cwd(), ".claude-child-history-"));
+  it("skips both imports when only another Claude chat has subagents", async () => {
+    const cwd = mkdtempSync(join(process.cwd(), ".claude-no-children-"));
     vi.stubEnv("CLAUDE_CONFIG_DIR", cwd);
+    try {
+      const project = join(cwd, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
+      mkdirSync(join(project, "another", "subagents"), { recursive: true });
+      mkdirSync(join(project, sessionId), { recursive: true });
+      const backend = new ClaudeBackend();
+      const resolve = vi.spyOn(backend as any, "adapterPath");
+      expect([...(await backend.prepareChildReplay(sessionId, cwd))(agentId)]).toEqual([]);
+      expect(resolve).not.toHaveBeenCalled();
+    } finally { rmSync(cwd, { recursive: true, force: true }); }
+  });
+
+  it.each(["normal", "long", "named"])("loads the bundled SDK's child transcripts beside their cards before the next parent turn (%s project)", async layout => {
+    const config = mkdtempSync(join(process.cwd(), ".claude-child-history-"));
+    const cwd = layout === "long" ? join(config, "project".repeat(29)) : config;
+    vi.stubEnv("CLAUDE_CONFIG_DIR", config);
+    vi.stubEnv("CLAUDE_CODE_PROJECT_DIR_NAME", layout === "named" ? "example" : "");
     vi.stubEnv("GROK_TEST_CLAUDE_ACP_ADAPTER_PATH", "");
-    const project = join(cwd, "projects", "example");
+    const encoded = cwd.replace(/[^a-zA-Z0-9]/g, "-");
+    const hash = cwd.split("").reduce((sum, ch) => (31 * sum + ch.charCodeAt(0)) | 0, 0);
+    const project = join(config, "projects", layout === "named" ? "example"
+      : layout === "long" ? encoded.slice(0, 200) + "-" + Math.abs(hash).toString(36) : encoded);
     const children = join(project, sessionId, "subagents");
     mkdirSync(children, { recursive: true });
     const writeTranscript = (file: string, turns: ["user" | "assistant", unknown][]) => {
@@ -223,10 +242,13 @@ describe("Claude child stream", () => {
       writeTranscript(join(children, "agent-workflow.jsonl"), [["assistant", [text("unmatched workflow sidechain")]]]);
       writeFileSync(join(children, "agent-workflow.meta.json"), JSON.stringify({ toolUseId: "workflow" }));
 
-      const sdk = await import("@anthropic-ai/claude-agent-sdk");
+      const { client, frames, backend, log } = setup(cwd);
+      const sdk: typeof import("@anthropic-ai/claude-agent-sdk") = await (backend as any).loadSdk();
       expect((await sdk.getSessionMessages(sessionId)).map(message => message.parent_tool_use_id)).toEqual([null]);
       expect(await sdk.listSubagents(sessionId)).toEqual(expect.arrayContaining(["root", "grandchild", "workflow"]));
-      const { client, frames, backend, log } = setup(cwd);
+      const list = vi.fn(sdk.listSubagents);
+      const messages = vi.fn(sdk.getSubagentMessages);
+      vi.spyOn(backend as any, "loadSdk").mockResolvedValue({ listSubagents: list, getSubagentMessages: messages });
       const prepareChildReplay = vi.spyOn(backend, "prepareChildReplay");
       const request = vi.fn(async (method: string) => {
         if (method === "session/load") {
@@ -241,6 +263,8 @@ describe("Claude child stream", () => {
       (client as any).request = request;
       await client.loadSession(sessionId);
       await prepareChildReplay.mock.results[0].value;
+      expect(list).toHaveBeenCalledWith(sessionId, { dir: cwd });
+      expect(messages).toHaveBeenCalledWith(sessionId, "root", { dir: cwd });
       expect(log.mock.calls.flat().join("\n")).not.toMatch(/handler error|Could not read child history/);
       expect(request.mock.calls[0][0]).toBe("session/load");
       expect(frames.map(frame => frame.type === "childStream" ? frame.event : frame.type)).toEqual([
@@ -269,7 +293,7 @@ describe("Claude child stream", () => {
       ]);
       expect([...doc.querySelectorAll(".msg.user .body")].map(el => el.textContent)).toEqual(["Parent prompt", "Next parent prompt"]);
     } finally {
-      rmSync(cwd, { recursive: true, force: true });
+      rmSync(config, { recursive: true, force: true });
     }
   });
 

@@ -61,6 +61,29 @@ function host(saved: Record<string, any> = {}) {
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 
 describe("a cold start reopens the conversation the window last showed (#233)", () => {
+  it("allows the renderer to send after restore before the list refresh and sweep", async () => {
+    const { s } = host({ [KEY]: { [normalizeRepoPath(dir)]: "remembered" } });
+    s.host.canSwitchWorkspaceFolder = true;
+    s.initializeProjects = vi.fn();
+    s.view = { webview: { postMessage: vi.fn() } };
+    s.openSession = async () => {
+      s.focused.activeSessionId = "remembered";
+      s.focused.client = { sessionId: "remembered" };
+    };
+    const settled = vi.spyOn(s, "settleDesktopLaunch");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      s.postInitialState();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(settled).toHaveBeenCalledWith(s.focused);
+      expect(s.postSessionsList).not.toHaveBeenCalled();
+      expect(s.sweepEmptySessions).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(150);
+      expect(s.postSessionsList).toHaveBeenCalledOnce();
+      expect(s.sweepEmptySessions).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
+  });
+
   it.each(["loaded", "failed", "replaced"])("acknowledges only the requested desktop restore (%s)", async outcome => {
     const { s } = host({ [KEY]: { [normalizeRepoPath(dir)]: "remembered" } });
     s.host.canSwitchWorkspaceFolder = true;
