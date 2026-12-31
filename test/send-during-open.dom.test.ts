@@ -1077,6 +1077,21 @@ it("returns a worktree chat to its project, and can send again after its agent f
   } finally { await h.window.happyDOM.close(); }
 });
 
+it("treats a reopened chat without any messages as new once its agent has started", async () => {
+  const h = bootChat({ remote: true });
+  try {
+    h.openB();
+    h.frame({ type: "clearMessages", resumeId: "b" });
+    h.frame({ type: "historyReplay", active: true });
+    h.frame({ type: "historyReplay", active: false });
+    h.identify("b", alpha.cwd, "grok", false);
+    h.frame({ type: "setBusy", value: false });
+    h.typeDraft();
+    h.enter();
+    expect(h.requests()).toEqual([expect.objectContaining({ type: "send", text: prompt, firstPrompt: true })]);
+  } finally { await h.window.happyDOM.close(); }
+});
+
 it("keeps the sign-in panel after a preview with one is replaced", async () => {
   const h = bootChat();
   try {

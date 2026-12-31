@@ -26204,9 +26204,11 @@ ${fullText}`
 
   function sendComposerText(text, visibleChips, requestedChips, launch) {
     // A linked chat with history cannot be replaced in place by a picker.
-    // A chat the host reopened by name has history even if none of it is here.
-    const firstPrompt = IS_REMOTE && !state.sessionName?.hasHistory && transcriptHasNoTurns(true) &&
-      (!state.namedResumeId || state.namedResumeId !== state.activeSessionId);
+    // Until its agent reports in, a chat the host reopened by name counts as
+    // having history, even if none of it is here.
+    const reopening = state.namedResumeId && state.namedResumeId === state.activeSessionId &&
+      state.sessionName?.sessionId !== state.activeSessionId;
+    const firstPrompt = IS_REMOTE && !reopening && !state.sessionName?.hasHistory && transcriptHasNoTurns(true);
     // An empty chat can change id with the first model pick. Only a host
     // that binds drafts can distinguish its first Send from the previous chat.
     const localId = !IS_REMOTE && state.hostCaps?.composerDraftSessionBound && !composerNewDraftKey && boundComposerSessionId();
