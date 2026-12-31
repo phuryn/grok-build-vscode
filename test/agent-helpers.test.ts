@@ -998,7 +998,7 @@ it("keeps earlier helpers on rewind and removes discarded live and saved work", 
   });
 });
 
-it("returns the lead to working with a helper consent still on screen", () => {
+it("returns the lead to working with a helper consent still on screen", async () => {
   const lead = new Session();
   beginTurn(lead);
   lead.status = "needs-you";
@@ -1009,7 +1009,7 @@ it("returns the lead to working with a helper consent still on screen", () => {
   });
   sidebar.noteAnswered(lead);
   expect(lead.status).toBe("working");
-  expect(keepAwake).toHaveBeenCalled();
+  await vi.waitFor(() => expect(keepAwake).toHaveBeenCalled());
   expect(lead.pendingPermissions.size).toBe(1);
 });
 
