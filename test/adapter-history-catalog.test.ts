@@ -124,7 +124,7 @@ it.each(["codex", "claude"] as const)("keeps %s's first-seen activity after a pr
 });
 
 describe("codex: one catalog read serves every project", () => {
-  it.each(["ready", "editor", "failed", "replaced", "timeout", "listSessions", "listRepoSessions", "searchRecentSessions"])(
+  it.each(["ready", "editor", "failed", "replaced", "timeout", "listSessions", "searchRecentSessions"])(
     "holds one background listing during a foreground load until %s", async outcome => {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
       const calls = { pages: 0 };
@@ -148,14 +148,17 @@ describe("codex: one catalog read serves every project", () => {
       try {
         for (const cwd of FOLDERS) sidebar.scheduleAdapterHistoryRefresh("codex", cwd);
         await settle();
+        // The rail asks for every project's rows by itself at launch.
+        for (const cwd of FOLDERS) await sidebar.onMessage({ type: "listRepoSessions", cwd }, "local");
+        await settle();
         expect(calls.pages).toBe(0);
         if (outcome === "searchRecentSessions") {
           sidebar.host.canSwitchWorkspaceFolder = true;
           sidebar.searchRecentSessions = vi.fn();
           await sidebar.onMessage({ type: outcome, query: "alpha", requestId: 1 }, "local");
           expect(sidebar.searchRecentSessions).toHaveBeenCalledOnce();
-        } else if (outcome === "listSessions" || outcome === "listRepoSessions") {
-          sidebar.postSessionsList = sidebar.sendLocalRepoSessionsPreview = () =>
+        } else if (outcome === "listSessions") {
+          sidebar.postSessionsList = () =>
             sidebar.scheduleAdapterHistoryRefresh("codex", FOLDERS[0]);
           await sidebar.onMessage({ type: outcome, cwd: FOLDERS[0] }, "local");
         } else if (outcome === "replaced") {

@@ -7,7 +7,7 @@
 ### Changed
 
 - On a phone, switch to a recent project with one tap in the Project sheet. Use **All projects** to search the full list.
-- When AFK Pilot starts or a chat reopens, that chat goes first. Reading other agents' history, cleanup and usage checks wait for it. Opening History, searching or expanding a project still works right away.
+- When AFK Pilot starts or a chat reopens, that chat goes first. Reading other agents' history, cleanup and usage checks wait for it, for a few seconds at most.
 - AFK Pilot spends less time looking for installed agents when it starts or opens a chat.
 - Claude chats without subagents skip loading subagent history.
 

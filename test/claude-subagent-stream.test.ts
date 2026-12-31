@@ -205,16 +205,15 @@ describe("Claude child stream", () => {
     } finally { rmSync(cwd, { recursive: true, force: true }); }
   });
 
-  it.each(["normal", "long", "named"])("loads the bundled SDK's child transcripts beside their cards before the next parent turn (%s project)", async layout => {
+  it.each(["normal", "moved", "named"])("loads the bundled SDK's child transcripts beside their cards before the next parent turn (%s project)", async layout => {
     const config = mkdtempSync(join(process.cwd(), ".claude-child-history-"));
-    const cwd = layout === "long" ? join(config, "project".repeat(29)) : config;
+    const cwd = config;
     vi.stubEnv("CLAUDE_CONFIG_DIR", config);
     vi.stubEnv("CLAUDE_CODE_PROJECT_DIR_NAME", layout === "named" ? "example" : "");
     vi.stubEnv("GROK_TEST_CLAUDE_ACP_ADAPTER_PATH", "");
-    const encoded = cwd.replace(/[^a-zA-Z0-9]/g, "-");
-    const hash = cwd.split("").reduce((sum, ch) => (31 * sum + ch.charCodeAt(0)) | 0, 0);
+    // "moved": the chat ran in another worktree, so its files sit under that folder's name.
     const project = join(config, "projects", layout === "named" ? "example"
-      : layout === "long" ? encoded.slice(0, 200) + "-" + Math.abs(hash).toString(36) : encoded);
+      : layout === "moved" ? "C--work-other-worktree" : cwd.replace(/[^a-zA-Z0-9]/g, "-"));
     const children = join(project, sessionId, "subagents");
     mkdirSync(children, { recursive: true });
     const writeTranscript = (file: string, turns: ["user" | "assistant", unknown][]) => {
@@ -263,8 +262,8 @@ describe("Claude child stream", () => {
       (client as any).request = request;
       await client.loadSession(sessionId);
       await prepareChildReplay.mock.results[0].value;
-      expect(list).toHaveBeenCalledWith(sessionId, { dir: cwd });
-      expect(messages).toHaveBeenCalledWith(sessionId, "root", { dir: cwd });
+      expect(list).toHaveBeenCalledWith(sessionId);
+      expect(messages).toHaveBeenCalledWith(sessionId, "root");
       expect(log.mock.calls.flat().join("\n")).not.toMatch(/handler error|Could not read child history/);
       expect(request.mock.calls[0][0]).toBe("session/load");
       expect(frames.map(frame => frame.type === "childStream" ? frame.event : frame.type)).toEqual([

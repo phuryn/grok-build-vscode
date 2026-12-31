@@ -1431,6 +1431,8 @@ export class GrokSidebar {
   ]);
   private cliPath?: string;
   private static readonly CLI_LOOKUP_MS = 2_000;
+  /** The Codex this run installed. A stale `codexCliPath` must not hide it. */
+  private codexInstalled?: string;
   private cliLookups?: Map<AcpProvider, { at: number; configured: string; path?: string }>;
   private codexManagedUpgrade?: Promise<string | undefined>;
   private codexManagedLatest?: CodexManagedRelease;
@@ -2467,7 +2469,7 @@ export class GrokSidebar {
         configuredPath,
         managedStorageRoot: storageRoot,
         arch: process.arch,
-      });
+      }) ?? (this.codexInstalled && fs.existsSync(this.codexInstalled) ? this.codexInstalled : undefined);
       if (located) this.prepareManagedCodex(located);
     } else if (provider === "muse") {
       located = this.museCliPath = locateMuseCli({ configuredPath });
@@ -3930,7 +3932,7 @@ export class GrokSidebar {
     this.codexInstallAbort = controller;
     try {
       this.postLocal({ type: "codexInstallProgress", phase: "downloading", receivedBytes: 0 });
-      await installManagedCodex({
+      this.codexInstalled = await installManagedCodex({
         storageRoot: this.context.globalStorageUri.fsPath,
         signal: controller.signal,
         onLookupFailure: (error) => this.host.appendLine(`[codex] Managed release lookup failed: ${errorDetail(error)}`),
@@ -19274,7 +19276,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         } else {
           this.sendLocalRepoSessionsPreview(msg.cwd, msg.limit);
         }
-        this.releaseHistoryWaits();
+        // No releaseHistoryWaits: the rail asks for every project by itself at launch.
         break;
       case "toggleSessionPin":
         // Rail pin. Remote always; local when any projects rail is live

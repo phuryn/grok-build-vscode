@@ -605,6 +605,34 @@ it("uses the host's last seen Codex release for Settings and the managed Update 
   } finally { install.mockRestore(); }
 });
 
+it("finds the Codex it just installed even when an old codexCliPath points nowhere", async () => {
+  const { host } = harness("codex");
+  const storage = await fs.mkdtemp(path.join(os.tmpdir(), "afk-codex-stale-path-"));
+  const binary = path.join(storage, "codex-installed");
+  const install = vi.spyOn(codexInstaller, "installManagedCodex").mockImplementation(async () => {
+    await fs.writeFile(binary, "installed");
+    return binary;
+  });
+  const claim = vi.spyOn(codexUpgrade, "claimManagedCodexUpgrade").mockResolvedValue(true as never);
+  try {
+    delete host.locateProvider;
+    host.context = { globalStorageUri: { fsPath: storage }, extensionVersion: "5.6.7" };
+    host.host.getConfiguration = () => ({ get: () => path.join(storage, "gone") });
+    host.prepareManagedCodex = vi.fn();
+    host.postLocal = vi.fn();
+    host.postProviderState = vi.fn();
+    expect(host.locateProvider("codex")).toBeUndefined();
+    await host.installManagedCodexCli();
+    expect(host.postLocal).toHaveBeenLastCalledWith(expect.objectContaining({ state: "codex-login" }));
+    host.forgetCli("codex");
+    expect(host.locateProvider("codex")).toBe(binary);
+  } finally {
+    install.mockRestore();
+    claim.mockRestore();
+    await fs.rm(storage, { recursive: true, force: true });
+  }
+});
+
 it("returns the installed Codex while the background update is pending and locates the new binary afterwards", async () => {
   const { host, store } = harness("codex");
   const storage = await fs.mkdtemp(path.join(os.tmpdir(), "afk-codex-selection-test-"));

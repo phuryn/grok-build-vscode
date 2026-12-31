@@ -23,7 +23,6 @@ import type {
 } from "./acp-backend";
 import { adapterContextOccupancy } from "./acp-dispatch";
 import { ClaudeWorkflows } from "./claude-workflows";
-import { claudeConfigDir, claudeProjectDirName } from "./automated-sessions";
 import { compactCeiling } from "./auto-compact";
 import { claudeUsageWindows, type SubscriptionWindow } from "./subscription-usage";
 
@@ -35,25 +34,16 @@ const CLAUDE_USAGE_TIMEOUT_MS = 30_000;
 
 type ClaudeSdk = typeof import("@anthropic-ai/claude-agent-sdk");
 
-/** Match the bundled SDK's project keys without loading it or enumerating
- * projects. A named project can also have history under its original key. */
-async function hasClaudeChildren(sessionId: string, cwd: string): Promise<boolean> {
+/** Does any project hold child transcripts for this chat? Looks where the SDK
+ * looks (its config folder, every project), so a chat found there is never
+ * skipped, and a chat without children costs only a few stats. */
+async function hasClaudeChildren(sessionId: string): Promise<boolean> {
   if (!/^[\w-]+$/.test(sessionId)) return false;
-  const projects = path.join(claudeConfigDir(), "projects");
-  const hasChildren = async (project: string) => {
-    try { return (await fs.promises.stat(path.join(projects, project, sessionId, "subagents"))).isDirectory(); }
-    catch { return false; }
-  };
-  const named = process.env.CLAUDE_CONFIG_DIR && process.env.CLAUDE_CODE_PROJECT_DIR_NAME;
-  if (named && /^[\w-]{1,64}$/.test(named) && await hasChildren(named)) return true;
-  const real = await fs.promises.realpath(cwd).catch(() => path.resolve(cwd));
-  const dir = process.platform === "darwin" ? real.normalize("NFC") : real;
-  const key = claudeProjectDirName(dir);
-  if (key.length <= 200) return hasChildren(key);
-  // The SDK shortens long folder names and appends the cwd's base-36 hash.
-  let hash = 0;
-  for (let i = 0; i < dir.length; i++) hash = (31 * hash + dir.charCodeAt(i)) | 0;
-  return hasChildren(key.slice(0, 200) + "-" + Math.abs(hash).toString(36));
+  const projects = path.join(process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), ".claude"), "projects");
+  const names = await fs.promises.readdir(projects).catch(() => [] as string[]);
+  const found = await Promise.all(names.map(name =>
+    fs.promises.stat(path.join(projects, name, sessionId, "subagents")).then(stat => stat.isDirectory(), () => false)));
+  return found.includes(true);
 }
 
 /** Ask Claude Code for every account window, without a prompt or a saved
@@ -781,7 +771,7 @@ export class ClaudeBackend implements AcpBackend {
   }
 
   async prepareChildReplay(sessionId: string, cwd: string): Promise<ChildHistoryReplay> {
-    if (!await hasClaudeChildren(sessionId, cwd)) return () => [];
+    if (!await hasClaudeChildren(sessionId)) return () => [];
     const sdk = await this.loadSdk();
     const adapterPath = this.adapterPath();
     // The host compiles to CommonJS. Use native import for the bundled ESM
@@ -796,8 +786,8 @@ export class ClaudeBackend implements AcpBackend {
     // live in separate transcripts, linked by the SDK's tool-use metadata.
     const transcripts = new Map<string, SessionMessage[]>();
     const unlinked = new Map<string, SessionMessage[]>();
-    for (const agentId of await sdk.listSubagents(sessionId, { dir: cwd })) {
-      const messages = await sdk.getSubagentMessages(sessionId, agentId, { dir: cwd });
+    for (const agentId of await sdk.listSubagents(sessionId)) {
+      const messages = await sdk.getSubagentMessages(sessionId, agentId);
       const owner = messages[0]?.parent_tool_use_id;
       if (owner) transcripts.set(owner, messages);
       else if (messages.length) unlinked.set(agentId, messages);
