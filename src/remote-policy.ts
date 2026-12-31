@@ -20,6 +20,8 @@ import { remoteDelegatedWork } from "./remote-delegated-work";
 export const REMOTE_HISTORY_USER_LIMIT = 10;
 /** Keep reconnect history comfortably below the relay's 36 MiB WS ceiling. */
 export const REMOTE_HISTORY_BYTE_LIMIT = 8 * 1024 * 1024;
+/** A preview travels beside the real history, so it gets a smaller share. */
+const REMOTE_PREVIEW_MAX_CHARS = 4 * 1024 * 1024;
 
 type CounterPositioned = {
   afterUserMessage?: number;
@@ -1847,9 +1849,10 @@ export function transformHostMsgForRemote(msg: HostMsg, deps: MediaInlineDeps): 
   if (msg.type === "clearMessages" && msg.preview) {
     const { sessionId, messages } = msg.preview;
     const batch = transformHostMsgForRemote(bracketRemoteSnapshot(messages, false, sessionId)[1], deps);
-    return batch?.type === "historyBatch" ? { type: "clearMessages", preview: {
+    // The page bounds one restore as a whole, and the real history follows.
+    return batch?.type === "historyBatch" && JSON.stringify(batch).length <= REMOTE_PREVIEW_MAX_CHARS ? { type: "clearMessages", preview: {
       sessionId, messages: batch.messages, droppedUserBubbles: (msg.preview.droppedUserBubbles ?? 0) + (batch.droppedUserBubbles ?? 0),
-    } } : { type: "clearMessages" };
+    } } : { type: "clearMessages", resumeId: sessionId };
   }
   if (msg.type === "historyBatch") {
     return {

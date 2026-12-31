@@ -327,6 +327,20 @@ describe("opening a closed chat", () => {
       } finally { await page.window.happyDOM.close(); }
     });
 
+  it("treats a chat whose load stopped halfway as not opened", async () => {
+    const host = makeSidebar("/repo");
+    const chat = host.focused;
+    chat.hasHistory = true;
+    host.locateProvider.mockReturnValueOnce(undefined);
+    await host.startSession("chat", chat, "ensure");
+    host.reportRequester = vi.fn();
+    host.l10n = (text: string) => text;
+    await host.continueWithProvider(chat, "claude", "model");
+    expect(host.reportRequester).toHaveBeenCalledWith(undefined, "warning", "Send a message to reopen this chat first.");
+    expect(await host.startSession("chat", chat, "ensure")).toBeDefined();
+    expect(chat.idlePreviewId).toBeUndefined();
+  });
+
   it.each(["disconnected", "declined"])("keeps an open chat's messages when its restart is refused (%s)", async reason => {
     const chat = new Session();
     chat.cwd = process.cwd();

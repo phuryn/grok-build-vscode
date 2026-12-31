@@ -9390,12 +9390,6 @@
    *  The highlight stays on it until the host confirms or reports `failed`,
    *  rather than snapping back after ten seconds of a slow load. */
   function noteSessionOpening(msg) {
-    // VS Code's Projects view sends the click to the host directly. Give it
-    // the same draft and pending Send as a click in this page's rail.
-    if (!IS_REMOTE && !IS_DESKTOP_CLIENT && !editorChat && !state.railTransition && !pendingNewOpen &&
-        msg?.sessionId && !msg.failed && !msg.queued && state.hostCaps?.composerDraftSessionBound) {
-      startRailResumeTransition(msg.sessionId);
-    }
     const t = state.railTransition;
     const expected = state.railExpectedIdentity;
     if (msg?.failed && msg.sessionId && (msg.sessionId === expected?.sessionId || msg.sessionId === localOpening?.sessionId)) {
@@ -14937,11 +14931,17 @@
     handleHostMessage({ type: "historyReplay", active: false, preview: true });
   }
 
-  function resetForNewSession() {
+  /** The sign-in panel can sit below a preview. It goes back before the
+   *  transcript is swept, or no later sign-in could be shown. */
+  function endIdlePreview() {
     if (state.idlePreviewId && $("welcome-onboarding")?.parentElement === messagesEl) {
       $("welcome").appendChild($("welcome-onboarding"));
     }
     state.idlePreviewId = null;
+  }
+
+  function resetForNewSession() {
+    endIdlePreview();
     dismissQueueUndo();
     state.nextEffort = null;
     renderedSessionId = null;
@@ -30192,7 +30192,7 @@ ${fullText}`
                 turns = Math.max(turns, total - state.historyPrefixUserCount);
               }
               if (restoreScroll.kind === "none") captureRestoreScroll();
-              state.idlePreviewId = null;
+              endIdlePreview();
               markTranscriptPendingClear();
               resetTranscript();
             }
@@ -31121,10 +31121,15 @@ ${fullText}`
         // A named clear commits the destination even if startup fails before
         // sessionName. Keep renderedSessionId for the agent's real handshake.
         const resumeId = msg.preview?.sessionId || msg.resumeId;
-        if (resumeId) {
-          confirmComposerSession(resumeId);
-          state.activeSessionId = resumeId;
-        }
+        const opening = state.railTransition || pendingNewOpen;
+        // The person may have clicked another chat since. Its header and draft
+        // are up already, so this one's messages must not appear under them.
+        if (!resumeId || (opening && opening.sessionId !== resumeId)) break;
+        confirmComposerSession(resumeId);
+        state.activeSessionId = resumeId;
+        // A dropped link or a reload must come back to the chat on screen. The
+        // list that normally records it arrives only after the agent started.
+        if (opening) saveRememberedRemoteSession({ id: resumeId, repoCwd: opening.repoCwd || "", cwd: opening.sessionCwd || opening.repoCwd || "" });
         if (msg.preview) showIdlePreview(msg.preview);
         break;
       case "onboarding":

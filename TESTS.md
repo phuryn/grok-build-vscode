@@ -926,7 +926,8 @@ The operator runs `npm run smoke:acp -- --provider=<claude|muse> --scenario=<sto
   `provider-continuation` checks that an empty handover writes no file.
 - `send-during-open` checks that Enter sends once after a successful load
   and that a failed open keeps both drafts through a switch away and back
-  on desktop and in VS Code Projects. `sidebar-session-replay` gives two
+  on desktop. It also checks a preview of a chat already clicked away from, the
+  chat a linked page returns to, and the sign-in panel below a preview. `sidebar-session-replay` gives two
   chats the same request number and checks that late approvals and question
   answers cannot settle the other chat's card. It also checks older pages
   that omit the chat id.

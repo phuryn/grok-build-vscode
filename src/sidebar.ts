@@ -15313,7 +15313,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         } finally {
           // A failed resume still owns the next Send. Restore the id before
           // releasing the start lock, even if the agent never identified itself.
-          if (resumeId && !target.client && !target.deleted) target.activeSessionId ??= resumeId;
+          if (resumeId && !target.client && !target.deleted) {
+            target.activeSessionId ??= resumeId;
+            // A load that stopped halfway leaves only part of the chat here.
+            if (!this.holdsTranscript(target, resumeId)) target.idlePreviewId ??= resumeId;
+          }
           if (resumeId && claim) this.releaseSessionLoad(resumeId, claim.reservation);
         }
       });

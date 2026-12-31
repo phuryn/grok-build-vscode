@@ -717,8 +717,11 @@ open sends the same clear before the reason. Without a copy, the clear can
 name the chat in `resumeId`.
 
 The named clear puts the composer on the destination even if the agent
-never reports its name. VS Code's separate Projects view starts the same
-wait for Send through `sessionOpening` as a click in the desktop sidebar.
+never reports its name. A linked page also records the chat then, so a
+dropped link or a reload returns to it. A page that has moved on to another
+chat ignores the name and the preview. A load that stopped halfway counts as
+not opened (`idlePreviewId`), so it can't be handed to another agent. A
+preview over 4 MiB isn't sent to a linked page.
 On failure, the text stays in that chat's draft and the host keeps its id
 for retry. An ordinary send from a bound draft names its chat. A first
 message can still follow a change of agent in an empty chat.

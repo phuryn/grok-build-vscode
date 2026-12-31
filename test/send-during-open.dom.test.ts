@@ -963,11 +963,11 @@ it("keeps a bound New's draft if the link drops before the screen changes", asyn
   } finally { await h.window.happyDOM.close(); }
 });
 
-it.each(["desktop", "VS Code Projects"])("keeps a failed opening's draft through a switch back to A on %s", async surface => {
-  const h = bootChat({ vscode: surface !== "desktop" });
+it("keeps a failed opening's draft through a switch back to A", async () => {
+  const h = bootChat();
   try {
     h.typeDraft("only for A");
-    if (surface === "desktop") h.openB();
+    h.openB();
     h.frame({ type: "sessionOpening", sessionId: "b" });
     const preview = { sessionId: "b", messages: [{ type: "userMessage", text: "B history" }] };
     h.frame({ type: "clearMessages", preview });
@@ -1034,10 +1034,49 @@ it("still names B when retrying a failed open without a kept copy", async () => 
   } finally { await h.window.happyDOM.close(); }
 });
 
-it.each(["desktop", "VS Code Projects"])("sends once on %s after the idle preview is replaced, even with the same prompt", async surface => {
-  const h = bootChat({ vscode: surface !== "desktop" });
+it("shows no preview of a chat the person has already clicked away from", async () => {
+  const h = bootChat();
   try {
-    if (surface === "desktop") h.openB();
+    h.openB();
+    (h.doc.querySelector('.rail-session[data-session-id="a"], .rail-session') as HTMLElement).click();
+    h.frame({ type: "clearMessages", preview: { sessionId: "b", messages: [{ type: "userMessage", text: "B history" }] } });
+    expect(h.doc.getElementById("messages")!.textContent).not.toContain("B history");
+  } finally { await h.window.happyDOM.close(); }
+});
+
+it("comes back to the chat on screen when the link drops during its preview", async () => {
+  const h = bootChat({ remote: true });
+  const remembered = () => Object.entries({ ...h.window.sessionStorage }).filter(([key]) => key.startsWith("grok.remote.tabSession:"))
+    .map(([, value]) => JSON.parse(String(value)).id);
+  try {
+    expect(remembered()).toEqual(["a"]);
+    h.openB();
+    h.frame({ type: "clearMessages", preview: { sessionId: "b", messages: [{ type: "userMessage", text: "B history" }] } });
+    expect(remembered()).toEqual(["b"]);
+    h.frame({ type: "error", text: "The link dropped." });
+    expect(remembered()).toEqual(["b"]);
+  } finally { await h.window.happyDOM.close(); }
+});
+
+it("keeps the sign-in panel after a preview with one is replaced", async () => {
+  const h = bootChat();
+  try {
+    h.openB();
+    h.frame({ type: "clearMessages", preview: { sessionId: "b", messages: [{ type: "userMessage", text: "B history" }] } });
+    h.frame({ type: "historyReplay", active: true });
+    h.frame({ type: "onboarding", state: "auth-required", platform: "win32", provider: "grok" });
+    expect(h.doc.getElementById("welcome-onboarding")!.parentElement!.id).toBe("messages");
+    h.frame({ type: "userMessage", text: "B history" });
+    h.frame({ type: "historyReplay", active: false });
+    await new Promise(resolve => h.window.requestAnimationFrame(resolve));
+    expect(h.doc.getElementById("welcome-onboarding")!.parentElement!.id).toBe("welcome");
+  } finally { await h.window.happyDOM.close(); }
+});
+
+it("sends once after the idle preview is replaced, even with the same prompt", async () => {
+  const h = bootChat();
+  try {
+    h.openB();
     h.frame({ type: "sessionOpening", sessionId: "b" });
     h.frame({ type: "clearMessages", preview: { sessionId: "b", messages: [{ type: "userMessage", text: prompt }] } });
     h.frame({ type: "setBusy", value: true, locked: true });
