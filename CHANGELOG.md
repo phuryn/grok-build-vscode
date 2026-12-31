@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- When you sign in to an agent from a phone, the sign-in dialog closes by itself after you come back from the sign-in page.
+
 ## 5.6.8 — 2026-12-31
 
 ### Fixed

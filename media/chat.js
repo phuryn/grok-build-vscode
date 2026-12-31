@@ -28886,6 +28886,14 @@ ${fullText}`
         if (connectWizard && (!IS_REMOTE || providerRemoteSetup(connectWizard.provider)) && state.providers.some(p => p.id === connectWizard.provider && p.connected && p.needsLogin !== true)) {
           closeConnectWizard();
         }
+        // A phone reconnects after the vendor's page, and the "done" for its
+        // sign-in may have gone to the connection it left. The account list is
+        // sent again, so a connected account finishes the dialog the same way.
+        else if (connectWizard && !connectWizard.settled
+          && state.providers.some(p => p.id === connectWizard.provider && p.connected && p.needsLogin !== true)) {
+          delete state.deviceLoginByProvider[connectWizard.provider];
+          syncConnectWizard(connectWizard.provider, { status: "done" });
+        }
         renderCodexUpdateNudge();
         refreshSettingsOverlay();
         // Connecting an additional account happens from the gear while the

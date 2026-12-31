@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { bootWebview, click, dispatch, openAppSettings } from "./webview-harness";
 
 const providers = ["grok", "codex", "claude", "muse"];
@@ -66,5 +66,36 @@ describe("desk Connect feedback", () => {
     expect(link.textContent).toBe("Open the sign-in page");
     click(h.window, link);
     expect(h.posted).toContainEqual({ type: "openUrl", url: "https://example.com/device" });
+  });
+});
+
+// The phone leaves for the vendor's page and comes back on a new connection, so
+// the host's "done" can miss it. The account list always arrives.
+describe("a phone sign-in that finished while the phone was away", () => {
+  const waiting = (h: ReturnType<typeof boot>, provider: string) => dispatch(h.window, { type: "onboarding", state: mode(provider), provider,
+    device: { status: "waiting", url: "https://example.com/device", code: "ABCD-EFGH" } });
+  const dialog = (h: ReturnType<typeof boot>) => h.doc.querySelector(".connect-wizard-body");
+  function phone() {
+    const h = bootWebview({ remote: true });
+    dispatch(h.window, { type: "initialState", hostKind: "desktop", capabilities: { remoteAgentSignIn: true } });
+    dispatch(h.window, { type: "providerState", providers: providers.map(id => ({ id, connected: false })) });
+    return h;
+  }
+
+  it.each(providers)("confirms and closes the %s dialog", async provider => {
+    const h = phone();
+    waiting(h, provider);
+    expect(dialog(h)!.textContent).toContain("ABCD-EFGH");
+    connected(h, provider, false);
+    expect(dialog(h)!.textContent).not.toContain("ABCD-EFGH");
+    await vi.waitFor(() => expect(dialog(h)).toBeNull(), { timeout: 4000 });
+  });
+
+  it("stays open while the account still needs signing in, or another one connected", () => {
+    const h = phone();
+    waiting(h, "grok");
+    connected(h, "grok", true);
+    connected(h, "codex", false);
+    expect(dialog(h)!.textContent).toContain("ABCD-EFGH");
   });
 });
