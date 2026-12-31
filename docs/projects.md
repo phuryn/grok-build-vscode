@@ -197,7 +197,15 @@ field and restore the usual list.
 On desktop, phones and browsers, **New session** starts in the open
 conversation's project. The project button above the message box lets you
 switch before the first send. The text you typed moves with you; attachments stay
-with the chat you left. On a touch screen in a narrow window, the Project entry opens a sheet with Project and Where choices where the host offers them. The rail's fallback project picker opens as a page there and as a menu elsewhere. Once an empty chat shows its project controls, they stay visible and disabled
+with the chat you left. On a phone, tap a project in the sheet to switch and
+close it. The current project comes first, followed by up to three recent
+projects and **All projects** for search. With five or fewer projects, the
+sheet lists them all. If the host offers **Where**, choose **Project folder**
+or **New worktree** before you pick a project. The sheet stays open after
+you choose where to work.
+
+The rail's fallback project picker opens as a page on a phone and as a menu
+elsewhere. Once an empty chat shows its project controls, they stay visible and disabled
 while it starts on its first message or its first worktree prompt is being prepared.
 With no available open project or on an older
 host, choose from the project picker. Type a project name or folder path to

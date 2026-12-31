@@ -1272,7 +1272,7 @@ body.desk:not(.desk-with-ft) .rail-action-btn { width: 24px; height: 24px; }
 .project-choice-mark { display: inline-flex; flex: 0 0 20px; color: var(--vscode-descriptionForeground); }
 .project-choice-mark svg { width: 20px; height: 20px; }
 .project-choice-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.project-choice-row .picker-value { max-width: 55%; color: var(--vscode-descriptionForeground); font-size: 14px; text-align: end; overflow: hidden; text-overflow: ellipsis; }
+.project-sheet .project-choice-row .picker-value { flex: none; white-space: nowrap; color: var(--vscode-descriptionForeground); font-size: var(--rail-meta-font-size); }
 .project-choice-row > svg { width: 20px; height: 20px; flex: none; }
 .project-choice-row[aria-pressed="true"] { color: var(--vscode-textLink-foreground); }
 .project-choice-row[aria-pressed="true"]:not(.rail-menu-project) .project-choice-mark { color: inherit; }
@@ -1280,8 +1280,8 @@ body.desk:not(.desk-with-ft) .rail-action-btn { width: 24px; height: 24px; }
 /* The model sheet's groups clip; this one is the list that scrolls. */
 .project-sheet .picker-group.project-choice-list { flex: 0 1 auto; overflow-y: auto; }
 .project-sheet .rail-menu-enter { display: none; }
-.project-sheet .project-choice-row[aria-disabled="true"] { opacity: 0.5; cursor: default; }
-.project-sheet .project-choice-row[aria-disabled="true"]:hover { background: var(--picker-row-background); }
+.project-sheet .rail-menu-heading { padding: 4px 16px 8px; color: var(--vscode-descriptionForeground); font-size: var(--rail-meta-font-size); }
+.project-sheet .rail-project-filter { min-height: 44px; }
 .project-choice-row:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: -2px; }
 .session-rename-controls { display: flex; gap: 6px; flex: none; }
 #session-head:has(.session-rename-controls) > :is(#donut, #session-head-actions, #files-browse-btn) { display: none !important; }

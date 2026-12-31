@@ -650,7 +650,6 @@
   let railMenuEl = null;
   let touchPage = null;
   let projectSheet = null;
-  let projectSheetSwitch = null;
   let replacingLayer = false;
   const touchRailMedia = window.matchMedia("(max-width: 899px) and (hover: none) and (pointer: coarse)");
   function touchRailLayout() { return IS_REMOTE && touchRailMedia.matches && !document.documentElement.hasAttribute("data-browser-pane"); }
@@ -9129,7 +9128,7 @@
     if (IS_REMOTE && state.busy) updateSendButton();
     const t = state.railTransition;
     // An empty DeepSeek chat has no catalog row until its first prompt. A
-    // sheet's next pick can also proceed as soon as its named chat binds.
+    // phone can switch again as soon as its named chat binds.
     if (sessionId && t?.expectsDraftReply && t.boundSessionId === sessionId &&
         (state.activeProvider === "deepseek" || (t.fromProjectSheet && t.resolvedSessionId === sessionId))) {
       if (pendingWelcomeReveal === "loading") pendingWelcomeReveal = null;
@@ -9806,7 +9805,7 @@
     }
     flushPicker(!localOpening);
     localOpening = null;
-    if (!fields.fromProjectSheet) closeProjectSheet();
+    closeProjectSheet();
     endContinuationCarry(); // Navigating elsewhere: the text stays with the chat it was typed in.
     composerLoadDraft = null;
     if (state.sessionSuperseded) clearSessionSuperseded();
@@ -9818,13 +9817,6 @@
     pendingNewOpen = null;
     state.railTransition = { token, previousRemembered, previousComposerId: composerSessionId,
       previousNewDraftKey: composerNewDraftKey, ...fields };
-    if (fields.fromProjectSheet && projectSheet) {
-      projectSheetSwitch = {
-        transition: state.railTransition,
-        repo: state.repos.find(repo => sameCwd(repo.cwd, fields.repoCwd)),
-        hadWhere: !!projectEntryContext()?.where,
-      };
-    }
     // Separate from the transition on purpose. The transition is a UI state and
     // gets torn down by the watchdog and by any uncorrelated error — neither of
     // which tells us anything about the HOST. It reassigns `focused` up front
@@ -9898,7 +9890,7 @@
       if (state.railTransition?.token === token || pendingNewOpen?.token === token || localOpening?.token === token) abortRailTransition();
       else {
         releaseNewComposerHold();
-        if (projectSheetSwitch) renderNewProjectSwitcher();
+        if (fields.fromProjectSheet) renderNewProjectSwitcher();
       }
     }
     railTransitionTimer = setTimeout(expire, ms);
@@ -9953,14 +9945,6 @@
           state.sessionName?.sessionId === state.activeSessionId) {
         state.railIdentityUnknown = false;
         state.railExpectedIdentity = null;
-      }
-    }
-    if (projectSheetSwitch?.transition === t) {
-      projectSheetSwitch = null;
-      if (state.railIdentityUnknown) closeProjectSheet();
-      else {
-        projectSheet.dataset.sessionId = state.activeSessionId;
-        projectSheet.dataset.cwd = state.sessionName?.repoCwd || state.sessionName?.cwd || "";
       }
     }
     composerLoadDraft = null;
@@ -11048,30 +11032,10 @@
   function renderProjectEntry() {
     let button = $("project-entry");
     const context = projectEntryContext();
-    if (projectSheetSwitch) {
-      const { transition, repo } = projectSheetSwitch;
-      const named = state.sessionName;
-      const namedHere = named?.sessionId === state.activeSessionId;
-      if (!touchRailLayout() || visibleUserBubbleCount() > 0 ||
-          (namedHere && state.activeSessionId !== transition.previousSessionId &&
-            (!named.newChat || !sameCwd(named.repoCwd || named.cwd, repo.cwd) ||
-              (transition.boundSessionId && transition.boundSessionId !== state.activeSessionId)))) {
-        closeProjectSheet();
-      } else if (state.railTransition !== transition && pendingNewOpen !== transition && !newComposerHold &&
-          !newChatControlsLocked() && !state.railIdentityUnknown) {
-        projectSheetSwitch = null;
-        if (context && sameCwd(context.repo.cwd, repo.cwd)) {
-          projectSheet.dataset.sessionId = state.activeSessionId;
-          projectSheet.dataset.cwd = context.repo.cwd;
-        } else closeProjectSheet();
-      }
-    }
-    if (projectSheet && !projectSheetSwitch && (projectSheet.dataset.sessionId !== state.activeSessionId || projectSheet.dataset.cwd !== context?.repo.cwd)) closeProjectSheet();
-    projectSheet?._refreshRoot();
+    if (projectSheet && (projectSheet.dataset.sessionId !== state.activeSessionId || projectSheet.dataset.cwd !== context?.repo.cwd)) closeProjectSheet();
     newChatTopRow.classList.toggle("combined-project", !!context);
     if (!context) {
       if (button) button.hidden = true;
-      if (!projectSheetSwitch) closeProjectSheet();
       return;
     }
     if (!button) {
@@ -11097,7 +11061,8 @@
     button.innerHTML = `<span class="new-project-mark rail-twisty" aria-hidden="true">${repoMarkHTML(repo)}</span><span class="project-entry-copy"><span class="model-chip-name">${escapeHtml(label)}</span>${location ? `<span class="project-entry-location">${where.where === "worktree" ? ICON.gitBranch : ICON.folder}${escapeHtml(location)}</span>` : ""}</span>${actionable ? ICON.chevronDown : ""}`;
     const color = repoColorOf(repo);
     if (color) button.firstElementChild.dataset.repoColor = color;
-    if (button.disabled && !projectSheetSwitch) closeProjectSheet();
+    if (button.disabled) closeProjectSheet();
+    else projectSheet?._refresh(context);
   }
 
   // Both entry points use the same searchable project choices. Only the
@@ -11205,7 +11170,6 @@
     if (!projectSheet) return;
     const sheet = projectSheet;
     projectSheet = null;
-    projectSheetSwitch = null;
     sheet.close();
     sheet.remove();
     const button = $("project-entry");
@@ -11218,86 +11182,125 @@
     const context = projectEntryContext();
     if (!context || anchor.disabled || newChatControlsLocked()) return;
     closePopovers();
-    const { repo } = context;
-    const sessionId = state.activeSessionId;
     const sheet = document.createElement("dialog");
     sheet.className = "model-sheet project-sheet";
-    sheet.dataset.sessionId = sessionId;
-    sheet.dataset.cwd = repo.cwd;
-    sheet.setAttribute("aria-label", l10n("Project"));
+    sheet.dataset.sessionId = state.activeSessionId;
+    sheet.dataset.cwd = context.repo.cwd;
     const surface = document.createElement("div");
     surface.className = "project-sheet-surface";
-    let onRoot = false;
-    let rootKey;
-    const valid = () => projectSheet === sheet && !projectSheetSwitch &&
-      sheet.dataset.sessionId === state.activeSessionId && !newChatControlsLocked();
-    function show(title, content, main = false, focusRow) {
-      onRoot = main;
-      surface.replaceChildren(touchPageHeader(title, main ? closeProjectSheet : rootPage, main), content);
-      (focusRow || surface.querySelector(".picker-page-back")).focus({ preventScroll: true });
-    }
-    function rootPage(focus, refresh = false) {
+
+    function liveContext() {
+      if (projectSheet !== sheet || sheet.dataset.sessionId !== state.activeSessionId || anchor.disabled || newChatControlsLocked()) return;
       const current = projectEntryContext();
-      const pending = projectSheetSwitch;
-      if (!current && !pending) { closeProjectSheet(); return; }
-      const repo = pending?.repo || current.repo;
-      const where = current?.where;
-      const locked = !!pending || newChatControlsLocked();
-      const key = JSON.stringify([repo.cwd, repo.label, !!(pending || current?.canSwitch),
-        !!(where || pending?.hadWhere), pending ? null : where?.where, locked]);
-      if (refresh && key === rootKey) return;
-      rootKey = key;
-      const group = document.createElement("div");
-      group.className = "picker-group";
-      if (locked) group.setAttribute("aria-busy", "true");
-      function addRow(key, label, icon, onPick, value) {
-        const row = projectChoiceRow(label, icon, false, () => { if (valid()) onPick(); }, value);
-        row.dataset.sheetRow = key;
-        if (locked) {
-          // Keep the changed row focusable while the host opens the chat.
-          row.setAttribute("aria-disabled", "true");
-          row.title = l10n("Available once the conversation has finished opening");
-        }
-        group.appendChild(row);
-        return row;
-      }
-      if (pending || current?.canSwitch) addRow("project", l10n("Project"), ICON.folder, () => {
-        const projects = railRepos();
-        const currentIndex = projects.findIndex(other => sameCwd(other.cwd, repo.cwd));
-        if (currentIndex > 0) projects.unshift(...projects.splice(currentIndex, 1));
-        const items = projects.map(other => ({ repo: other, label: other.label || cwdLeaf(other.cwd), icon: repoMarkHTML(other), disabled: !other.available }));
-        show(l10n("Choose project"), renderProjectChoices(items, repo.cwd, item => {
-          if (!valid()) return;
-          if (!sameCwd(item.repo.cwd, repo.cwd)) startRailSessionInProject(item.repo, false, true, true);
-          if (projectSheet === sheet) rootPage("project");
-        }));
-      }, repo.label || cwdLeaf(repo.cwd));
-      if (where || pending?.hadWhere) addRow("where", l10n("Where"), ICON.gitBranch, () => {
-        const choices = document.createElement("div");
-        choices.className = "picker-group";
-        for (const [id, label, icon] of [["project", l10n("Project folder"), ICON.folder], ["worktree", l10n("New worktree"), ICON.gitBranch]]) {
-          choices.appendChild(projectChoiceRow(label, icon, where.where === id, () => {
-            if (!valid()) return;
-            chooseWorktreeWhere(id, desktopWorktreeOptions(), true);
-            rootPage("where");
-          }, undefined, worktreeWhereDescription(id)));
-        }
-        show(l10n("Where"), choices);
-      }, pending ? "" : where.where === "worktree" ? l10n("New worktree") : l10n("Project folder"));
-      show(l10n("Project"), group, true, focus && group.querySelector(`[data-sheet-row="${focus}"]`));
+      if (current?.repo.cwd === sheet.dataset.cwd) return current;
     }
-    sheet._refreshRoot = () => {
-      if (onRoot) rootPage(document.activeElement?.dataset.sheetRow, true);
-    };
+
+    function pickProject(other) {
+      if (!liveContext()?.canSwitch) return;
+      closeProjectSheet();
+      if (!sameCwd(other.cwd, sheet.dataset.cwd)) startRailSessionInProject(other, false, true, true);
+    }
+
+    function show(title, content, onBack, focus) {
+      const header = touchPageHeader(title, onBack || closeProjectSheet, !onBack);
+      sheet.setAttribute("aria-label", title);
+      for (const check of content.querySelectorAll(".popover-check")) check.setAttribute("aria-hidden", "true");
+      surface.replaceChildren(header, content);
+      if (sheet.open) (focus || header.querySelector("button")).focus();
+    }
+
+    function nameGroup(group, label) {
+      group.setAttribute("role", "group");
+      group.setAttribute("aria-label", label);
+    }
+
+    function allProjects() {
+      const current = liveContext();
+      if (!current?.canSwitch) return;
+      const projects = railRepos().filter(other => !sameCwd(other.cwd, current.repo.cwd));
+      projects.unshift(current.repo);
+      const items = projects.map(other => ({ repo: other, label: other.label || cwdLeaf(other.cwd), icon: repoMarkHTML(other), disabled: !other.available }));
+      const page = renderProjectChoices(items, current.repo.cwd, item => pickProject(item.repo));
+      nameGroup(page.querySelector(".project-choice-list"), l10n("Project"));
+      show(l10n("Choose project"), page, () => {
+        const current = liveContext();
+        if (current) rootPage(current, "all");
+      });
+      sheet._refresh = current => { if (!current.canSwitch) rootPage(current); };
+    }
+
+    function rootPage({ repo, canSwitch, where }, focusKey) {
+      const content = document.createElement("div");
+      const whereRows = [];
+      if (canSwitch) {
+        const group = document.createElement("div");
+        group.className = "picker-group";
+        nameGroup(group, l10n("Project"));
+        const others = railRepos().filter(other => !sameCwd(other.cwd, repo.cwd));
+        const hasMore = state.repos.length > 5;
+        const available = others.filter(other => other.available);
+        sortProjectsByActivity(available);
+        const choices = hasMore ? available.slice(0, 3) : available.concat(others.filter(other => !other.available));
+        for (const other of [repo, ...choices]) {
+          const row = projectChoiceRow(other.label || cwdLeaf(other.cwd), repoMarkHTML(other), other === repo, () => pickProject(other));
+          row.classList.add("rail-menu-project", "rail-menu-item");
+          row.dataset.sheetRow = other.cwd;
+          row.disabled = !other.available;
+          const color = repoColorOf(other);
+          if (color) row.firstElementChild.dataset.repoColor = color;
+          group.appendChild(row);
+        }
+        if (hasMore) {
+          const all = projectChoiceRow(l10n("All projects"), ICON.folder, false, allProjects, String(state.repos.length));
+          all.dataset.sheetRow = "all";
+          group.appendChild(all);
+        }
+        content.appendChild(group);
+      }
+      if (where) {
+        const heading = document.createElement("div");
+        heading.className = "rail-menu-heading";
+        heading.textContent = l10n("Where");
+        const group = document.createElement("div");
+        group.className = "picker-group";
+        nameGroup(group, heading.textContent);
+        for (const [id, label, icon] of [["project", l10n("Project folder"), ICON.folder], ["worktree", l10n("New worktree"), ICON.gitBranch]]) {
+          const row = projectChoiceRow(label, icon, where.where === id, () => {
+            if (!liveContext()?.where) return;
+            row.focus({ preventScroll: true });
+            chooseWorktreeWhere(id, desktopWorktreeOptions(), true);
+          }, undefined, worktreeWhereDescription(id));
+          row.dataset.sheetRow = id;
+          whereRows.push(row);
+          group.appendChild(row);
+        }
+        content.append(heading, group);
+      }
+      const focus = focusKey && [...content.querySelectorAll("button")].find(row => !row.disabled && row.dataset.sheetRow === focusKey);
+      show(l10n("Project"), content, null, focus);
+      const catalog = state.repos;
+      sheet._refresh = current => {
+        if (catalog !== state.repos || current.canSwitch !== canSwitch || !!current.where !== !!where) {
+          rootPage(current, document.activeElement?.dataset.sheetRow);
+          return;
+        }
+        for (const row of whereRows) setRailMenuCheck(row, row.dataset.sheetRow === current.where.where);
+      };
+    }
     sheet.appendChild(surface);
     sheet.addEventListener("cancel", event => { event.preventDefault(); closeProjectSheet(); });
     sheet.addEventListener("click", event => { event.stopPropagation(); if (event.target === sheet) closeProjectSheet(); });
     document.body.appendChild(sheet);
     projectSheet = sheet;
-    rootPage();
+    rootPage(context);
     sheet.showModal();
     anchor.setAttribute("aria-expanded", "true");
     reportLayerDepth();
+  }
+
+  function sortProjectsByActivity(repos) {
+    const activity = new Map(repos.map((repo) => [repo, railKnownRows(repo) ? railRepoActivity(repo) : 0]));
+    repos.sort((a, b) => activity.get(b) - activity.get(a));
   }
 
   function openNewSessionPicker(anchor) {
@@ -11309,8 +11312,7 @@
     const preferred = [railConfirmedTarget()?.repoCwd || state.activeRepoCwd, state.selectedRepoCwd]
       .map((cwd) => repos.find((repo) => repo.available && sameCwd(repo.cwd, cwd)))
       .find(Boolean);
-    const activity = new Map(repos.map((repo) => [repo, railKnownRows(repo) ? railRepoActivity(repo) : 0]));
-    repos.sort((a, b) => activity.get(b) - activity.get(a));
+    sortProjectsByActivity(repos);
     if (preferred) {
       repos.splice(repos.indexOf(preferred), 1);
       repos.unshift(preferred);
@@ -31121,7 +31123,7 @@ ${fullText}`
         if ((state.railTransition || pendingNewOpen)?.fromProjectSheet) {
           (state.railTransition || pendingNewOpen).clearReceived = true;
         }
-        if (!projectSheetSwitch) closeProjectSheet();
+        closeProjectSheet();
         state.deepseekImageModelId = null;
         state.deepseekAgentMessaging = false;
         renderImageCompatibility();
@@ -31313,7 +31315,7 @@ ${fullText}`
         break;
       case "sessionRemoved": {
         if (!msg.id) break;
-        if (projectSheet && !projectSheetSwitch && msg.id === state.activeSessionId) closeProjectSheet();
+        if (msg.id === state.activeSessionId) closeProjectSheet();
         const removed = state.sessions.find((s) => s.id === msg.id);
         state.sessions = state.sessions.filter((s) => s.id !== msg.id);
         state.railSelectedRows = state.railSelectedRows.filter((s) => s.id !== msg.id);

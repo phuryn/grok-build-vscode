@@ -2,6 +2,10 @@
 
 ## 5.6.7
 
+### Changed
+
+- On a phone, switch to a recent project with one tap in the Project sheet. Use **All projects** to search the full list.
+
 ### Fixed
 
 - On a phone, the project row above the message box shows the full project name and where the chat runs, with a folder or branch icon. Only a name too long for the screen is shortened.
