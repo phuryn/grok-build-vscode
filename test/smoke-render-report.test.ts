@@ -285,6 +285,27 @@ describe("live smoke regressions", () => {
     expect(() => assertRenderedScenario({ ...scenario, opened: { ...opened, transcript: "Async agent launched successfully. Internal receipt" } })).toThrow(/receipt rendered/);
     expect(() => assertRenderedScenario({ ...scenario, resultEvidence: [{ ...resultEvidence[0], reported: true }] })).toThrow(/did not show/);
   });
+  it("accepts a done background card without a result only after the provider reported the end", () => {
+    const h = bootWebview(); windows.push(h.window);
+    const backend = new ClaudeBackend(), events: any[] = [];
+    const end = { sessionUpdate: "async_task_state_update", asyncTaskId: "agent-task", state: "completed" };
+    for (const raw of [...claudeBackground.launch, end]) {
+      const call: any = backend.normalizeUpdate(raw as any, undefined).update;
+      events.push({ direction: "receive", message: { params: { update: raw } } });
+      if (!call) continue;
+      const message = { type: call.sessionUpdate === "tool_call" ? "toolCall" : "toolCallUpdate", call };
+      events.push({ direction: "host-to-webview", message });
+      dispatch(h.window, message);
+    }
+    const opened = readRenderedChat(h.doc);
+    expect(opened.cards[0]).toMatchObject({ terminal: true, result: "", header: { status: "done" } });
+    const scenario = (log: any[]) => ({ name: "subagent", result: "PASS", pageErrors: [], closed: opened, opened,
+      resultEvidence: cardResultEvidence(opened.cards, log, { provider: "claude" }) });
+    expect(scenario(events).resultEvidence[0]).toMatchObject({ background: true, finished: true, reported: false });
+    expect(() => assertRenderedScenario(scenario(events), "claude")).not.toThrow();
+    const noEnd = events.filter(event => event.message?.params?.update !== end);
+    expect(() => assertRenderedScenario(scenario(noEnd), "claude")).toThrow(/no non-empty result/);
+  });
   it("classifies every captured Grok flat metadata field and notification with a host reference", () => {
     const known = knownBoundaries(root, "grok");
     const events = [

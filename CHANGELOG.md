@@ -2,9 +2,18 @@
 
 ## Unreleased
 
+**Closed chats open with their messages in place, and one set of grays in light mode.**
+
 ### Changed
 
-- Reopen a recently closed idle chat and read its messages while the agent starts. The latest history replaces them in place.
+- Open a chat whose agent was stopped after an idle hour and read its messages right away, while the agent starts. The latest history then replaces them in place. The copy stays in memory, up to 12 MB for all chats, and goes when AFK Pilot closes.
+- Light mode uses one light gray for round buttons on touch screens and a lighter gray for secondary buttons.
+
+### Fixed
+
+- **Ask agent to pull** stands out from its card on a phone.
+- In a light VS Code theme, the cards under Connect an agent are outlined, as in dark.
+- After you update a cloud machine from its chat, the notice stays until the machine is back and says the page reconnects by itself.
 
 ## 5.6.4 — 2026-12-31
 

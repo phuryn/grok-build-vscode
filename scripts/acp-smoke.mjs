@@ -1184,6 +1184,8 @@ async function main() {
             assert.equal(result?.outcome, "injected", `live steering must inject, received ${JSON.stringify(result)}`);
             return 'live agent_message_chunk observed; outcome="injected"';
           } finally {
+            // An adapter can drop a cancel that lands while it is still applying the steer.
+            await new Promise(resolve => setTimeout(resolve, 500));
             peer.notify("session/cancel", { sessionId });
             await bounded(turn.promise, "steered turn termination after cleanup cancel", 30_000);
           }

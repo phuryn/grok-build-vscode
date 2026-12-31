@@ -211,14 +211,17 @@ export function cardResultEvidence(cards, events, { provider } = {}) {
   const text = value => typeof value === "string" ? value : Array.isArray(value)
     ? value.map(v => text(v?.content ?? v?.text)).join("\n") : "";
   const results = new Set(), workflows = new Map(), subagents = new Map(), children = new Map();
-  const renderableWorkflows = new Set(), backgroundAgents = new Set();
+  const renderableWorkflows = new Set(), backgroundAgents = new Set(), agentTasks = new Map(), finishedAgents = new Set();
   const updates = events.filter(e => ["receive", "acp-receive"].includes(e.direction))
     .map(e => e.message?.params?.update).filter(Boolean);
   // Link Claude's task and tool IDs to its rendered run ID, including late receipts.
   for (const u of updates) {
     const receipt = u._meta?.claudeCode?.toolResponse;
     if (receipt?.runId) for (const id of [receipt.taskId, u.toolCallId]) if (id) workflows.set(id, receipt.runId);
-    if (provider === "claude" && u.toolCallId && (receipt?.isAsync === true || receipt?.status === "async_launched" || hasClaudeAgentReceipt(u))) backgroundAgents.add(u.toolCallId);
+    if (provider === "claude" && u.toolCallId && (receipt?.isAsync === true || receipt?.status === "async_launched" || hasClaudeAgentReceipt(u))) {
+      backgroundAgents.add(u.toolCallId);
+      if (receipt?.agentId) agentTasks.set(receipt.agentId, u.toolCallId);
+    }
   }
   for (const u of updates) {
     const w = u._meta?.["muse/workflow"] ?? u;
@@ -231,6 +234,11 @@ export function cardResultEvidence(cards, events, { provider } = {}) {
     if (u.sessionUpdate === "async_task_state_update" && ["completed", "failed", "stopped"].includes(u.state) && nonempty(u.summary)) {
       const id = workflows.get(u.asyncTaskId) ?? workflows.get(u.toolCallId);
       if (id) results.add(`workflow:${id}`);
+    }
+    // Claude can end a background subagent without a summary; only its reply has the answer.
+    if (u.sessionUpdate === "async_task_state_update" && ["completed", "failed", "stopped"].includes(u.state)) {
+      const id = agentTasks.get(u.asyncTaskId) ?? u.toolCallId;
+      if (id) finishedAgents.add(id);
     }
     if (u.toolCallId && !(provider === "agy" && u.name === "invoke_subagent")
       && (u.rawOutput !== undefined || ["completed", "failed", "cancelled"].includes(u.status))) {
@@ -270,9 +278,10 @@ export function cardResultEvidence(cards, events, { provider } = {}) {
       : !!entry?.[1] || results.has(`tool:${entry?.[0]}`) || results.has(`child:${card.childSessionId ?? children.get(entry?.[0])}`);
     const deferred = reported && provider === "grok" && card.kind === "workflow" && !renderableWorkflows.has(`workflow:${card.id}`);
     const background = card.kind === "subagent" && backgroundAgents.has(entry?.[0]);
-    return { id: card.id ?? entry?.[0] ?? null, kind: card.kind, reported, required: reported && !deferred, background,
+    const finished = background && finishedAgents.has(entry?.[0]);
+    return { id: card.id ?? entry?.[0] ?? null, kind: card.kind, reported, required: reported && !deferred, background, finished,
       reason: deferred ? "provider reported a result outside the current workflow card format (media/chat.js workflowOutputText); known structured-result backlog, not a smoke failure"
-        : reported ? "result reported by the provider" : background ? "started in background; completion not reported by the adapter" : "no result reported by the provider" };
+        : reported ? "result reported by the provider" : finished ? "finished in background without a result text" : background ? "started in background; completion not reported by the adapter" : "no result reported by the provider" };
   });
 }
 
@@ -341,7 +350,7 @@ export function assertRenderedScenario(scenario, provider) {
         assert.equal(card.header.status, "done", "agy's settled subagent card did not show done");
         assert(card.childTools > 0 && card.activity.trim(), "agy subagent card rendered no child tools");
         assert(scenario.opened.finalReply.trim(), "agy did not render the parent's reply");
-      } else if (card.kind === "subagent" && card.header?.status === "done") {
+      } else if (card.kind === "subagent" && card.header?.status === "done" && !(evidence.finished && !evidence.reported)) {
         assert(card.result.trim(), "rendered subagent claims done with no non-empty result");
       }
       if (evidence.required ?? evidence.reported) assert(card.result.trim(), "rendered delegation card has no non-empty result reported by the provider");

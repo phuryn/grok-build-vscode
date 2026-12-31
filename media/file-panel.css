@@ -1701,7 +1701,7 @@ body.vscode-light {
 @media (hover: none) and (pointer: coarse) {
   .gfp-panel {
     --gfp-touch-fill: var(--rail-track, color-mix(in srgb, var(--vscode-foreground) 7%, var(--vscode-editorWidget-background)));
-    --gfp-touch-circle: color-mix(in srgb, var(--vscode-foreground) 16%, var(--vscode-editorWidget-background));
+    --gfp-touch-circle: var(--round-fill, color-mix(in srgb, var(--vscode-foreground) 16%, transparent));
     font-size: 16px;
   }
   .gfp-panel.gfp-narrow-touch {
@@ -1856,6 +1856,8 @@ body.vscode-light {
   .gfp-panel .gfp-changes { padding: 0 16px 16px; gap: 12px; }
   .gfp-narrow-touch .gfp-changes { padding-top: 4px; }
   .gfp-panel .gfp-changes-branch { padding: 12px; border-radius: 8px; background: var(--gfp-touch-fill); }
+  /* A button on a gray card is raised, or the two grays merge. */
+  .gfp-panel .gfp-changes-branch .gfp-changes-secondary { background: var(--rail-raised, var(--vscode-editor-background)); }
   .gfp-panel :is(.gfp-changes-headline, .gfp-changes-branch-name) { font-weight: 400; }
   .gfp-panel :is(.gfp-changes-section, .gfp-change-dir, .gfp-change-stat, .gfp-changes-hint, .gfp-changes-rule) { font-size: 14px; font-weight: 400; }
   .gfp-panel .gfp-changes-section::after { display: none; }

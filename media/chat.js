@@ -5973,6 +5973,12 @@
       refreshSettingsOverlay();
     }, CLOUD_UPDATE_SUCCESS_MS);
   }
+  let cloudUpdateAway = false;
+  /** The host goes away while it updates, taking its own status with it. The
+   *  person asked for this, so the page keeps saying what it waits for. */
+  function awaitingCloudUpdate() {
+    return cloudUpdateAway && !!cloudUpdateRequest?.restarts && !cloudUpdateRequest.timedOut;
+  }
   let cloudUpdateConnection = hostWait.snapshot() ? hostWait.snapshot().connection : null;
   if (IS_REMOTE) {
     try { cloudUpdateRequest = JSON.parse(sessionStorage.getItem(CLOUD_UPDATE_REQUEST_KEY) || "null"); }
@@ -6019,7 +6025,8 @@
   function requestCloudHostUpdate() {
     if (!cloudHostUpdateAction()) return;
     const update = state.cloudHostUpdate;
-    cloudUpdateRequest = { installed: update.installed, latest: update.latest, started: null, reconnecting: false };
+    cloudUpdateRequest = { installed: update.installed, latest: update.latest, started: null, reconnecting: false,
+      restarts: update.busyReason !== undefined };
     state.cloudHostUpdateOutcome = "";
     saveCloudUpdateRequest();
     vscode.postMessage({ type: "cloudHostUpdate" });
@@ -6045,6 +6052,7 @@
     if (msg.state === "updating") {
       if (!cloudUpdateRequest) cloudUpdateRequest = { installed: msg.installed, latest: msg.latest };
       if (!cloudUpdateRequest.started) cloudUpdateRequest.started = Date.now();
+      cloudUpdateRequest.restarts = true;
       saveCloudUpdateRequest();
       armCloudUpdateDeadline();
     } else if (cloudUpdateRequest && cloudUpdateRequest.reconnecting && msg.state !== "queued") {
@@ -6065,9 +6073,10 @@
     renderCloudHostUpdate();
   }
 
+  const CLOUD_UPDATING_TEXT = "Updating the cloud host… This page reconnects by itself when it is ready.";
   function cloudHostUpdateText() {
     const update = state.cloudHostUpdate;
-    if (!update) return "";
+    if (!update) return awaitingCloudUpdate() ? CLOUD_UPDATING_TEXT : "";
     const outcome = state.cloudHostUpdateOutcome;
     const immediate = update.busyReason !== undefined;
     let status;
@@ -6079,7 +6088,7 @@
       case "queued":
         status = update.mandatory ? l10n("Required update to {0}.", update.latest) : l10n("Update to {0} requested.", update.latest);
         break;
-      case "updating": return "Updating the cloud host… Reconnecting when it is ready.";
+      case "updating": return CLOUD_UPDATING_TEXT;
       case "failed":
         status = outcome.startsWith("Updated to ") && !cloudUpdateRequest ? outcome
           : update.error || outcome || "The cloud host update failed. Please try again.";
@@ -6104,7 +6113,7 @@
   function renderCloudHostUpdate() {
     let banner = document.getElementById("cloud-host-update-banner");
     const update = state.cloudHostUpdate;
-    if (!IS_REMOTE || !update || (update.state === "current" && !state.cloudHostUpdateOutcome)) {
+    if (!IS_REMOTE || (!update && !awaitingCloudUpdate()) || (update?.state === "current" && !state.cloudHostUpdateOutcome)) {
       if (banner) banner.remove();
       return;
     }
@@ -19504,6 +19513,7 @@ ${fullText}`
     if (typeof code === "string" && code) el.setAttribute("data-error-code", code);
     appendTranscriptChild(el);
     scrollToBottom();
+    return el;
   }
 
   function sessionSupersededCwd(id) {
@@ -28673,6 +28683,8 @@ ${fullText}`
           if (state.railTransition || pendingNewOpen || newComposerHold) abortRailTransition(true);
         }
         cloudUpdateConnection = msg.link.connection;
+        cloudUpdateAway = !(msg.link.reachable && msg.link.restored);
+        renderCloudHostUpdate();
         renderStartupStatus();
         if (msg.link.reachable) onRemoteHostReachable(msg.link);
         else {
@@ -31134,7 +31146,8 @@ ${fullText}`
         break;
       case "error":
         if (IS_REMOTE && msg.controlNotice) {
-          addError(msg.text);
+          // The page rewords this row once the machine is back.
+          addError(msg.text).setAttribute("data-control-notice", "");
           break;
         }
         {

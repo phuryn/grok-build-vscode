@@ -198,9 +198,9 @@ export const DESKTOP_THEME_CSS = `
   --vscode-button-background: #005fb8;
   --vscode-button-foreground: #ffffff;
   --vscode-button-hoverBackground: #0258a8;
-  --vscode-button-secondaryBackground: #e5e5e5;
+  --vscode-button-secondaryBackground: #ededed;
   --vscode-button-secondaryForeground: #3b3b3b;
-  --vscode-button-secondaryHoverBackground: #cccccc;
+  --vscode-button-secondaryHoverBackground: #e0e0e0;
   --vscode-input-background: #ffffff;
   --vscode-input-foreground: #3b3b3b;
   --vscode-input-border: #cecece;

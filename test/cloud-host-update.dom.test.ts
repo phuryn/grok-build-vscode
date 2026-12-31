@@ -90,6 +90,39 @@ describe("cloud update capability and outcome", () => {
     expect(h.doc.querySelector('[data-id="aboutCloudHostUpdate"]')).toBeNull();
   });
 
+  it("keeps saying it is updating while the host is away, and stops once it is back", () => {
+    const h = boot(); link(h, true); request(h);
+    dispatch(h.window, { ...available, state: "updating" });
+    link(h, false);
+    expect(banner(h)?.textContent).toBe("Updating the cloud host… This page reconnects by itself when it is ready.");
+    expect(banner(h)?.querySelector("button")).toBeNull();
+    dispatch(h.window, { type: "hostLink", link: { reachable: true, restored: false, connection: 2, phase: "up", since: Date.now() } });
+    expect(banner(h)?.textContent).toContain("Updating the cloud host");
+    link(h, true, 2);
+    dispatch(h.window, { ...available, installed: "4.13.1", state: "current" });
+    expect(banner(h)?.textContent).toBe("Updated to 4.13.1");
+  });
+
+  it("says so when Update now takes the host away before it could answer, and after a reload", () => {
+    const h = boot(); link(h, true);
+    dispatch(h.window, { ...available, busyReason: null });
+    click(h.window, banner(h)!.querySelector("button")!);
+    link(h, false);
+    expect(banner(h)?.textContent).toContain("Updating the cloud host");
+    const storage = h.window.sessionStorage;
+    const key = Array.from({ length: storage.length }, (_, i) => storage.key(i)!).find(k => k.startsWith("grok.cloudHostUpdate:"))!;
+    const saved = storage.getItem(key)!;
+    const reopened = boot(true, win => { win.sessionStorage.setItem(key, saved); });
+    link(reopened, false);
+    expect(banner(reopened)?.textContent).toContain("Updating the cloud host");
+  });
+
+  it("does not claim an update when the connection drops while one is only requested", () => {
+    const h = boot(); link(h, true); request(h);
+    link(h, false);
+    expect(banner(h)).toBeNull();
+  });
+
   it("claims success only from the asset version after reconnect, including a newer BOOT release", () => {
     const h = boot(); request(h);
     dispatch(h.window, { ...available, state: "updating" });
