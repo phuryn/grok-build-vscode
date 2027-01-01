@@ -212,8 +212,9 @@ it("counts replayed agent output conservatively but ignores a replaced client's 
   expect(cloudHostBusyReason([h.session], { lastAgentActivity: h.sidebar.cloudLastAgentActivity, now: Date.now() })).toBeNull();
 });
 
-const relayBootstrap = new URL("../../grok-remote/src/pool-bootstrap.ts", import.meta.url);
-it.skipIf(!existsSync(relayBootstrap))("pins the restart-safe BOOT marker to the relay function", () => {
+const relayBootstrap = ["pool-bootstrap.ts", "linux-runtime.ts", "linux-host.ts"]
+  .map(name => new URL("../../grok-remote/src/" + name, import.meta.url)).filter(file => existsSync(file));
+it.skipIf(!relayBootstrap.length)("pins the restart-safe BOOT marker to the relay function", () => {
   expect(CLOUD_UPDATE_BOOT_MARKER).toBe("cleanup_display");
-  expect(readFileSync(relayBootstrap, "utf8")).toContain(`${CLOUD_UPDATE_BOOT_MARKER}() {`);
+  expect(relayBootstrap.map(file => readFileSync(file, "utf8")).join("\n")).toContain(`${CLOUD_UPDATE_BOOT_MARKER}() {`);
 });
