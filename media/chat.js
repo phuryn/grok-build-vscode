@@ -9790,7 +9790,11 @@
     }
     composerDrafts.delete(draftId);
     if (projectKey) saveComposerDrafts();
-    if (settlesNew) updateSendButton();
+    if (settlesNew) {
+      renderSessionHead();
+      updateScrollBtn();
+      updateSendButton();
+    }
     syncFocusedRemoteHandoff();
   }
 
@@ -9866,7 +9870,7 @@
     if (fields.kind === "new") {
       const draftId = newRemoteTabToken();
       state.railTransition.draftId = draftId;
-      // Only a host that answers once the chat is bound may hold Send for it.
+      // Only a bound reply can hold a local Send through startup.
       state.railTransition.expectsDraftReply = state.hostCaps?.composerDraftSession === true
         && state.hostCaps?.composerDraftSessionBound === true;
       pendingNewOpen = state.railTransition;
@@ -9890,7 +9894,8 @@
     syncFocusedRemoteHandoff();
     // Highlight without a veil would claim conversation X while Y is still on
     // screen and fully actionable. Pair them so the click is visibly owned.
-    veilTranscriptForPendingOpen();
+    if (linkedNewPending()) updateScrollBtn();
+    else veilTranscriptForPendingOpen();
     setConversationLoading(true);
     if (fields.kind === "resume") renderSessionName();
     renderSessionHead();
@@ -10071,8 +10076,14 @@
           hold.candidateId !== identity.ignoredSessionId)) releaseNewComposerHold();
   }
 
+  function linkedNewPending() {
+    return IS_REMOTE && !!pendingNewOpen;
+  }
+
   function composerWaitingForConversation() {
-    return !!localOpening || state.railTransition?.kind === "resume" || pendingNewOpen?.expectsDraftReply === true;
+    // An older host can stop at the existing chat opened by selectRepo.
+    return !!localOpening || state.railTransition?.kind === "resume" ||
+      linkedNewPending() || pendingNewOpen?.expectsDraftReply === true;
   }
 
   function canHoldOpeningSend() {
@@ -11780,11 +11791,10 @@
   }
 
   function sessionNameTarget() {
-    // While another conversation opens, the header already shows its name but
-    // the last confirmed id is still the one being left.
-    if (state.railTransition || pendingNewOpen) return null;
     const data = activeSessionName();
-    if (!data) return null;
+    if (!data || pendingNewOpen) return null;
+    // A linked New can already be bound while the rail waits for its catalog row.
+    if (state.railTransition && (!IS_REMOTE || state.railTransition.boundSessionId !== data.sessionId)) return null;
     const record = activeSessionRecord();
     return { id: data.sessionId, cwd: data.cwd || record?.cwd || state.activeRepoCwd || state.selectedRepoCwd };
   }
@@ -12002,6 +12012,7 @@
     if (!menuSlot) return;
 
     menuSlot.innerHTML = "";
+    if (linkedNewPending()) return;
     // Fall back to what we already know rather than degrading the menu.
     // activeSessionRecord() searches the loaded lists, and a conversation can be
     // the live one before it appears in any of them — right after a fork, most
@@ -12048,7 +12059,7 @@
         return [
           { label: l10n("New session"), icon: ICON.squarePen, allowed: () => state.railTransition?.kind !== "new", onSelect: () => beginNewSession() },
           { label: l10n("History"), icon: ICON.clock, navigate: true, onSelect: openHistoryPopover },
-          { label: l10n("Rename"), icon: ICON.pencil, disabled: !edit || edit.hidden, allowed: () => !state.railTransition && state.activeSessionId === record?.id, onSelect: () => $("session-head-edit")?.click() },
+          { label: l10n("Rename"), icon: ICON.pencil, disabled: !edit || edit.hidden, allowed: () => sessionNameTarget()?.id === record?.id, onSelect: () => $("session-head-edit")?.click() },
           ...(items.length ? [null, ...items] : []),
         ];
       },
@@ -12136,6 +12147,7 @@
 
   function renderSessionHead() {
     if (!IS_REMOTE) return;
+    document.body.classList.toggle("new-chat-opening", !!pendingNewOpen);
     const head = document.getElementById("session-head");
     if (!head) return;
     const titleEl = document.getElementById("session-head-title");
@@ -12150,7 +12162,7 @@
     if (!editingRemote) titleEl.textContent = name;
     titleEl.title = name;
 
-    const cwd = record?.cwd || state.selectedRepoCwd;
+    const cwd = pendingNewOpen?.repoCwd || record?.cwd || state.selectedRepoCwd;
     // Owner decision 2026-08-15: no project line under the name, anywhere —
     // the rail says the project, the header tooltip keeps the full path.
     subEl.textContent = "";
@@ -15004,6 +15016,8 @@
     state.optimisticSendEl = null;
     setPromptNavPin(null);
     markTranscriptPendingClear();
+    // New already hid the old chat. Its deferred clear must never outlast the wait.
+    if (linkedNewPending()) sweepPendingClearNodes({ includeQueued: true });
     // Incoming `session` / `sessionName` re-set these. Clearing them first is
     // why a resync blanks the title and then paints it back. Hold while the
     // previous conversation is still on screen — title, caret, and the
@@ -15647,9 +15661,7 @@
     // Opening one for `failed` meant the card and the dialog both painted the
     // same retry button — the relay's sign-in check found it as a strict-mode
     // locator violation, which is a person seeing the same panel twice.
-    const live = !!device && (device.status === "starting" || device.status === "waiting"
-      || device.status === "verifying" || !!device.preflight);
-    if (live) {
+    if (deviceLoginRunning(device) || device?.preflight) {
       openConnectWizard(provider);
       if (connectWizard) connectWizard.lastDevice = device;
       return;
@@ -15992,8 +16004,7 @@
       // This runs before syncConnectWizard, so strip a live flow even on
       // its first frame. If the dialog was closed the card shows the result.
       const device = info && info.device;
-      const liveFlow = !!device && (device.status === "starting" || device.status === "waiting"
-        || device.status === "verifying" || !!device.preflight);
+      const liveFlow = deviceLoginRunning(device) || device?.preflight;
       const wizardOwnsIt = !!connectWizard && info && info.provider === connectWizard.provider;
       const forCard = device && (liveFlow || wizardOwnsIt)
         ? Object.assign({}, info, { device: undefined })
@@ -19681,9 +19692,15 @@ ${fullText}`
     addPlanNotice(providerDisplayName(provider) + " is signed in again.", ICON.check);
   }
 
+  // Codex can send preflight advice by itself or alongside any stage, even failure.
+  function deviceLoginRunning(device) {
+    return ["starting", "waiting", "verifying"].includes(device?.status);
+  }
+
   function renderProviderSignInCard() {
     const composer = document.querySelector(".composer");
     let el = document.getElementById("provider-signin-card");
+    const signingIn = deviceLoginRunning(state.deviceLoginByProvider[state.activeProvider]);
     const provider = state.providersKnown && !(IS_REMOTE && state.onboardingChecking === state.activeProvider) &&
       providerNeedsLogin(state.activeProvider)
       ? state.activeProvider : "";
@@ -19725,17 +19742,14 @@ ${fullText}`
     // or two -- and the card underneath went straight back to "Sign in", which
     // reads as "that did not work, try again" at the exact moment it IS working
     // (owner, from a phone, 2026-09-14).
-    //
-    // STATUS ONLY. The connect panel's liveness test also counts `preflight`,
-    // and copying that here was wrong: it answers "does the wizard own the
-    // panel", not "is a sign-in running". Codex preflight advice rides along on
-    // EVERY later frame of the flow (sidebar.ts, `entry.send`) including
-    // `failed`, and the first Codex tap on a cloud workspace is preflight with
-    // nothing started at all -- so the card said "Signing in…" with no way back
-    // to the button, over an account nobody was signing in to (review, round 1).
-    const status = (state.deviceLoginByProvider[provider] || {}).status;
-    const signingIn = status === "starting" || status === "waiting" || status === "verifying";
     el.replaceChildren();
+    if (signingIn) {
+      const busy = document.createElement("p");
+      busy.className = "provider-signin-busy";
+      busy.textContent = "Signing in…";
+      el.appendChild(busy);
+      return;
+    }
     const title = document.createElement("p");
     title.className = "provider-signin-title";
     title.textContent = name + " needs you to sign in again";
@@ -19748,15 +19762,6 @@ ${fullText}`
       : name + " can only be signed in on the computer running this workspace. Sign in there, then refresh this view.";
     el.append(title, body);
     if (!canSignIn) return;
-    if (signingIn) {
-      // Keep the row rather than dropping it: the card holding its height
-      // stops the composer jumping under a thumb that is still near it.
-      const busy = document.createElement("p");
-      busy.className = "provider-signin-busy";
-      busy.textContent = "Signing in…";
-      el.appendChild(busy);
-      return;
-    }
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "provider-signin-btn";
@@ -22820,7 +22825,7 @@ ${fullText}`
   // scale and stays pinned above the input area at any font scale.
   function updateScrollBtn() {
     // The chat being left is hidden: its arrows would float over an empty page.
-    const away = !state.stickToBottom && !messagesEl.querySelector(":scope > [data-pending-open-hide]");
+    const away = !linkedNewPending() && !state.stickToBottom && !messagesEl.querySelector(":scope > [data-pending-open-hide]");
     scrollBottomBtn.classList.toggle("visible", away);
     scrollBottomBtn.disabled = !away;
     updatePromptNav();
@@ -22867,7 +22872,7 @@ ${fullText}`
     // comes up. That is also why it is not part of the scroll-to-bottom pill,
     // which correctly has nothing to say down there.
     // Prompts are in visual order. Only a click needs the previous one's index.
-    const available = !!state.promptNav && promptPosition(true).previous >= 0;
+    const available = !linkedNewPending() && !!state.promptNav && promptPosition(true).previous >= 0;
     promptPrevBtn.classList.toggle("visible", available);
     promptPrevBtn.disabled = !available;
   }
@@ -25705,12 +25710,12 @@ ${fullText}`
         newBtn.title = l10n("Add a project folder first");
       }
     } else if (composerWaitingForConversation() &&
-        (!state.busy || state.busyLocked || composerHasSendIntent(input.value, state.chips))) {
+        (linkedNewPending() || !state.busy || state.busyLocked || composerHasSendIntent(input.value, state.chips))) {
       sendBtn.innerHTML = ICON.spinner;
       const canHold = canHoldOpeningSend();
       sendBtn.title = localOpening?.send ? l10n("Your message will be sent when this chat opens.")
         : canHold ? l10n("Send when this chat opens") : l10n("Opening the conversation…");
-      canStopWithDraft = state.busy && !state.busyLocked;
+      canStopWithDraft = !linkedNewPending() && state.busy && !state.busyLocked;
       initializing = true;
       sendBtn.disabled = !canHold || !!localOpening.send;
     } else if (state.startupStatus) {
@@ -26056,7 +26061,7 @@ ${fullText}`
   }
 
   function stopRunningTurn() {
-    if (!state.busy || state.busyLocked || composerClosed()) return;
+    if (linkedNewPending() || !state.busy || state.busyLocked || composerClosed()) return;
     // Older hosts clear on Stop. Copy their block ahead of any newer draft.
     if (state.sendQueue.length && !state.queueId) {
       restoreMentionDraft([queuedSendsText(state.sendQueue), composerWireText()].filter(Boolean).join("\n\n"));
@@ -30290,9 +30295,6 @@ ${fullText}`
           // stayed put. Empty replay: nothing replaced it, so the welcome
           // belongs now. A replacement already dropped the pending flag.
           if (pendingTranscriptClear) flushPendingTranscriptClear();
-          // A superseded resume can deliver its entire replay after the New
-          // tap. Keep it reversible until the host clears it or refuses New.
-          if (IS_REMOTE && pendingNewOpen) veilTranscriptForPendingOpen();
           if (chatSetupOffer || projectImportOffer) renderWelcomeTip();
           takeDesktopLaunchComposerFocus();
           renderRepoChip();
@@ -31204,7 +31206,11 @@ ${fullText}`
         if (msg.preview) showIdlePreview(msg.preview);
         break;
       case "onboarding":
-          if (!IS_REMOTE && (!msg.provider || msg.provider === state.onboardingChecking)) state.onboardingChecking = "";
+          // A cancelled login returns the plain panel. Success waits for the account snapshot.
+          if ((!msg.provider || msg.provider === state.onboardingChecking) &&
+              (!IS_REMOTE || (!deviceLoginRunning(msg.device) && msg.device?.status !== "done"))) {
+            state.onboardingChecking = "";
+          }
           // Record the host-launched terminal BEFORE rendering, so the panel is
           // painted with the done mark already on rather than flashing an
           // untouched button first.

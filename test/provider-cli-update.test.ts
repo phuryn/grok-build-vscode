@@ -822,6 +822,35 @@ describe.each(["codex", "claude"] as const)("%s updates itself on a cloud machin
     } finally { cloud(false); }
   });
 
+  describe.each(["before the update", "during the drain"])("work that outlives a turn %s", when => {
+    it.each(["command", "reply", "child"])("leaves a running %s untouched and the update untried", async work => {
+      cloud(true);
+      try {
+        const { host, store, background } = harness(provider);
+        host.hasProviderConsent = () => true;
+        const client = background.client!;
+        const start = () => {
+          if (work === "child") background.buffer.push({ type: "toolCall", call: {
+            toolCallId: "child", title: "Check changes", kind: "subagent", status: "in_progress",
+            _meta: { subagentStatusAuthoritative: true },
+          } });
+          else Object.assign(client, {
+            hasRunningBackgroundCommand: () => work === "command",
+            hasPendingBackgroundReply: () => work === "reply",
+          });
+        };
+        if (when === "before the update") start();
+        else host.waitForSessionStart = vi.fn(async (session: Session) => { if (session === background) start(); });
+        host.autoUpdateCloudCli(provider, INSTALLED_BEFORE);
+        await host.cloudCliAutoUpdates;
+        if (when === "before the update") expect(exec).not.toHaveBeenCalled();
+        else expect(host.waitForSessionStart).toHaveBeenCalled();
+        expect(client.disposeForUpdate).not.toHaveBeenCalled();
+        expect(store["grok.cloudCliAutoUpdate"]?.[provider]).toBeUndefined();
+      } finally { cloud(false); }
+    });
+  });
+
   it("holds back while a workflow of that agent is still running after its turn ended", async () => {
     // A workflow keeps delivering with no turn token; stopping the agent cut it
     // off (review round 2, 2026-12-06).

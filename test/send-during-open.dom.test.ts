@@ -872,6 +872,39 @@ it.each(["unreachable", "replaced"])("releases a phone resume when the host link
   } finally { await h.window.happyDOM.close(); }
 });
 
+it.each(["expired", "forwarded"])("holds a linked prompt on an older host's intermediate project chat (New %s)", async step => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  const h = bootChat({ remote: true, capable: false });
+  try {
+    h.newInBeta();
+    Object.assign(h.window, { __grokRailNewIntent: null });
+    if (step === "expired") vi.advanceTimersByTime(10_001);
+    h.repos(beta.cwd);
+    h.frame({ type: "clearMessages" });
+    h.identify("latest", beta.cwd, "grok", true);
+    if (step === "forwarded") (h.window as any).__grokLegacyRailNew("latest");
+    h.list("latest", [conversation("latest", beta.cwd)]);
+    h.frame({ type: "setBusy", value: false });
+    h.typeDraft();
+    h.expectWaiting();
+    if (step === "forwarded") {
+      h.frame({ type: "clearMessages" });
+      h.identify("created", beta.cwd);
+      h.enter();
+      expect(h.requests()).toEqual([expect.objectContaining({ type: "send", text: prompt, firstPrompt: true })]);
+    } else {
+      vi.advanceTimersByTime(50_000);
+      expect(h.doc.getElementById("session-head-title")!.textContent).toBe("LATEST");
+      expect(h.input.value).toBe(prompt);
+      expect(h.button.disabled).toBe(false);
+      expect(h.requests()).toEqual([]);
+    }
+  } finally {
+    vi.useRealTimers();
+    await h.window.happyDOM.close();
+  }
+});
+
 it("waits through the legacy project selection for the second leg's draft reply", async () => {
   const h = bootChat({ remote: true, projectNew: false });
   try {

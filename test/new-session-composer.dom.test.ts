@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { bootWebview, click, dispatch, type Harness, type Posted } from "./webview-harness";
 
@@ -53,8 +54,87 @@ it("names New immediately and puts the previous name back on refusal", async () 
   await h.window.happyDOM.close();
 });
 
+function transcriptDisplay(h: Harness) {
+  const style = h.doc.createElement("style");
+  style.textContent = readFileSync(new URL("../media/chat.css", import.meta.url), "utf8");
+  h.doc.head.appendChild(style);
+  return (selector: string) => h.window.getComputedStyle(h.window.document.querySelector(selector)!).display;
+}
+
+it("keeps late messages and approvals out of New and returns the live approval on refusal", async () => {
+  const h = boot();
+  try {
+    const display = transcriptDisplay(h);
+    h.frame({ type: "initialState", capabilities: { composerDraftSession: true, composerDraftSessionBound: true } });
+    h.frame({ type: "userMessage", text: "Earlier prompt" });
+    h.start();
+    h.frame({ type: "userMessage", text: "Late prompt" });
+    h.frame({ type: "permissionRequest", req: { id: 7, toolCall: { toolCallId: "tool", title: "Check changes" },
+      options: [{ kind: "allow_once", optionId: "allow", name: "Allow" }] } });
+    const approve = h.doc.querySelector(".card.permission button")!;
+    expect(display(".msg.user")).toBe("none");
+    expect(display(".msg.user + .msg.user")).toBe("none");
+    expect(display(".card.permission")).toBe("none");
+    (h.window as any).__grokConversationOpenRefused(h.posted.find(msg => msg.type === "newSession"));
+    expect(display(".msg.user")).not.toBe("none");
+    expect(display(".msg.user + .msg.user")).not.toBe("none");
+    expect(display(".card.permission")).not.toBe("none");
+    expect(approve.isConnected).toBe(true);
+    click(h.window, approve);
+    expect(h.posted).toContainEqual({ type: "permissionAnswer", sessionId: "old", requestId: 7, optionId: "allow" });
+  } finally { await h.window.happyDOM.close(); }
+});
+
+it("reveals a reused chat's replay, scroll control and Rename on the draft reply", async () => {
+  const h = boot();
+  try {
+    const display = transcriptDisplay(h);
+    h.frame({ type: "initialState", capabilities: { composerDraftSession: true, composerDraftSessionBound: true } });
+    const entries = [{ id: "empty", cwd: "/a", numMessages: 0 }];
+    h.frame({ type: "sessions", activeId: "old", entries });
+    h.start();
+    const draftId = h.posted.find(msg => msg.type === "newSession")!.draftId;
+    h.frame(clear);
+    h.frame(session("empty", "codex", "sol"));
+    h.frame({ type: "historyReplay", active: true });
+    h.frame({ type: "planNotice", text: "Ready to plan" });
+    h.frame({ type: "historyReplay", active: false });
+    h.frame({ type: "sessions", activeId: "empty", entries });
+    h.frame({ ...name("empty", "/a"), newChat: true });
+    h.frame(idle);
+    expect(display(".plan-notice")).toBe("none");
+    h.frame({ type: "composerDraftSession", draftId, sessionId: "empty" });
+    expect.soft(display(".plan-notice")).not.toBe("none");
+    expect.soft(h.doc.getElementById("welcome")!.hidden).toBe(true);
+    expect.soft(h.doc.getElementById("session-head-edit")!.hidden).toBe(false);
+    const messages = h.doc.getElementById("messages")!;
+    Object.defineProperties(messages, { scrollHeight: { value: 800 }, clientHeight: { value: 200 } });
+    messages.dispatchEvent(new h.window.WheelEvent("wheel", { deltaY: -80 }));
+    messages.dispatchEvent(new h.window.Event("scroll"));
+    expect(h.doc.getElementById("scroll-bottom-btn")!.classList.contains("visible")).toBe(true);
+  } finally { await h.window.happyDOM.close(); }
+});
+
+it.each([true, false])("offers Rename as soon as the named New binds (catalog arrived %s)", async catalog => {
+  const h = boot();
+  try {
+    h.frame({ type: "initialState", capabilities: { composerDraftSession: true, composerDraftSessionBound: true } });
+    h.start();
+    const draftId = h.posted.find(msg => msg.type === "newSession")!.draftId;
+    h.frame(clear);
+    h.frame(session("created", "codex", "sol"));
+    h.frame(name("created", "/a"));
+    if (catalog) h.frame({ type: "sessions", activeId: "created", entries: [{ id: "created", cwd: "/a", numMessages: 0 }] });
+    const edit = h.doc.getElementById("session-head-edit")!;
+    expect(edit.hidden).toBe(true);
+    h.frame({ type: "composerDraftSession", draftId, sessionId: "created" });
+    expect(edit.hidden).toBe(false);
+  } finally { await h.window.happyDOM.close(); }
+});
+
 it("keeps a superseded replay behind New until the next clear", async () => {
   const h = boot();
+  const display = transcriptDisplay(h);
   h.frame({ type: "initialState", capabilities: { composerDraftSession: true, composerDraftSessionBound: true } });
   h.frame({ type: "sessions", activeId: "old", entries: [{ id: "other", cwd: "/a", displayName: "Other", numMessages: 2 }] });
   click(h.window, h.doc.querySelector(".rail-session")!);
@@ -67,7 +147,7 @@ it("keeps a superseded replay behind New until the next clear", async () => {
   h.frame(name("other", "/a", true));
   const bubble = h.doc.querySelector<HTMLElement>(".msg.user");
   expect(bubble?.textContent).toContain("Other prompt");
-  expect(bubble?.hidden).toBe(true);
+  expect(display(".msg.user")).toBe("none");
   expect(h.doc.getElementById("session-head-title")!.textContent).toBe("New session");
   h.frame(clear);
   await new Promise<void>(resolve => h.window.requestAnimationFrame(() => resolve()));

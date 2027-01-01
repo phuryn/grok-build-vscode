@@ -466,6 +466,12 @@ function hasLiveWork(s: { status: string; client?: unknown }): boolean {
   if (!s.client) return false;
   return s.status === "working" || s.status === "needs-you";
 }
+
+/** A finished background command can still owe a reply from the agent. */
+function hasBackgroundWork(s: Session): boolean {
+  return !!s.client && (!!s.client.hasRunningBackgroundCommand?.() || !!s.client.hasPendingBackgroundReply?.()
+    || hasLiveDelegatedWork(s.buffer));
+}
 import { thumbnailImage, thumbnailMime } from "./image-thumbnail";
 import { canWriteSecretEnvPath, readEnvFilePreview, saveChatSecret, secretEnvFiles, useEnvEntry } from "./env-file";
 import { parseChatSecretAction, parseSecretAsk, secretOutcomePrompt, type SecretConversation, type SecretOutcome } from "./chat-secret-request";
@@ -14915,16 +14921,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     ])].filter((s): s is Session => !!s && s.provider === provider);
   }
 
-  /** What an automatic update must not stop: a turn running or waiting on the
-   *  person, a send still being prepared, or a workflow still delivering after
-   *  its turn ended (the last two: review round 2, 2026-12-06), or a sign-in in
-   *  progress: Connect reads the version, and replacing the CLI under the sign-in
-   *  failed its check (second opinion, 2026-12-06). */
+  /** Check before claiming the update and again after draining startup and probes. */
   private cloudCliAutoUpdateWouldInterrupt(provider: "codex" | "claude"): boolean {
     if (this.deviceLoginInFlight()) return true;
     const sessions = this.providerSessions(provider);
     return sessions.some((s) => this.turnInFlight(s) || s.status === "working" || s.status === "needs-you"
-      || s.sendsInFlight > 0)
+      || s.sendsInFlight > 0 || hasBackgroundWork(s))
       || (!!this.cloudWorkflowReceivedAt
         && cloudLiveWorkflowRuns(sessions, this.cloudWorkflowReceivedAt, Date.now()) > 0);
   }
@@ -29594,11 +29596,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   private anyBackgroundWork(): boolean {
     const now = Date.now();
     for (const s of (this.pool ?? [])) {
-      if (!s.client) continue;
-      // A finished command may still owe the agent's reply, which starts by itself.
-      const running = !!s.client.hasRunningBackgroundCommand?.() || !!s.client.hasPendingBackgroundReply?.()
-        || hasLiveDelegatedWork(s.buffer);
-      if (backgroundWorkNeedsAwake(running, s.lastActiveAt, now)) return true;
+      if (backgroundWorkNeedsAwake(hasBackgroundWork(s), s.lastActiveAt, now)) return true;
     }
     return false;
   }

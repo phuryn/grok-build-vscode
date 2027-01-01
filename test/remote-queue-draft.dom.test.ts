@@ -240,8 +240,7 @@ it.each([
   expect(p.input.value).toBe("");
 });
 
-// A host whose draft reply can come early (4.14 to 4.17) does not hold Send for
-// a New, but a queue names its conversation and still waits out the open.
+// The previous conversation's Stop and queue controls stay unavailable throughout New.
 it.each([[true, true], [false, true], [true, false]])(
   "keeps the new chat draft and blocks queue actions until the tab binds (queueSubmit %s, bound reply %s)",
   (upgraded, boundReply) => {
@@ -251,15 +250,17 @@ it.each([[true, true], [false, true], [true, false]])(
   const steer = p.view.doc.querySelector(".queued-steer")!;
   click(p.view.window, p.view.doc.getElementById("new-btn")!);
   const request = p.view.posted.findLast(msg => msg.type === "newSession")!;
-  // New clears busy, but the old conversation can still report a running turn.
+  // The old conversation can still report a running turn.
   p.post({ type: "agentStart" });
+  expect(p.view.doc.querySelector<HTMLButtonElement>("#send-btn")!.disabled).toBe(true);
+  p.submit("");
   p.submit("only for the new conversation");
   p.input.dispatchEvent(new p.view.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
   press(p.view.window, steer);
   expect(p.view.posted.filter(msg => ["queueSubmit", "queueSend", "steerSend", "steerQueued", "cancel"].includes(msg.type))).toEqual([]);
   expect(p.input.value).toBe("only for the new conversation");
   expect((p.view.doc.getElementById("send-btn") as HTMLButtonElement).disabled).toBe(true);
-  expect((p.view.doc.getElementById("send-btn")!.previousElementSibling as HTMLButtonElement).hidden).toBe(false);
+  expect((p.view.doc.getElementById("send-btn")!.previousElementSibling as HTMLButtonElement).hidden).toBe(true);
   p.post({ type: "sessionName", sessionId: "next", name: "New chat", cwd: "/demo" });
   p.post({ type: "sessions", activeId: "next", entries: [{ id: "next", cwd: "/demo", displayName: "New chat" }],
     offset: 0, total: 1, query: "" });

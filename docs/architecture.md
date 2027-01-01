@@ -146,6 +146,12 @@ cleared flag therefore means "no evidence the credential is bad", not proof it
 is good; the next real turn is what settles it. A
 credential failure leaves the account connected.
 
+On a linked page, `onboardingChecking` suppresses the expired sign-in card
+during a first Connect. A healthy account snapshot ends the check on success.
+Cancellation, failure and unavailable sign-in (including Codex setup advice
+alone) return the offer immediately. Only starting, waiting and verifying
+count as a running device login.
+
 `grok.providerModelCache` holds each provider's last advertised model list,
 and `grok.projectProviderDefaults` holds the last provider/model for each
 normalized project path. VS Code globalState and the desktop `globalState.json`
@@ -344,12 +350,12 @@ no version-capable form of it has been measured — guessing one would turn a
 working update into a failing one. On a cloud machine (`GROK_CLOUD_ENVIRONMENT`),
 `autoUpdateCloudCli` runs this same update by itself when a version read finds
 Codex or Claude Code below its target: nobody sits at that terminal and the boot
-script refreshes agents only at a boot. It never cuts off a turn: it holds back
-while that agent is working or waiting on a question, while a send to one of its
-conversations is still being prepared (`Session.sendsInFlight`), while one of
-its workflows is still running, or while any device sign-in is in progress
-(`deviceLoginInFlight`), checked again just before any conversation is
-stopped. A held update is not recorded, so the next start tries again. With both agents below, they update one after the other. It
+script refreshes agents only at a boot. `cloudCliAutoUpdateWouldInterrupt`
+checks before claiming the update and again just before stopping conversations.
+It waits for turns, questions, sends in preparation (`Session.sendsInFlight`),
+workflows, background commands, pending replies and delegated work for that
+agent, and for any device sign-in (`deviceLoginInFlight`).
+A held update is not recorded, so the next start tries again. With both agents below, they update one after the other. It
 tries once per target per machine (`grok.cloudCliAutoUpdate`); a failure shows in
 Settings with the usual Update button. An update whose version read back is still below the target reports a
 failure, never “Update completed”. `updateProviderCliOnDemand` re-reads the
@@ -569,7 +575,7 @@ mcp-remote entry point by absolute path with the host's Node runtime.
 
 The sidebar and shared chat renderer keep unsent text in view-local drafts. Existing conversations use the session id. A chat marked `sessionName.newChat` uses its actual checkout folder so its first prompt survives deletion or replacement of the empty session. Named chats and forks retain their conversation-specific drafts. An empty chat the person named is never cleaned up or reused by New and Open. Its desktop draft still follows the empty-chat rules until the first message, since some agents record nothing before it. Untouched chats can still be cleaned up or reused. A chat spawned with an edited prompt is New with its own live `Session.draftKey`, sent in `sessionName`; that key survives in-place replacement and separates its text from the folder draft until the next different chat arrives. At that point the abandoned edit joins the folder draft. The same key carries an outstanding linked first send through replacement until echo or refusal. A deliberate composer project pick transfers the prompt. Attachments remain tied to their session. Each view holds up to ten text drafts in its own state (`getState`/`setState`, key `composerDrafts`), or session storage scoped to its tab token on linked pages and its own window on desktop. VS Code holds the view state across a host restart (#239). A sent or emptied composer is written at once. Rail/history picks and New switch drafts at the gesture, and transcript replay preserves them. On a linked page, text handed back while the host was away (`restoreComposer` with `handedBack`) is appended byte for byte without taking focus and settles the waiting send. The `followTab` hand-back covers a tab with no confirmed conversation to restore. Each New from the shared composer carries a `draftId`, and the host's targeted `composerDraftSession` reply binds that draft. After another navigation, a bound New parks its text under its draft key or checkout folder; attachments remain specific to the session. While a first worktree send is in flight, its text parks under the source session id. A refused request restores the text to its New draft; an accepted background send consumes the source chat. VS Code editor tabs use the host-bound drafts described below. Edit delivers text and files together through targeted `restoreComposer`. Restored file ids resolve against host-owned `Session.restoredChips`, outside the shared attachment buffer. If the requester leaves during rewind, `queuedDraft` and `queuedDraftChips` park together and `restorePersistedDraft` returns them to the next focusing surface.
 
-A remote tab can use `queueSubmit` after the current host snapshot acknowledges its offer. Queue and Steer wait while a conversation switch is in flight, during startup or a cloud host update, and while the host snapshot is unconfirmed or the machine is away. Stop stays available on a running turn. During startup the page keeps typed and dictated follow-ups in the composer. If a submission races startup, the host returns it to the tab. Stop or a turn failure pauses the queue. The live conversation owns the text and attachments and can deliver them after the tab disconnects, while the same session, provider client, checkout and mode remain valid and no permission, question or plan review is waiting. `steerQueued` names the queue revision and entry IDs. The renderer retains the queued card controls when the rendered snapshot is identical, so repeated snapshots preserve a touch in progress. A refused queued Steer uses the existing requester warning channel; the text remains queued, paused, or available for review according to the existing delivery path. A stale revision republishes the current queue. The desk queue and remote queue both respect waiting questions, approvals, plan reviews and selection changes. A reconnect shows the current queue and conversation. A receipt naming a submission in a queue snapshot, `steerPreview` or `userMessage` confirms it even while a different conversation is displayed. An unconfirmed submission is kept for an explicit retry. An older page connected to a host that supports this flow keeps its draft and asks the user to refresh.
+A remote tab can use `queueSubmit` after the current host snapshot acknowledges its offer. Queue and Steer wait while a conversation switch is in flight, during startup or a cloud host update, and while the host snapshot is unconfirmed or the machine is away. Stop stays available on a running turn except during a linked New. During startup the page keeps typed and dictated follow-ups in the composer. If a submission races startup, the host returns it to the tab. Stop or a turn failure pauses the queue. The live conversation owns the text and attachments and can deliver them after the tab disconnects, while the same session, provider client, checkout and mode remain valid and no permission, question or plan review is waiting. `steerQueued` names the queue revision and entry IDs. The renderer retains the queued card controls when the rendered snapshot is identical, so repeated snapshots preserve a touch in progress. A refused queued Steer uses the existing requester warning channel; the text remains queued, paused, or available for review according to the existing delivery path. A stale revision republishes the current queue. The desk queue and remote queue both respect waiting questions, approvals, plan reviews and selection changes. A reconnect shows the current queue and conversation. A receipt naming a submission in a queue snapshot, `steerPreview` or `userMessage` confirms it even while a different conversation is displayed. An unconfirmed submission is kept for an explicit retry. An older page connected to a host that supports this flow keeps its draft and asks the user to refresh.
 
 The desktop composer accepts Enter as soon as it paints, including in a restoring pane. A small inline
 handler in `getHtml` shows the pending part of the draft in one block. Before
@@ -1612,14 +1618,18 @@ person tap it to open the keyboard. Starting in another project sends one
 `selectRepo` with the New intent. Older hosts use the `selectRepo` and
 `newSession` sequence. During a rail New, model, effort, mode, and placeholder
 stay visible until the new conversation is ready or the transition ends.
-On linked views, New hides the previous transcript and keeps it until the host sends
-`clearMessages`, including when the new chat uses the same project.
+On linked views, `pendingNewOpen` hides the transcript and its controls as long
+as the header shows the pending New. Incoming rows still render in place.
+A refusal before `clearMessages` reveals the previous chat with any new approvals.
+A successful open reveals the new chat including notices replayed before binding.
 Opening an existing chat hides it too: no start screen follows, and the status
 line appears only after 3 seconds. On a touch client it leaves the keyboard closed.
 Send waits during resume until the host confirms the requested conversation. Linked ordinary sends carry the displayed session id for history, or `firstPrompt` for an empty chat. The host refuses a mismatched history id or a first prompt addressed to history.
-During New, Send waits when the host advertises `composerDraftSessionBound`
-and answers the view's draft id with `composerDraftSession` once the chat is
-bound. With both capabilities, VS Code and desktop keep one Enter or Send
+Linked Send waits throughout New, including both steps of an older host's
+project switch. If the second step never starts, the watchdog restores the
+displayed conversation and its draft before Send is available again.
+A host advertising `composerDraftSessionBound` answers the view's draft id
+with `composerDraftSession` once the chat is bound. With both capabilities, VS Code and desktop keep one Enter or Send
 click on `localOpening` for New or resume. The draft stays editable and permission
 changes wait until the chat opens. Once the composer, rendered session and active
 chat agree and startup has finished, `finishOpeningSend` posts pending model and
@@ -1628,8 +1638,7 @@ effort shown at Enter still match, along with the draft and visible attachments
 including the editor selection. The host returns a local send addressed to a
 different conversation to that conversation's draft.
 Editing the draft or attachments, Escape, navigation, failure or timeout cancels
-the send. Only draft text survives a reload. Linked pages and older hosts
-keep their existing Send behaviour. With `queueSubmit`, Remote Queue and Steer name their conversation;
+the send. Only draft text survives a reload. With `queueSubmit`, Remote Queue and Steer name their conversation;
 on any host they wait for a rail open to finish. The linked composer also holds its displayed effort during
 identity restore. The project controls in an empty composer stay visible and disabled while a
 worktree first prompt is in flight. Narrow touch layouts combine them in the Project sheet. The draft reply releases Send even if the
@@ -1640,8 +1649,8 @@ watchdog ends either wait. The 60 s New watchdog re-arms while a host that
 advertises `composerDraftSessionBound` holds the startup lock (`busyLocked`),
 up to ten minutes from the click. When a New ends without binding, the renderer
 puts the typed text back after any saved draft in the displayed conversation.
-Text typed during a resume stays with the conversation it was typed for. An empty
-composer still offers Stop while the previous conversation is running.
+Text typed during a resume stays with the conversation it was typed for. During
+resume an empty composer still offers Stop while the previous conversation is running.
 The picker also exposes the host's advertised Add project options, including the
 native folder picker in the desktop app. The desktop's New adds the folder and
 opens a chat there. The desktop's Add project adds and selects the folder, and

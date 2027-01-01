@@ -47,6 +47,31 @@ function onboarding(h: Harness, extra: Record<string, unknown>) {
 }
 
 describe("a phone with nothing connected", () => {
+  it.each(["cancel", "failed", "unavailable"])("offers sign-in again when first Connect ends with %s", outcome => {
+    const h = boot({ remote: true });
+    dispatch(h.window, { type: "session", sessionId: "c", provider: "codex", models: [] });
+    const account = (connected: boolean) => dispatch(h.window, {
+      type: "providerState", providers: [{ id: "codex", connected, needsLogin: connected }],
+    });
+    const flow = (device?: Record<string, unknown>) => onboarding(h, { state: "codex-login", provider: "codex", device });
+    const card = () => h.doc.getElementById("provider-signin-card");
+    account(false);
+    flow();
+    click(h.window, byAct(h, "connectRemote")!);
+    account(true);
+    expect(card()).toBeNull();
+    const preflight = { reason: "One setting first", steps: ["Turn on device authorization"] };
+    if (outcome !== "unavailable") {
+      flow({ status: "waiting", code: "ABCD", preflight });
+      expect(card()).toBeNull();
+    }
+    if (outcome === "cancel") flow();
+    else flow({ status: outcome, message: "Try again", preflight });
+    expect(card()?.querySelector("button")).toBeTruthy();
+    flow({ status: "verifying", preflight });
+    expect(card()?.textContent ?? "").not.toContain("sign-in expired");
+  });
+
   it("distinguishes consent on the first Connect from a later expired credential", () => {
     const h = boot({ remote: true });
     const account = (connected: boolean, needsLogin = false) => dispatch(h.window, {

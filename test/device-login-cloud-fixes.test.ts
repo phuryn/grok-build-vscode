@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { Window } from "happy-dom";
 import { shouldKeepAwake } from "../src/keep-awake";
 import { GrokSidebar } from "../src/sidebar";
+import { bootWebview, dispatch } from "./webview-harness";
 
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
@@ -548,18 +549,29 @@ describe("one connect wizard, in a dialog, opened from anywhere", () => {
   });
 
   it("opens on any live flow and closes itself once connected", () => {
-    const sync = chatSrc.slice(chatSrc.indexOf("function syncConnectWizard("), chatSrc.indexOf("function showOnboarding("));
-    // Only a RUNNING flow opens a dialog.
-    for (const status of ["starting", "waiting", "verifying"]) {
-      expect(sync).toContain(`"${status}"`);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const h = bootWebview({ remote: true, beforeScripts(window) { Object.assign(window, { setTimeout, clearTimeout }); } });
+    try {
+      dispatch(h.window, { type: "initialState", capabilities: { remoteAgentSignIn: true } });
+      const flow = (status: string) => dispatch(h.window, {
+        type: "onboarding", provider: "grok", state: "auth-required", device: { status },
+      });
+      const wizard = () => h.doc.querySelector(".connect-wizard-body");
+      for (const status of ["failed", "unavailable"]) {
+        flow(status);
+        expect(wizard(), status).toBeNull();
+      }
+      for (const status of ["starting", "waiting", "verifying"]) {
+        flow(status);
+        expect(wizard(), status).not.toBeNull();
+        flow("done");
+        vi.advanceTimersByTime(2_000);
+        expect(wizard()).toBeNull();
+      }
+    } finally {
+      h.window.close();
+      vi.useRealTimers();
     }
-    // A settled outcome renders where the reader already is, so it must not
-    // open one of its own — that put the same retry button on the page twice.
-    const liveTest = sync.slice(sync.indexOf("const live ="), sync.indexOf("if (live)"));
-    expect(liveTest).not.toContain('"failed"');
-    expect(liveTest).not.toContain('"unavailable"');
-    expect(sync).toContain("openConnectWizard(provider)");
-    expect(sync).toContain("closeConnectWizard()");
   });
 
   it("closing the window does not cancel the sign-in", () => {
