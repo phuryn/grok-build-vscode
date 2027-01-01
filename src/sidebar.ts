@@ -970,6 +970,8 @@ const CANCEL_SETTLE_GRACE_MS = 10_000;
 
 // Records the extension version at the last silent CLI-update check. A fresh
 // install establishes the baseline; a later extension upgrade updates once.
+/** The longest a background job waits for a chat, or keeps the next job waiting. */
+const BACKGROUND_SLOT_MS = 30_000;
 const CLI_UPDATE_VERSION_KEY = "grok.cliUpdateExtVersion";
 
 // grok's non-plan ("act") mode id on the wire. The CLI reports this via
@@ -21476,11 +21478,14 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   }
 
   /** Only the head polls. Explicit History can start its listing even when
-   * an unrelated background process is still running. */
+   * an unrelated background process is still running. A start that waits for
+   * a person, a download or a hung CLI must not stop the jobs behind it, so
+   * waiting and holding the queue each end after BACKGROUND_SLOT_MS. */
   private afterForegroundChat(work: () => Promise<unknown>, history?: AcpProvider): Promise<void> {
     let release!: () => void;
     const ready = new Promise<void>(resolve => { release = resolve; });
     const wait = { release, started: Date.now() };
+    const waitUntil = wait.started + BACKGROUND_SLOT_MS;
     if (history) (this.historyWaits ??= new Map()).set(history, wait);
     let started = false;
     const run = ready.then(async () => {
@@ -21490,11 +21495,17 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       if (!this.shutdown) await work();
     });
     void (this.background ??= new AsyncSerialQueue()).run(async () => {
-      while (!started && !this.shutdown && (Date.now() < this.firstChatUntil || this.foregroundOpening())) {
+      while (!started && !this.shutdown && Date.now() < waitUntil
+        && (Date.now() < this.firstChatUntil || this.foregroundOpening())) {
         await new Promise<void>(resolve => setTimeout(resolve, 50).unref?.());
       }
       if (!started) release();
-      await run;
+      let slot: ReturnType<typeof setTimeout> | undefined;
+      const slotEnds = new Promise<void>(resolve => {
+        slot = setTimeout(resolve, BACKGROUND_SLOT_MS);
+        slot.unref?.();
+      });
+      await Promise.race([run, slotEnds]).finally(() => clearTimeout(slot));
     }).catch(() => { /* The caller owns the error. */ });
     return run;
   }

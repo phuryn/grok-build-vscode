@@ -528,3 +528,38 @@ describe("the timer", () => {
     expect(s.modelRefreshTimer).toBeDefined();
   });
 });
+
+describe("the background queue never stops behind one job", () => {
+  const settle = async (ms: number) => { await vi.advanceTimersByTimeAsync(ms); };
+
+  it("runs queued work after 30 seconds while a start waits for a person", async () => {
+    vi.useFakeTimers();
+    try {
+      const { s } = makeHost([]);
+      s.firstChatUntil = 0;
+      s.focused.priming = true;
+      const ran: string[] = [];
+      void s.afterForegroundChat(async () => { ran.push("first"); });
+      void s.afterForegroundChat(async () => { ran.push("second"); });
+      await settle(29_000);
+      expect(ran).toEqual([]);
+      await settle(1_200);
+      expect(ran).toEqual(["first", "second"]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("starts the next job after 30 seconds when one never finishes", async () => {
+    vi.useFakeTimers();
+    try {
+      const { s } = makeHost([]);
+      s.firstChatUntil = 0;
+      const ran: string[] = [];
+      void s.afterForegroundChat(() => new Promise(() => { ran.push("hung"); }));
+      void s.afterForegroundChat(async () => { ran.push("next"); });
+      await settle(29_000);
+      expect(ran).toEqual(["hung"]);
+      await settle(1_200);
+      expect(ran).toEqual(["hung", "next"]);
+    } finally { vi.useRealTimers(); }
+  });
+});

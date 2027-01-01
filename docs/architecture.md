@@ -1677,7 +1677,10 @@ took, at most 10 minutes. The per-window `afterForegroundChat` queue serves
 scheduled adapter listings, startup version and model checks, skill and GitHub
 refreshes, and automatic CLI updates. It waits up to three seconds for a first
 chat to start. While a focused chat, active editor or linked chat opens, the
-next job waits for it to finish or fail. Only one background job runs at a time.
+next job waits for it to finish or fail, for at most 30 seconds from when the
+job was queued: a start can itself wait for a person. Background jobs run one
+at a time. A job that takes over 30 seconds, such as a download, continues
+beside the next one.
 The wait does not count toward the next history refresh interval.
 
 Opening History or searching releases pending listings immediately. Automatic
