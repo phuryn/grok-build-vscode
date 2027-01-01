@@ -29536,6 +29536,7 @@ ${fullText}`
         state.startupStatus = stages.includes(msg.stage) ? {
           ...msg, startedAt: Date.now() - (Number.isFinite(msg.elapsedMs) ? Math.max(0, msg.elapsedMs) : 0),
         } : null;
+        if (!state.activeSessionId) sizeComposerForStartup();
         renderStartupStatus();
         syncProviderVoice();
         const welcomeStatus = $("welcome-version");
@@ -31403,10 +31404,7 @@ ${fullText}`
       case "sessions": {
         state.historyPending = !!msg.historyPending;
         const entries = uniqueSessionRows(msg.entries);
-        // Empty startup snapshot: use the same height as the incoming model
-        // row. A restore strips the interim activeId and keeps its own layout.
-        if (compactComposer && msg.activeId === null && state.startupStatus && !state.sessionName && !state.namedResumeId &&
-            state.welcomeVisible && !identityRestoring() && !state.railTransition) engageCompactComposer();
+        if (msg.activeId === null) sizeComposerForStartup();
         const offset = msg.offset || 0;
         const open = !historyPopover.hidden;
         // Sticky search: a host-driven refresh (rename/delete/new session) posts an
@@ -33067,6 +33065,14 @@ ${fullText}`
     compactCloseRequested = false;
     compactOpen = true;
     syncCompactComposer();
+  }
+
+  // An empty chat is starting: take the height its model row will need. The chat
+  // list and the startup status can arrive in either order. A restore keeps its
+  // own layout.
+  function sizeComposerForStartup() {
+    if (compactComposer && state.startupStatus && !state.sessionName && !state.namedResumeId &&
+        state.welcomeVisible && !identityRestoring() && !state.railTransition) engageCompactComposer();
   }
 
   function syncCompactComposerLayout() {

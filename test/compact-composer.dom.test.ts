@@ -47,12 +47,21 @@ describe("compact composer disclosure", () => {
   it("uses the expanded height during an empty startup, but not during restore", () => {
     const h = setup();
     h.post("clearMessages");
-    h.post("startupStatus", { provider: "grok", stage: "starting", elapsedMs: 0 });
     h.doc.body.classList.add("identity-restoring");
+    h.post("startupStatus", { provider: "grok", stage: "starting", elapsedMs: 0 });
     h.post("sessions", { activeId: null, entries: [] });
     expect(h.open()).toBe(false);
     h.doc.body.classList.remove("identity-restoring");
     h.post("sessions", { activeId: null, entries: [] });
+    expect(h.open()).toBe(true);
+  });
+
+  it("uses that height when the chat list comes before the startup status", () => {
+    const h = setup();
+    h.post("clearMessages");
+    h.post("sessions", { activeId: null, entries: [] });
+    expect(h.open()).toBe(false);
+    h.post("startupStatus", { provider: "grok", stage: "starting", elapsedMs: 0 });
     expect(h.open()).toBe(true);
   });
 

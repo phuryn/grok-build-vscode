@@ -2003,6 +2003,7 @@ body.thinking-hidden .msg.thinking.find-reveal { display: block; }
 #messages > [data-pending-open-hide] { display: none; }
 /* Keep rendering incoming rows in place. A refusal reveals the old chat,
    while a successful New reveals anything replayed before its draft bound. */
+.new-chat-opening #messages > #welcome { display: flex; }
 .new-chat-opening #messages > :not(#welcome),
 .new-chat-opening .composer :is(.workflow-pin, #session-goal, #attachments, #chips),
 .new-chat-opening #donut { display: none; }
