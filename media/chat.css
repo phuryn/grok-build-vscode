@@ -2131,6 +2131,9 @@ body:has(.chat-setup) .scroll-bottom-btn { visibility: hidden; }
 @media (hover: none), (pointer: coarse) {
   :is(.chat-setup, .project-import) .question-option { box-sizing: border-box; min-height: 44px; }
   .chat-setup-footer button { min-height: 44px; }
+  /* The phone page keeps space for its message box below the chat. Pinned above
+     it, the footer covered the choices and they showed again underneath. */
+  .chat-setup > .chat-setup-footer { position: static; }
 }
 .welcome:has(> .project-import:not([hidden])) { padding-block-start: calc(var(--pad) * 4); }
 .welcome:has(> .project-import:not([hidden])) > :is(.welcome-mark, h2, .welcome-byline, #welcome-e2e-notice) { display: none; }

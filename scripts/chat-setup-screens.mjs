@@ -97,6 +97,9 @@ try {
             const previewNodes = [...step.querySelectorAll(".chat-setup-sample *")]
               .filter((el) => el instanceof HTMLElement && el.clientWidth && getComputedStyle(el).display !== "inline");
             const viewport = document.getElementById("messages").getBoundingClientRect();
+            const titleVisible = step.querySelector("legend").getBoundingClientRect().top >= viewport.top;
+            // On touch the footer follows the last choice, so a long step scrolls to it.
+            if (matchMedia("(pointer: coarse)").matches) card.querySelector(".chat-setup-footer").scrollIntoView({ block: "nearest" });
             const controls = [...card.querySelectorAll(".chat-setup-footer button:not([hidden])")];
             const note = card.querySelector(".chat-setup-footer .question-option-desc");
             const noteBox = note.getBoundingClientRect();
@@ -113,7 +116,7 @@ try {
                 && recommendation[0].top === label[0].top,
               recommendationWeight: getComputedStyle(recommended).fontWeight === getComputedStyle(recommended.parentElement).fontWeight,
               targets: [...rects, ...controls.map((button) => button.getBoundingClientRect())].map((rect) => rect.height),
-              titleVisible: step.querySelector("legend").getBoundingClientRect().top >= viewport.top,
+              titleVisible,
               reassuranceFits: noteLines.length > 0 && noteBox.right <= controls[0].getBoundingClientRect().left
                 && noteLines.every((rect) => rect.left >= noteBox.left && rect.right <= noteBox.right + 1
                   && rect.top >= viewport.top && rect.bottom <= viewport.bottom),
@@ -208,6 +211,21 @@ try {
         assert.equal(await card.locator('input[value="summary"]').isChecked(), true);
         await checkLayout(2);
         await page.screenshot({ path: join(out, `${width}-${theme}-step-2.png`) });
+        if (phone) {
+          // The phone page keeps space under the chat for its message box. A pinned
+          // footer floated above that space, over the choices.
+          const overlap = await card.evaluate((card) => {
+            const messages = document.getElementById("messages");
+            messages.style.paddingBottom = "150px";
+            messages.scrollTop = 0;
+            const choices = [...card.querySelectorAll(".question-option")].filter((el) => el.offsetParent);
+            const top = card.querySelector(".chat-setup-footer").getBoundingClientRect().top;
+            const last = choices.at(-1).getBoundingClientRect().bottom;
+            messages.style.paddingBottom = "";
+            return last - top;
+          });
+          assert.ok(overlap <= 0, `${width} ${theme}: the footer covers the choices by ${overlap}px`);
+        }
         if (width === 320) {
           await page.setViewportSize({ width, height: 568 });
           await checkLayout(2);
