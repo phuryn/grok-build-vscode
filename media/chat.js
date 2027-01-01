@@ -49,6 +49,12 @@
         if (editorChatBinding === undefined) return false;
         return hostApi.postMessage({ type: "editorChatAction", binding: editorChatBinding, message });
       }
+      // On a first remote Connect the host records consent (connected +
+      // needsLogin) before it has even asked for a credential.
+      if (IS_REMOTE && message.type === "runGrokLogin" && message.provider &&
+          !state.providers.some(p => p.id === message.provider && p.connected)) {
+        state.onboardingChecking = message.provider;
+      }
       return hostApi.postMessage(message);
     } };
   function providerRemoteSetup(id) {
@@ -9871,6 +9877,7 @@
         !(fields.fromProjectSheet && projectWherePick === "worktree") ? "new:" + cwdKey(fields.repoCwd) : undefined);
       switchComposerDraft(draftId, false, false, false, text);
       composerExpectedSessionId = null;
+      if (compactComposer) engageCompactComposer();
     } else {
       composerExpectedSessionId = fields.sessionId;
       switchComposerDraft(fields.sessionId);
@@ -9882,10 +9889,8 @@
     // screen and fully actionable. Pair them so the click is visibly owned.
     veilTranscriptForPendingOpen();
     setConversationLoading(true);
-    if (fields.kind === "resume") {
-      renderSessionName();
-      renderSessionHead();
-    }
+    if (fields.kind === "resume") renderSessionName();
+    renderSessionHead();
     const ms = Number(window.__grokRailTransitionTimeoutMs) > 0
       ? Number(window.__grokRailTransitionTimeoutMs)
       : fields.kind === "new" ? RAIL_NEW_TRANSITION_TIMEOUT_MS : RAIL_TRANSITION_TIMEOUT_MS;
@@ -11773,7 +11778,7 @@
   function sessionNameTarget() {
     // While another conversation opens, the header already shows its name but
     // the last confirmed id is still the one being left.
-    if (state.railTransition) return null;
+    if (state.railTransition || pendingNewOpen) return null;
     const data = activeSessionName();
     if (!data) return null;
     const record = activeSessionRecord();
@@ -12136,7 +12141,7 @@
     const record = activeSessionRecord();
     // A brand-new conversation has no stored name until its first turn is
     // summarised, so say what it is rather than showing an empty bar.
-    const name = displayedSessionName(record);
+    const name = pendingNewOpen ? "New session" : displayedSessionName(record);
     const editingRemote = state.sessionNameEditing?.surface === "remote";
     if (!editingRemote) titleEl.textContent = name;
     titleEl.title = name;
@@ -15338,7 +15343,6 @@
       status("Connected");
       return `<div class="onb">` +
         `<p class="onb-heading">${escapeHtml(l10n("{0} connected", name))}</p>` +
-        `<p class="onb-desc">${escapeHtml(l10n("You can start a conversation."))}</p>` +
       `</div>`;
     }
 
@@ -15981,17 +15985,8 @@
     if (!onb) return;
     if (paintVibeCard(mode, onb) || paintDeepSeekCard(mode, info, onb) || paintAgyCard(mode, info, onb, ver)) return;
     if ((IS_REMOTE || info.device && (info.provider === "muse" && museAvailable || info.provider === "agy")) && (mode === "connect-agent" || mode === "codex-login" || mode === "claude-login" || mode === "auth-required" || mode === "muse-login" && museAvailable || mode === "agy-login")) {
-      // The card is an ENTRY POINT, not a second renderer: a live flow belongs
-      // to the wizard, so the card keeps showing the offer underneath it.
-      // The card NEVER renders a live flow. Stripping it only while the wizard
-      // was already open left a window -- this function runs before
-      // syncConnectWizard on the very frame that starts a flow -- where both
-      // painted it, so the code and its Cancel existed twice on the page. The
-      // relay's own sign-in check caught that as a strict-mode locator
-      // violation; a person would have seen it by closing the dialog.
-      //
-      // A SETTLED outcome still lands here when no wizard is open, so nothing
-      // is lost if the reader closed it.
+      // This runs before syncConnectWizard, so strip a live flow even on
+      // its first frame. If the dialog was closed the card shows the result.
       const device = info && info.device;
       const liveFlow = !!device && (device.status === "starting" || device.status === "waiting"
         || device.status === "verifying" || !!device.preflight);
@@ -15999,7 +15994,8 @@
       const forCard = device && (liveFlow || wizardOwnsIt)
         ? Object.assign({}, info, { device: undefined })
         : info;
-      onb.innerHTML = remoteConnectPanel(mode, forCard, ver);
+      // A late success must not recreate the offer the account snapshot dismissed.
+      onb.innerHTML = wizardOwnsIt && device?.status === "done" ? "" : remoteConnectPanel(mode, forCard, ver);
       return;
     }
     if ((mode === "muse-login" || mode === "missing-muse") && museAdvertised) {
@@ -19684,7 +19680,8 @@ ${fullText}`
   function renderProviderSignInCard() {
     const composer = document.querySelector(".composer");
     let el = document.getElementById("provider-signin-card");
-    const provider = state.providersKnown && providerNeedsLogin(state.activeProvider)
+    const provider = state.providersKnown && !(IS_REMOTE && state.onboardingChecking === state.activeProvider) &&
+      providerNeedsLogin(state.activeProvider)
       ? state.activeProvider : "";
     // The card going away because the account was RENEWED is the only proof the
     // sign-in worked that this view ever gets: the refusal that sent them here
@@ -28919,6 +28916,9 @@ ${fullText}`
           // with grok connected + needsLogin behind it, and this dismissal
           // blanked the first attach until a reload (owner, 2026-09-05).
           const usable = (provider) => !!provider.connected && provider.needsLogin !== true;
+          if (IS_REMOTE && state.providers.some(p => p.id === state.onboardingChecking && usable(p))) {
+            state.onboardingChecking = "";
+          }
           const anyConnected = state.providers.some(usable);
           const askedForConnected = onboardingProvider && state.providers.some((provider) =>
             provider.id === onboardingProvider && usable(provider));
@@ -30286,6 +30286,9 @@ ${fullText}`
           // stayed put. Empty replay: nothing replaced it, so the welcome
           // belongs now. A replacement already dropped the pending flag.
           if (pendingTranscriptClear) flushPendingTranscriptClear();
+          // A superseded resume can deliver its entire replay after the New
+          // tap. Keep it reversible until the host clears it or refuses New.
+          if (IS_REMOTE && pendingNewOpen) veilTranscriptForPendingOpen();
           if (chatSetupOffer || projectImportOffer) renderWelcomeTip();
           takeDesktopLaunchComposerFocus();
           renderRepoChip();
@@ -31197,7 +31200,7 @@ ${fullText}`
         if (msg.preview) showIdlePreview(msg.preview);
         break;
       case "onboarding":
-          if (!msg.provider || msg.provider === state.onboardingChecking) state.onboardingChecking = "";
+          if (!IS_REMOTE && (!msg.provider || msg.provider === state.onboardingChecking)) state.onboardingChecking = "";
           // Record the host-launched terminal BEFORE rendering, so the panel is
           // painted with the done mark already on rather than flashing an
           // untouched button first.
@@ -31389,6 +31392,10 @@ ${fullText}`
       }
       case "sessions": {
         const entries = uniqueSessionRows(msg.entries);
+        // Empty startup snapshot: use the same height as the incoming model
+        // row. A restore strips the interim activeId and keeps its own layout.
+        if (compactComposer && msg.activeId === null && state.startupStatus && !state.sessionName && !state.namedResumeId &&
+            state.welcomeVisible && !identityRestoring() && !state.railTransition) engageCompactComposer();
         const offset = msg.offset || 0;
         const open = !historyPopover.hidden;
         // Sticky search: a host-driven refresh (rename/delete/new session) posts an

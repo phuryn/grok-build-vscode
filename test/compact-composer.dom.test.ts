@@ -37,6 +37,25 @@ function setup({ remote = true, optIn = true, width = 390, pane = false, savedDr
 }
 
 describe("compact composer disclosure", () => {
+  it("expands on New without waiting for the host to name the chat", () => {
+    const h = setup();
+    h.post("sessionName", { sessionId: "s1", name: "Old", cwd: "/repo", hasHistory: true });
+    h.tap("#new-btn");
+    expect(h.open()).toBe(true);
+  });
+
+  it("uses the expanded height during an empty startup, but not during restore", () => {
+    const h = setup();
+    h.post("clearMessages");
+    h.post("startupStatus", { provider: "grok", stage: "starting", elapsedMs: 0 });
+    h.doc.body.classList.add("identity-restoring");
+    h.post("sessions", { activeId: null, entries: [] });
+    expect(h.open()).toBe(false);
+    h.doc.body.classList.remove("identity-restoring");
+    h.post("sessions", { activeId: null, entries: [] });
+    expect(h.open()).toBe(true);
+  });
+
   it("opens on activation, survives blur and closes on an empty outside tap", () => {
     const h = setup();
     expect(h.card.classList.contains("compact-composer")).toBe(true);

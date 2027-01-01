@@ -42,6 +42,39 @@ function boot(provider = "codex", model = "sol", timeout?: number) {
   return { ...h, frame, start, hold };
 }
 
+it("names New immediately and puts the previous name back on refusal", async () => {
+  const h = boot();
+  const title = () => h.doc.getElementById("session-head-title")!.textContent;
+  expect(title()).toBe("Conversation");
+  h.start();
+  expect(title()).toBe("New session");
+  h.frame({ type: "error", text: "AFK Pilot: newSession failed — Try again." });
+  expect(title()).toBe("Conversation");
+  await h.window.happyDOM.close();
+});
+
+it("keeps a superseded replay behind New until the next clear", async () => {
+  const h = boot();
+  h.frame({ type: "initialState", capabilities: { composerDraftSession: true, composerDraftSessionBound: true } });
+  h.frame({ type: "sessions", activeId: "old", entries: [{ id: "other", cwd: "/a", displayName: "Other", numMessages: 2 }] });
+  click(h.window, h.doc.querySelector(".rail-session")!);
+  h.frame({ ...clear, resumeId: "other" });
+  h.start();
+  h.frame(session("other", "codex", "sol"));
+  h.frame({ type: "historyReplay", active: true });
+  h.frame({ type: "userMessage", text: "Other prompt" });
+  h.frame({ type: "historyReplay", active: false });
+  h.frame(name("other", "/a", true));
+  const bubble = h.doc.querySelector<HTMLElement>(".msg.user");
+  expect(bubble?.textContent).toContain("Other prompt");
+  expect(bubble?.hidden).toBe(true);
+  expect(h.doc.getElementById("session-head-title")!.textContent).toBe("New session");
+  h.frame(clear);
+  await new Promise<void>(resolve => h.window.requestAnimationFrame(() => resolve()));
+  expect(bubble?.isConnected).toBe(false);
+  await h.window.happyDOM.close();
+});
+
 it("keeps the composer stable through an older host's intermediate project conversation and startup", async () => {
   const h = boot();
   click(h.window, h.doc.querySelector('.rail-repo-head[title="/b"] button[title^="Switch to"]')!);

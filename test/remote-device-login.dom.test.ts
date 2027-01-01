@@ -47,6 +47,27 @@ function onboarding(h: Harness, extra: Record<string, unknown>) {
 }
 
 describe("a phone with nothing connected", () => {
+  it("distinguishes consent on the first Connect from a later expired credential", () => {
+    const h = boot({ remote: true });
+    const account = (connected: boolean, needsLogin = false) => dispatch(h.window, {
+      type: "providerState", providers: [{ id: "grok", connected, needsLogin }],
+    });
+    const card = () => h.doc.getElementById("provider-signin-card");
+    account(false);
+    onboarding(h, { state: "connect-agent" });
+    click(h.window, byAct(h, "connectRemote")!);
+    account(true, true);
+    expect(card()).toBeNull();
+    for (const status of ["starting", "waiting", "verifying"]) {
+      onboarding(h, { device: { status } });
+      expect(card()).toBeNull();
+    }
+    account(true);
+    onboarding(h, { device: { status: "done" } });
+    account(true, true);
+    expect(card()?.textContent).toContain("sign-in expired");
+  });
+
   it("shows a machine sign-in started from another conversation", () => {
     const h = boot({ remote: true });
     dispatch(h.window, { type: "session", sessionId: "muse-chat", provider: "muse", models: [] });
@@ -419,6 +440,17 @@ describe("when it ends", () => {
 });
 
 describe("after the sign-in succeeds", () => {
+  it.each([true, false])("confirms only the account and retires the offer (account first: %s)", accountFirst => {
+    const h = boot({ remote: true });
+    const connected = () => dispatch(h.window, { type: "providerState", providers: [{ id: "grok", connected: true }] });
+    onboarding(h, { device: { status: "starting" } });
+    if (accountFirst) connected();
+    onboarding(h, { device: { status: "done" } });
+    if (!accountFirst) connected();
+    expect(h.doc.querySelector("#welcome [data-act=connectRemote]")).toBeNull();
+    expect(text(h)).toBe("Grok Build connected");
+  });
+
   it("stops offering to connect an agent that is now connected", () => {
     // The dismissal was keyed on the OLD recovery button, which a device-code
     // card never draws — so the owner finished connecting Grok and the card
