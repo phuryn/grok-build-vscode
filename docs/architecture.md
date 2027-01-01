@@ -353,8 +353,9 @@ Codex or Claude Code below its target: nobody sits at that terminal and the boot
 script refreshes agents only at a boot. `cloudCliAutoUpdateWouldInterrupt`
 checks before claiming the update and again just before stopping conversations.
 It waits for turns, questions, sends in preparation (`Session.sendsInFlight`),
-workflows, background commands, pending replies and delegated work for that
-agent, and for any device sign-in (`deviceLoginInFlight`).
+workflows, background commands, pending replies and live children for that
+agent, and for any device sign-in (`deviceLoginInFlight`). A workflow stops
+blocking after 30 minutes without a report. Live children have no such timeout.
 A held update is not recorded, so the next start tries again. With both agents below, they update one after the other. It
 tries once per target per machine (`grok.cloudCliAutoUpdate`); a failure shows in
 Settings with the usual Update button. An update whose version read back is still below the target reports a
@@ -773,7 +774,8 @@ spawns identify their command by matching `asyncTaskId` and `toolCallId`.
 The original exec completion provides the exit code and final output. The task
 outcome is independent of the tool call's launch result. If the process exits
 or Grok stops reporting a running task in the snapshot, its live row shows
-**Status unavailable**. The idle reaper skips sessions with a running command.
+**Status unavailable**. The idle reaper protects a session while a command runs
+and while its follow-up reply is pending.
 
 `backgroundCommands` is a scoped, transient host snapshot. The host sends it
 when tasks change and from `sessionUiSnapshot` on attach or reconnect. It carries
@@ -1618,8 +1620,9 @@ person tap it to open the keyboard. Starting in another project sends one
 `selectRepo` with the New intent. Older hosts use the `selectRepo` and
 `newSession` sequence. During a rail New, model, effort, mode, and placeholder
 stay visible until the new conversation is ready or the transition ends.
-On linked views, `pendingNewOpen` hides the transcript and its controls as long
-as the header shows the pending New. Incoming rows still render in place.
+On linked views, `pendingNewOpen` hides the transcript, its controls, the
+continuation banner and the project prompt. Mode, model and effort changes
+wait for New to settle. Incoming rows still render in place.
 A refusal before `clearMessages` reveals the previous chat with any new approvals.
 A successful open reveals the new chat including notices replayed before binding.
 Opening an existing chat hides it too: no start screen follows, and the status
@@ -1628,6 +1631,10 @@ Send waits during resume until the host confirms the requested conversation. Lin
 Linked Send waits throughout New, including both steps of an older host's
 project switch. If the second step never starts, the watchdog restores the
 displayed conversation and its draft before Send is available again.
+During New, linked views save edits immediately under the project folder.
+When the project picker moves a prompt, the saved text stays with the source
+project until the destination folder is known at binding or from the session
+name. One storage write moves the draft.
 A host advertising `composerDraftSessionBound` answers the view's draft id
 with `composerDraftSession` once the chat is bound. With both capabilities, VS Code and desktop keep one Enter or Send
 click on `localOpening` for New or resume. The draft stays editable and permission
@@ -2166,7 +2173,8 @@ Pure modules (`acp-dispatch`, `auth-recovery`, `protocol`, `chips`, `prompt-buil
 and uses the installed AppImage asset record and relay release metadata. A
 required update waits for every session's turns, setup, pending approvals and
 questions, plan reviews, and queued sends. It also waits for running agent
-commands, sign-in, admitted host work, live workflows, and 90 seconds of quiet
+commands, pending follow-up replies, live children, sign-in, admitted host
+work, live workflows, and 90 seconds of quiet
 after the last agent event. A workflow stops blocking after 30 minutes without a
 report. Routine admission spans the window claim through its recorded outcome,
 and only a started turn can count as ran.

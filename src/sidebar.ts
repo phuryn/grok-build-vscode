@@ -468,9 +468,13 @@ function hasLiveWork(s: { status: string; client?: unknown }): boolean {
 }
 
 /** A finished background command can still owe a reply from the agent. */
-function hasBackgroundWork(s: Session): boolean {
-  return !!s.client && (!!s.client.hasRunningBackgroundCommand?.() || !!s.client.hasPendingBackgroundReply?.()
-    || hasLiveDelegatedWork(s.buffer));
+function hasBackgroundCommandWork(s: Session): boolean {
+  return !!s.client?.hasRunningBackgroundCommand?.() || !!s.client?.hasPendingBackgroundReply?.();
+}
+
+function hasBackgroundWork(s: Session, purpose: "update" | "wake"): boolean {
+  // Both cloud updates count workflows separately with a silence limit.
+  return hasBackgroundCommandWork(s) || (!!s.client && hasLiveDelegatedWork(s.buffer, purpose === "update" ? "children" : "all"));
 }
 import { thumbnailImage, thumbnailMime } from "./image-thumbnail";
 import { canWriteSecretEnvPath, readEnvFilePreview, saveChatSecret, secretEnvFiles, useEnvEntry } from "./env-file";
@@ -1884,6 +1888,7 @@ export class GrokSidebar {
           signingIn: this.deviceLoginInFlight() || !!this.mcpRemoteAuthorization,
           admittedWork: this.cloudHostWork + (this.providerCliUpdate || this.agentHelpers?.working ? 1 : 0),
           liveWorkflow: sessions.find((s) => cloudLiveWorkflowRuns([s], this.cloudWorkflowReceivedAt, now) > 0),
+          backgroundWork: sessions.find((s) => hasBackgroundWork(s, "update")),
           lastAgentActivity: this.cloudLastAgentActivity,
           now,
           describeSession: (s) => ({ agent: providerDisplayName(s.provider), title: this.sessionDisplayName(s, false) }),
@@ -14926,7 +14931,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (this.deviceLoginInFlight()) return true;
     const sessions = this.providerSessions(provider);
     return sessions.some((s) => this.turnInFlight(s) || s.status === "working" || s.status === "needs-you"
-      || s.sendsInFlight > 0 || hasBackgroundWork(s))
+      || s.sendsInFlight > 0 || hasBackgroundWork(s, "update"))
       || (!!this.cloudWorkflowReceivedAt
         && cloudLiveWorkflowRuns(sessions, this.cloudWorkflowReceivedAt, Date.now()) > 0);
   }
@@ -28414,7 +28419,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (message.type === "runProgress") {
       const completed = this.workflowCompletion(session, message.update);
       if (completed) message = { type: "runProgress", update: completed };
-      if (this.cloudHostUpdate) this.cloudWorkflowReceivedAt.set(message, Date.now());
+      if (isCloudEnvironment()) this.cloudWorkflowReceivedAt?.set(message, Date.now());
     }
     // A capture still running when tools start may already contain their writes.
     // Prefer the tool-row fallback to presenting that as the pre-turn file.
@@ -29418,7 +29423,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       ...candidate,
       hasPendingMessage: candidate.session.agentMessages.hasMessages || candidate.session.priming
         || !!(candidate.session.activeSessionId && this.openingForMessage?.has(candidate.session.activeSessionId)),
-      hasRunningBackgroundCommand: candidate.session.client?.hasRunningBackgroundCommand?.(),
+      hasRunningBackgroundCommand: hasBackgroundCommandWork(candidate.session),
       hasLiveDelegatedWork: this.keepsDelegatedWork(candidate.session),
     }));
     const doomed = selectReapable(candidates, {
@@ -29596,7 +29601,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   private anyBackgroundWork(): boolean {
     const now = Date.now();
     for (const s of (this.pool ?? [])) {
-      if (backgroundWorkNeedsAwake(hasBackgroundWork(s), s.lastActiveAt, now)) return true;
+      if (backgroundWorkNeedsAwake(hasBackgroundWork(s, "wake"), s.lastActiveAt, now)) return true;
     }
     return false;
   }

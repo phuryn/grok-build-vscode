@@ -17,6 +17,7 @@ function boot(opts: {
   active?: string;
   caps?: Record<string, boolean>;
   secrets?: boolean;
+  reload?: Harness;
 } = {}) {
   const { surface = "phone", entries = [alpha, beta, offline], selected = beta.cwd, active = selected, caps = capabilities } = opts;
   const remote = surface === "phone" || surface === "browser";
@@ -25,6 +26,14 @@ function boot(opts: {
     remote,
     vscode: surface === "vscode",
     beforeScripts(window) {
+      if (opts.reload) {
+        const previous = opts.reload.window.sessionStorage;
+        const tokenKey = "grok.remote.tabToken:default";
+        const token = previous.getItem(tokenKey)!;
+        const key = "grok.remote.composerDrafts:" + token + ":default";
+        window.sessionStorage.setItem(tokenKey, token);
+        window.sessionStorage.setItem(key, previous.getItem(key) || "{}");
+      }
       if (opts.secrets) {
         for (const script of ["chat-secret-formats.js", "chat-secrets.js"]) {
           window.eval(readFileSync(new URL("../media/" + script, import.meta.url), "utf8"));
@@ -95,6 +104,56 @@ function expectSheetClosed(h: Harness) {
 }
 
 describe("Composer Project menu", () => {
+  it.each([
+    ["New", false, beta],
+    ["switch", false, beta],
+    ["another New", false, beta],
+    ["bound before name", true, alpha],
+    ["bound after name", true, alpha],
+    ["worktree before name", true, beta],
+  ] as const)("recovers one copy of the latest text after a reload during %s", async (stage, bind, owner) => {
+    const caps = { newSessionInProject: true, composerDraftSession: true, composerDraftSessionBound: true };
+    const h = boot({ caps });
+    freshProject(h);
+    whereOptions(h);
+    const input = h.doc.querySelector<HTMLTextAreaElement>("#input")!;
+    function type(text: string) {
+      input.value = text;
+      input.dispatchEvent(new h.window.Event("input", { bubbles: true }));
+    }
+    if (stage === "New") click(h.window, h.doc.getElementById("new-btn")!);
+    else {
+      type("First");
+      click(h.window, phoneEntry(h));
+      if (stage === "worktree before name") click(h.window, sheetRow(h, "New worktree"));
+      click(h.window, sheetRow(h, "Alpha"));
+      expect(input.value).toBe("First");
+    }
+    const { draftId } = controls(h).at(-1)!;
+    expect(draftId).toBeTruthy();
+    type("First and latest");
+    if (stage === "another New") {
+      click(h.window, h.doc.getElementById("new-btn")!);
+      expect(input.value).toBe("");
+    }
+    if (stage === "bound after name") freshProject(h, "destination", alpha.cwd);
+    if (bind) dispatch(h.window, { type: "composerDraftSession", sessionId: "destination", draftId });
+    const storage = h.window.sessionStorage;
+    const token = storage.getItem("grok.remote.tabToken:default");
+    const saved = storage.getItem("grok.remote.composerDrafts:" + token + ":default");
+    expect(Object.values(JSON.parse(saved || "{}"))).toEqual(["First and latest"]);
+    h.window.dispatchEvent(new h.window.Event("pagehide"));
+    const next = boot({ caps, reload: h });
+    try {
+      const restored = next.doc.querySelector<HTMLTextAreaElement>("#input")!;
+      freshProject(next, "another-alpha", alpha.cwd);
+      expect(restored.value).toBe(owner === alpha ? "First and latest" : "");
+      freshProject(next, "another-beta", beta.cwd);
+      expect(restored.value).toBe(owner === beta ? "First and latest" : "");
+      expect([...h.posted, ...next.posted].filter(m => m.type === "send")).toEqual([]);
+    } finally { await h.window.happyDOM.close(); await next.window.happyDOM.close(); }
+  });
+
   it.each(["desktop", "browser"] as const)("offers both choices in one mouse menu on %s", surface => {
     const h = boot({ surface, caps: { newSessionInProject: true } });
     freshProject(h);

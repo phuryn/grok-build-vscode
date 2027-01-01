@@ -91,6 +91,7 @@ interface CloudHostActivity<S> {
   signingIn?: boolean;
   admittedWork?: number;
   liveWorkflow?: true | S;
+  backgroundWork?: S;
   lastAgentActivity?: number;
   now?: number;
   describeSession?: (session: S) => { agent: string; title: string };
@@ -98,7 +99,7 @@ interface CloudHostActivity<S> {
 
 /** Automatic restarts require no blocker, including in background sessions. */
 export function cloudHostBusyReason<S extends CloudUpdateSession>(sessions: Iterable<S>, {
-  runningCommand, signingIn, admittedWork = 0, liveWorkflow, lastAgentActivity = -Infinity, now = 0, describeSession,
+  runningCommand, signingIn, admittedWork = 0, liveWorkflow, backgroundWork, lastAgentActivity = -Infinity, now = 0, describeSession,
 }: CloudHostActivity<S> = {}): string | null {
   const inConversation = (title?: string) => title ? ` in “${title}”` : "";
   const sessionReason = (s: S, action: string) => {
@@ -126,6 +127,7 @@ export function cloudHostBusyReason<S extends CloudUpdateSession>(sessions: Iter
     const info = liveWorkflow === true ? undefined : describeSession?.(liveWorkflow);
     return `A ${info?.agent ? info.agent + " " : ""}workflow is running${inConversation(info?.title)}.`;
   }
+  if (backgroundWork) return sessionReason(backgroundWork, "is working in the background");
   if (admittedWork > 0) return "The cloud host is finishing work in progress.";
   if (now - lastAgentActivity < CLOUD_AGENT_QUIET_MS) {
     return "Waiting for 90 seconds of quiet after the last agent activity.";

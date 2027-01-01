@@ -851,7 +851,7 @@ describe.each(["codex", "claude"] as const)("%s updates itself on a cloud machin
     });
   });
 
-  it("holds back while a workflow of that agent is still running after its turn ended", async () => {
+  it.each(["completion", "30 minutes of silence"])("holds back after the turn until workflow %s", async end => {
     // A workflow keeps delivering with no turn token; stopping the agent cut it
     // off (review round 2, 2026-12-06).
     cloud(true);
@@ -868,7 +868,8 @@ describe.each(["codex", "claude"] as const)("%s updates itself on a cloud machin
       expect(exec.mock.calls.filter(([, args]) => args[0] !== "--version")).toEqual([]);
       expect(store["grok.cloudCliAutoUpdate"]?.[provider]).toBeUndefined();
 
-      (frame.update as { done: boolean }).done = true;
+      if (end === "completion") frame.update.done = true;
+      else host.cloudWorkflowReceivedAt.set(frame, Date.now() - 30 * 60_000);
       const phoneClient = phone.client!;
       host.autoUpdateCloudCli(provider, INSTALLED_BEFORE);
       await settle();

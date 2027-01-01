@@ -6523,8 +6523,12 @@
     syncModelChip();
   }
 
+  function composerSelectionLocked() {
+    return linkedNewPending() || state.busyLocked || composerClosed();
+  }
+
   function modelSelectionLocked() {
-    if (newComposerHold || state.busyLocked || composerClosed()) return true;
+    if (newComposerHold || composerSelectionLocked()) return true;
     if (state.activeProvider === "grok" && (state.busy || state.contextWindowSelection?.changing)) return true;
     return state.busy || (!currentModel() && !state.onlyOtherAgents) || (state.providersKnown
       && !state.providers.some((p) => p.connected && !p.needsLogin));
@@ -6534,8 +6538,8 @@
     if (!state.busy) return modelSelectionLocked();
     const model = currentModel();
     // An older host would run a live setter or even restart on this message.
-    return !state.hostCaps?.nextTurnEffort || state.busyLocked || state.startingPhase || state.startupStatus
-      || state.replaying || composerClosed() || !state.contextSelectionSessionId
+    return !state.hostCaps?.nextTurnEffort || composerSelectionLocked() || state.startingPhase || state.startupStatus
+      || state.replaying || !state.contextSelectionSessionId
       || modelPending !== null || !model?.supportsReasoningEffort
       || !model.reasoningEfforts?.some(level => level && !HIDDEN_EFFORTS.has(level))
       || (state.activeProvider === "grok" && state.contextWindowSelection?.changing)
@@ -6956,7 +6960,7 @@
 
   function modeSelectionLocked() {
     // Permission changes need a bound chat. A stale startingPhase can outlive it.
-    return !!(localOpening || state.busyLocked || composerClosed());
+    return !!(localOpening || composerSelectionLocked());
   }
 
   function openModePopover(fromLabel = false) {
@@ -9475,28 +9479,38 @@
   // a prompt just sent cannot come back after a rebuild.
   function saveComposerDrafts() {
     if (editorChat) return;
+    if (!input.value || linkedNewPending()) return writeSavedComposerDrafts();
     clearTimeout(savedDraftsTimer);
-    if (input.value) savedDraftsTimer = setTimeout(writeSavedComposerDrafts, 400);
-    else writeSavedComposerDrafts();
+    savedDraftsTimer = setTimeout(writeSavedComposerDrafts, 400);
   }
 
   function writeSavedComposerDrafts() {
+    clearTimeout(savedDraftsTimer);
     savedDraftsTimer = null;
     const all = new Map();
     for (const [id, draft] of composerDrafts) if (draft?.text && !pendingComposerDrafts.has(id)) all.set(id, draft.text);
     const owner = composerSessionId || launchDraftKey();
-    const openingKey = localOpening && (composerExpectedSessionId || pendingComposerDrafts.get(owner));
-    if (openingKey) {
-      const saved = pendingComposerDrafts.has(owner) && all.get(openingKey);
-      const text = [saved, savedComposerWireText()].filter(Boolean).join("\n\n");
-      if (text) all.set(openingKey, text);
-      else all.delete(openingKey);
+    if (localOpening && composerExpectedSessionId) {
+      const text = savedComposerWireText();
+      if (text) all.set(composerExpectedSessionId, text);
+      else all.delete(composerExpectedSessionId);
     } else if (owner && !composerExpectedSessionId && !pendingComposerDrafts.has(owner)) {
       const key = worktreeRequest?.sessionId === owner || composerDrafts.get(owner)?.worktreeDraftKey
         ? owner : composerNewDraftKey || owner;
       all.delete(key);
       const text = draftWireText();
       if (text) all.set(key, text);
+    }
+    // Save pending New text under a recoverable key even if a second
+    // navigation has already parked it. Never persist a temporary draft id.
+    for (const [id, pending] of pendingComposerDrafts) {
+      const key = pending?.recoveryKey;
+      if (!key) continue;
+      const text = id === owner ? draftWireText() : composerDrafts.get(id)?.text;
+      if (!text) continue;
+      const saved = all.get(key);
+      all.delete(key);
+      all.set(key, [saved, privateDraftText(text, id)].filter(Boolean).join("\n\n"));
     }
     const entries = [...all].slice(-SAVED_DRAFTS_MAX).map(([id, text]) => [id, privateDraftText(text, id === composerNewDraftKey ? composerSessionId : id)]);
     const next = entries.length ? Object.fromEntries(entries) : undefined;
@@ -9760,7 +9774,7 @@
   }
 
   function bindComposerDraft(draftId, sessionId) {
-    const projectKey = pendingComposerDrafts.get(draftId);
+    const { projectKey, recoveryKey } = pendingComposerDrafts.get(draftId) || {};
     if (!sessionId || !pendingComposerDrafts.delete(draftId)) return;
     chatSecrets?.moveDraft(draftId, sessionId);
     const settlesNew = pendingNewOpen && pendingNewOpen.draftId === draftId;
@@ -9772,7 +9786,8 @@
     if (composerSessionId === draftId) {
       composerSessionId = sessionId;
       composerLoadDraft = null;
-      adoptNewComposerDraft(state.sessionName);
+      if (IS_REMOTE && state.sessionName?.sessionId !== sessionId) restoreProjectComposerDraft(projectKey || recoveryKey || null);
+      else adoptNewComposerDraft(state.sessionName);
     } else if (composerDrafts.has(draftId)) {
       const draft = composerDrafts.get(draftId);
       if (composerSessionId === sessionId) {
@@ -9789,7 +9804,8 @@
       } else composerDrafts.set(sessionId, draft);
     }
     composerDrafts.delete(draftId);
-    if (projectKey) saveComposerDrafts();
+    if (IS_REMOTE) writeSavedComposerDrafts();
+    else if (projectKey) saveComposerDrafts();
     if (settlesNew) {
       renderSessionHead();
       updateScrollBtn();
@@ -9880,8 +9896,15 @@
       const text = fields.carryDraft ? composerWireText() : undefined;
       // Only a bound New reply proves which chat opened. A worktree created
       // by the project sheet does not have a known checkout folder yet.
-      pendingComposerDrafts.set(draftId, state.railTransition.expectsDraftReply && fields.repoCwd &&
-        !(fields.fromProjectSheet && projectWherePick === "worktree") ? "new:" + cwdKey(fields.repoCwd) : undefined);
+      const cwd = fields.repoCwd || activeSessionName()?.cwd || state.cwd;
+      const folderKey = cwd && "new:" + cwdKey(cwd);
+      const projectKey = state.railTransition.expectsDraftReply &&
+        !(fields.fromProjectSheet && projectWherePick === "worktree") ? folderKey : undefined;
+      // Until binding, a carried prompt still belongs to the source folder.
+      // The next storage snapshot moves it to the destination in one write.
+      const sourceKey = fields.carryDraft && (composerEditProjectKey || composerNewDraftKey || composerSessionId);
+      const recoveryKey = IS_REMOTE ? sourceKey || folderKey : projectKey;
+      pendingComposerDrafts.set(draftId, { projectKey, recoveryKey });
       switchComposerDraft(draftId, false, false, false, text);
       composerExpectedSessionId = null;
       if (compactComposer) engageCompactComposer();

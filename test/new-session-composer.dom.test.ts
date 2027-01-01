@@ -85,6 +85,41 @@ it("keeps late messages and approvals out of New and returns the live approval o
   } finally { await h.window.happyDOM.close(); }
 });
 
+it("locks Auto accept while linked New still targets the old chat", async () => {
+  const h = boot("grok", "default");
+  try {
+    h.frame({ type: "initialState", capabilities: { composerDraftSession: true, composerDraftSessionBound: true } });
+    h.frame({ type: "modeChanged", modeId: "agent", modes: ["agent", "yolo"] });
+    const auto = () => h.doc.querySelector<HTMLButtonElement>('[data-mode="yolo"]')!;
+    h.frame({ type: "openModePopover" });
+    const old = auto();
+    expect(old.disabled).toBe(false);
+    h.start();
+    click(h.window, old);
+    h.frame({ type: "openModePopover" });
+    expect.soft(auto().disabled).toBe(true);
+    click(h.window, auto());
+    expect(h.posted.filter(m => m.type === "setMode")).toEqual([]);
+    (h.window as any).__grokConversationOpenRefused(h.posted.find(m => m.type === "newSession"));
+    expect(auto().disabled).toBe(false);
+  } finally { await h.window.happyDOM.close(); }
+});
+
+it("hides the old continuation and project prompt until New is refused", async () => {
+  const h = boot();
+  try {
+    const display = transcriptDisplay(h);
+    h.frame({ ...name("old", "/a", true), continuedIn: { id: "next", title: "Next" } });
+    h.frame({ type: "projectPrompt", sessionId: "old", cwd: "/a", label: "Alpha" });
+    const strips = ["#session-superseded-banner", ".project-prompt"];
+    for (const selector of strips) expect(display(selector)).not.toBe("none");
+    h.start();
+    for (const selector of strips) expect.soft(display(selector), selector).toBe("none");
+    (h.window as any).__grokConversationOpenRefused(h.posted.find(m => m.type === "newSession"));
+    for (const selector of strips) expect(display(selector)).not.toBe("none");
+  } finally { await h.window.happyDOM.close(); }
+});
+
 it("reveals a reused chat's replay, scroll control and Rename on the draft reply", async () => {
   const h = boot();
   try {

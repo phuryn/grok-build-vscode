@@ -83,8 +83,9 @@ function compactSubagent(agent: Subagent): ToolCallPayload {
 
 /** Whether a workflow or an observed background child is still running, by the
  * same evidence the remote replay carries across its cut. */
-export function hasLiveDelegatedWork(buffer: readonly HostMsg[]): boolean {
-  return remoteDelegatedWork(buffer, true)(Number.POSITIVE_INFINITY).before.length > 0;
+export function hasLiveDelegatedWork(buffer: readonly HostMsg[], scope: "all" | "children" = "all"): boolean {
+  return remoteDelegatedWork(buffer, true)(Number.POSITIVE_INFINITY).before
+    .some(frame => scope === "all" || frame.type === "subagentUpdate");
 }
 
 /** Fold the session's own lifecycle messages, before the remote history cut.

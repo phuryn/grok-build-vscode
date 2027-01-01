@@ -751,10 +751,12 @@ describe("VS Code conversation editor", () => {
     expect(controller.disposeSession.mock.calls).toEqual([[second]]);
   });
 
-  it("keeps an idle conversation whose workflow still runs, and reaps it once the workflow ends", () => {
+  it.each(["workflow", "reply"])("keeps an idle conversation until the background %s ends", work => {
     const { controller, first, second } = setup();
     second.provider = "claude";
-    second.buffer.push({ type: "runProgress", update: { kind: "workflow", id: "wf-1", title: "Research", done: false } } as any);
+    let pending = work === "reply";
+    Object.assign(second.client!, { hasPendingBackgroundReply: () => pending });
+    if (work === "workflow") second.buffer.push({ type: "runProgress", update: { kind: "workflow", id: "wf-1", title: "Research", done: false } } as any);
     first.lastActiveAt = second.lastActiveAt = 0;
     controller.remoteClients.isActiveValueVisible = () => false;
     controller.remoteClients.clientsForActiveValue = () => [];
@@ -762,7 +764,8 @@ describe("VS Code conversation editor", () => {
     controller.reapPool();
     expect(controller.disposeSession.mock.calls.flat()).toContain(first);
     expect(controller.disposeSession.mock.calls.flat()).not.toContain(second);
-    second.buffer.push({ type: "runProgress", update: { kind: "workflow", id: "wf-1", title: "Research", done: true } } as any);
+    pending = false;
+    if (work === "workflow") second.buffer.push({ type: "runProgress", update: { kind: "workflow", id: "wf-1", title: "Research", done: true } } as any);
     controller.reapPool();
     expect(controller.disposeSession.mock.calls.flat()).toContain(second);
   });

@@ -159,8 +159,37 @@ it.each(["grok", "claude", "muse"] as const)("holds a background %s workflow unt
   await vi.waitFor(() => expect(h.exit).toHaveBeenCalledOnce());
 });
 
+it.each(["command", "reply", "child"])("waits for a background %s even after the quiet period", async work => {
+  const h = fixture(undefined, "codex");
+  let live = true;
+  h.session.client = Object.assign(h.client, {
+    hasRunningBackgroundCommand: () => live && work === "command",
+    hasPendingBackgroundReply: () => live && work === "reply",
+  }) as unknown as Session["client"];
+  if (work === "child") h.session.buffer.push({ type: "toolCall", call: {
+    toolCallId: "child", title: "Check changes", kind: "subagent", status: "in_progress",
+    _meta: { subagentStatusAuthoritative: true },
+  } });
+  await h.update.check();
+  vi.setSystemTime(Date.now() + 31 * 60_000);
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(h.update.snapshot.state).toBe("queued");
+  expect(h.exit).not.toHaveBeenCalled();
+  live = false;
+  if (work === "child") h.session.buffer.push({ type: "toolCallUpdate", call: { toolCallId: "child", status: "completed" } });
+  await vi.advanceTimersByTimeAsync(1_000);
+  await vi.waitFor(() => expect(h.exit).toHaveBeenCalledOnce());
+});
+
+it("tracks workflows for CLI updates even when the host cannot restart itself", () => {
+  const h = fixture(null);
+  h.workflow();
+  expect(cloudLiveWorkflowRuns([h.session], h.sidebar.cloudWorkflowReceivedAt, Date.now())).toBe(1);
+});
+
 it("expires a silent run at 30 minutes, measured from its latest report", async () => {
   const h = fixture(); h.workflow(); await h.update.check();
+  h.session.client = h.client as unknown as Session["client"];
   await vi.advanceTimersByTimeAsync(60_000); h.workflow();
   await vi.advanceTimersByTimeAsync(1_799_999);
   expect(h.exit).not.toHaveBeenCalled();

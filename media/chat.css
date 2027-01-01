@@ -2005,7 +2005,7 @@ body.thinking-hidden .msg.thinking.find-reveal { display: block; }
    while a successful New reveals anything replayed before its draft bound. */
 .new-chat-opening #messages > #welcome { display: flex; }
 .new-chat-opening #messages > :not(#welcome),
-.new-chat-opening .composer :is(.workflow-pin, #session-goal, #attachments, #chips),
+.new-chat-opening .composer :is(.workflow-pin, #session-goal, #attachments, #chips, #session-superseded-banner, .project-prompt),
 .new-chat-opening #donut { display: none; }
 .welcome:has(.chat-setup-purpose[hidden]) > :is(.welcome-mark, h2) { display: none; }
 @media (max-width: 600px) {
