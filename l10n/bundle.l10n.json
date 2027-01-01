@@ -1421,6 +1421,7 @@
   "{0} Sign-in happens on the desk.": "{0} Sign-in happens on the desk.",
   "{0} The update restarts AFK Pilot on your server.": "{0} The update restarts AFK Pilot on your server.",
   "{0} Update now restarts the cloud host.": "{0} Update now restarts the cloud host.",
+  "{0} Waiting for 90 seconds of quiet after the last agent activity.": "{0} Waiting for 90 seconds of quiet after the last agent activity.",
   "{0} acts directly, asking approval only for changes it judges sensitive": "{0} acts directly, asking approval only for changes it judges sensitive",
   "{0} already has a value in {1}. Saving will replace it.": "{0} already has a value in {1}. Saving will replace it.",
   "{0} and select {1}.": "{0} and select {1}.",

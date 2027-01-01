@@ -1421,6 +1421,7 @@
   "{0} Sign-in happens on the desk.": "{0} 在电脑上登录。",
   "{0} The update restarts AFK Pilot on your server.": "{0} 更新会重启服务器上的 AFK Pilot。",
   "{0} Update now restarts the cloud host.": "{0} 点击“立即更新”会重启云主机。",
+  "{0} Waiting for 90 seconds of quiet after the last agent activity.": "{0} 正在等待智能体最后一次活动后连续 90 秒无活动。",
   "{0} acts directly, asking approval only for changes it judges sensitive": "{0} 直接操作，仅对它认为敏感的更改请求批准",
   "{0} already has a value in {1}. Saving will replace it.": "{0} 在 {1} 中已有值。保存将替换该值。",
   "{0} and select {1}.": "{0}，然后选择 {1}。",

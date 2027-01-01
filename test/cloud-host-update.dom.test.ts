@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CloudHostUpdate } from "../src/cloud-host-update";
+import { CloudHostUpdate, cloudHostBusyReason } from "../src/cloud-host-update";
 import { bootWebview, click, dispatch, openAppSettings, type Harness } from "./webview-harness";
 
 const opened: Harness[] = [];
@@ -18,6 +18,27 @@ function request(h: Harness) {
 }
 
 describe("cloud update capability and outcome", () => {
+  it("keeps background refusals out of the transcript while the server restart banner explains them", () => {
+    const h = boot(); link(h, true);
+    const refusal = "AFK Pilot is updating on your server. Please wait for it to reconnect.";
+    dispatch(h.window, { ...available, server: true, state: "updating" });
+    for (let n = 0; n < 5; n++) dispatch(h.window, { type: "error", text: refusal });
+    expect(banner(h)?.textContent).toContain("Updating AFK Pilot on your server");
+    expect(h.doc.body.textContent).not.toContain(refusal);
+    dispatch(h.window, { type: "error", text: "A different error" });
+    expect(h.doc.body.textContent).toContain("A different error");
+    dispatch(h.window, { ...available, server: true });
+    dispatch(h.window, { type: "error", text: refusal });
+    expect(h.doc.body.textContent).toContain(refusal);
+  });
+
+  it("explains the server quiet period once when the last command finishes", () => {
+    const h = boot();
+    const busyReason = cloudHostBusyReason([], { server: true, lastAgentActivity: 0, now: 1 });
+    dispatch(h.window, { ...available, server: true, state: "queued", busyReason });
+    expect(banner(h)?.textContent).toBe("Update to 4.13.1 requested. Waiting for 90 seconds of quiet after the last agent activity.");
+  });
+
   it("clears the restart deadline if a server could not hand off to its launcher", () => {
     const h = boot(); link(h, true);
     const server = { ...available, server: true, busyReason: null };

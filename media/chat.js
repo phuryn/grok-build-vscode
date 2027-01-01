@@ -6125,6 +6125,9 @@
     if (update.busyReason) {
       const reason = update.busyReason === "A helper request is waiting for your answer."
         ? l10n("A helper request is waiting for your answer.") : update.busyReason;
+      if (update.server && reason === "Waiting for 90 seconds of quiet after the last agent activity.") {
+        return l10n("{0} Waiting for 90 seconds of quiet after the last agent activity.", status);
+      }
       if (update.server) return l10n("{0} {1} AFK Pilot will wait until all work finishes and agents have been quiet for 90 seconds before restarting.", status, reason);
       return l10n("{0} {1} Updating now will restart the host and interrupt any ongoing work.", status, reason);
     }
@@ -26470,6 +26473,7 @@ ${fullText}`
     restoreRemoteSendText(text, undefined, [], !rememberedRemoteSession);
   }
 
+  const serverUpdateRefusal = "AFK Pilot is updating on your server. Please wait for it to reconnect.";
   function recoverRemoteSendError(msg) {
     const pending = findRemoteSend(msg.submissionId);
     if (pending) {
@@ -26482,7 +26486,7 @@ ${fullText}`
     const kind = /: (send|queueSend|steerSend) failed — /.exec(msg.text)?.[1];
     const unavailable = msg.code === "interrupted-send" ||
       msg.text === "The cloud host is updating. Please wait for it to reconnect." ||
-      msg.text === "AFK Pilot is updating on your server. Please wait for it to reconnect." ||
+      msg.text === serverUpdateRefusal ||
       msg.text === "That project folder is no longer open on the desktop. Select another project to continue.";
     for (const waiting of remoteSendWaits()) {
       if (unavailable || kind === waiting.kind || (msg.code === SESSION_SUPERSEDED_CODE &&
@@ -31383,6 +31387,10 @@ ${fullText}`
           else state.rejectedSubmissionText = [state.rejectedSubmissionText, text].filter(Boolean).join("\n\n");
           renderQueuedBlocks();
         }
+        // The retiring host refuses every background request too. Recover
+        // pending sends above, then let the restart banner speak once.
+        if (msg.text === serverUpdateRefusal && state.cloudHostUpdate?.server &&
+            state.cloudHostUpdate.state === "updating") break;
         if (msg.restoreFallback) addError(l10n("Couldn't reopen your last conversation. Showing the current one."), msg.code);
         else addError(msg.text, msg.code);
         break;
