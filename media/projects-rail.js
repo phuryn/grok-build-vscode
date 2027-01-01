@@ -1014,7 +1014,8 @@
         list.appendChild(renderSession(s, { cwd: helpers.railProjectCwd(s), available: true }, { recent: true }));
       }
       root.appendChild(list);
-      if (!shown && q && !groups.recent.length) {
+      if (!shown && !groups.recent.length && state.historyPending) root.appendChild(note(l10n("Loading…")));
+      else if (!shown && q && !groups.recent.length) {
         const empty = document.createElement("div");
         empty.className = "rail-note";
         empty.textContent = l10n("No matches.");
@@ -1766,7 +1767,7 @@
     }
     const entries = uniqueSessionRows(rows.entries);
     if (!entries.length) {
-      body.appendChild(note(l10n("No sessions yet")));
+      body.appendChild(note(state.historyPending ? l10n("Loading…") : l10n("No sessions yet")));
       return body;
     }
     appendSessionSlice(body, entries, cwdKey(repo.cwd), (s) => renderSession(s, repo, {}));
@@ -2089,6 +2090,7 @@
         noteSessionOpening(msg);
         break;
       case "recentSessions":
+        state.historyPending = !!msg.historyPending;
         state.recentSessions = uniqueSessionRows(msg.entries);
         settlePendingRename(state.recentSessions);
         state.dots = Object.assign({}, state.dots, msg.dots || {});
@@ -2216,6 +2218,7 @@
         break;
       }
       case "sessions": {
+        state.historyPending = !!msg.historyPending;
         // Local `sessions` is the SELECTED project's list — it used to be the
         // workspace root unconditionally, which is why this frame and
         // `repos.selectedCwd` can be trusted to name the same repo (see

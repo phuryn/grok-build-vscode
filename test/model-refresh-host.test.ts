@@ -113,6 +113,7 @@ function makeHost(connected: AcpProvider[], cache: Record<string, any> = {}, hos
   };
   const s = new GrokSidebar(context as any, host as any) as any;
   hosts.push(s);
+  if (!vi.isFakeTimers()) s.firstChatUntil = 0;
   s.locateProvider = vi.fn(() => process.execPath);
   s.deepseekCredential = vi.fn(async () => ({ key: "k" }));
   s.agyGoogleAuthenticated = { cli: true };
@@ -423,6 +424,65 @@ describe("Refresh in Settings > Providers", () => {
 });
 
 describe("the timer", () => {
+  it("drains the actual catalog starts one at a time without a chat, independently in another window", async () => {
+    vi.useFakeTimers();
+    const { s } = makeHost(["agy", "muse"]);
+    const other = makeHost(["muse"]).s;
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    const work: string[] = [];
+    for (const host of [s, other]) {
+      const read = host.rereadProviderModels.bind(host);
+      host.rereadProviderModels = async (id: AcpProvider) => {
+        if (!host.hasProviderConsent(id)) return;
+        work.push((host === other ? "other " : "") + id);
+        if (host === s && work.length === 1) await pending;
+        await read(id);
+      };
+      host.startModelRefresh();
+    }
+    await vi.advanceTimersByTimeAsync(500);
+    expect(work).toEqual([]);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(work).toEqual(["muse", "other muse"]);
+    expect(agent.calls).toEqual(["muse start", "muse dispose"]);
+    finish();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(work).toEqual(["muse", "other muse", "agy"]);
+    expect(agent.calls).toContain("agy start");
+  });
+
+  it("the picker fills only missing lists immediately, preserving the cached models", async () => {
+    vi.useFakeTimers();
+    const { s, models } = makeHost(["claude", "muse"], { claude: fresh() });
+    s.startModelRefresh();
+    await s.onMessage({ type: "refreshProviders", credentials: false, missingModels: true }, "local");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(models("claude")).toEqual([OLD]);
+    expect(models("muse")[0].modelId).toBe("wonder");
+    expect(agent.calls).toEqual(["muse start", "muse dispose"]);
+  });
+
+  it("a phone opening its own chat holds catalog reads, while Settings can read versions", async () => {
+    vi.useFakeTimers();
+    const { s } = makeHost(["muse"]);
+    s.refreshGithubState = vi.fn();
+    s.remoteClients.ready("phone");
+    const chat = { priming: true };
+    s.remoteClients.setActive("phone", chat);
+    s.locateProvider.mockClear();
+    s.startModelRefresh();
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(s.locateProvider).not.toHaveBeenCalled();
+    expect(agent.calls).toEqual([]);
+    await s.onMessage({ type: "refreshProviders", credentials: false }, "local");
+    expect(cli.run).toHaveBeenCalled();
+    expect(agent.calls).toEqual([]);
+    chat.priming = false;
+    await vi.advanceTimersByTimeAsync(200);
+    expect(agent.calls).toContain("muse start");
+  });
+
   it("starts with the panel, waits, then looks every hour until the window closes", async () => {
     vi.useFakeTimers();
     const { s } = makeHost([]);
@@ -466,5 +526,40 @@ describe("the timer", () => {
     s.remoteClients.ready("phone");
     s.handleRemoteClientReady("phone");
     expect(s.modelRefreshTimer).toBeDefined();
+  });
+});
+
+describe("the background queue never stops behind one job", () => {
+  const settle = async (ms: number) => { await vi.advanceTimersByTimeAsync(ms); };
+
+  it("runs queued work after 30 seconds while a start waits for a person", async () => {
+    vi.useFakeTimers();
+    try {
+      const { s } = makeHost([]);
+      s.firstChatUntil = 0;
+      s.focused.priming = true;
+      const ran: string[] = [];
+      void s.afterForegroundChat(async () => { ran.push("first"); });
+      void s.afterForegroundChat(async () => { ran.push("second"); });
+      await settle(29_000);
+      expect(ran).toEqual([]);
+      await settle(1_200);
+      expect(ran).toEqual(["first", "second"]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("starts the next job after 30 seconds when one never finishes", async () => {
+    vi.useFakeTimers();
+    try {
+      const { s } = makeHost([]);
+      s.firstChatUntil = 0;
+      const ran: string[] = [];
+      void s.afterForegroundChat(() => new Promise(() => { ran.push("hung"); }));
+      void s.afterForegroundChat(async () => { ran.push("next"); });
+      await settle(29_000);
+      expect(ran).toEqual(["hung"]);
+      await settle(1_200);
+      expect(ran).toEqual(["hung", "next"]);
+    } finally { vi.useRealTimers(); }
   });
 });

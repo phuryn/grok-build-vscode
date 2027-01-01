@@ -1224,7 +1224,7 @@ export type HostMsg =
   // Use nextOffset with providerCursor as returned. Grok-only offsets count
   // disk slots, including hidden rows. Total counts confirmed visible rows
   // and can grow as pages load.
-  | { type: "sessions"; entries: SessionListEntry[]; activeId?: string | null; dots: Record<string, Dot>; offset: number; total: number; hasMore: boolean; nextOffset: number; providerCursor?: { grokOffset: number; codexHighWater?: { updatedAt: number; id: string } }; query: string }
+  | { type: "sessions"; historyPending?: true; entries: SessionListEntry[]; activeId?: string | null; dots: Record<string, Dot>; offset: number; total: number; hasMore: boolean; nextOffset: number; providerCursor?: { grokOffset: number; codexHighWater?: { updatedAt: number; id: string } }; query: string }
   /** A known conversation was removed. Drop it from every catalog view without
    *  changing the client's active conversation or requesting a fresh list. */
   | { type: "sessionRemoved"; id: string; cwd: string }
@@ -1263,7 +1263,7 @@ export type HostMsg =
    *  (buildRecentSessions). Its arrival is what tells a renderer to show this
    *  list as Recent instead of composing one from the project previews; an
    *  older host never sends it. */
-  | { type: "recentSessions"; entries: SessionListEntry[]; dots: Record<string, Dot> }
+  | { type: "recentSessions"; historyPending?: true; entries: SessionListEntry[]; dots: Record<string, Dot> }
   | { type: "recentSessionSearch"; requestId: number; entries: SessionListEntry[]; dots: Record<string, Dot>; done: boolean }
   // `canAddProject` is how the VS Code projects rail learns it may offer "Add
   // project": that view is resolved on its own and gets no `initialState`, so it
@@ -1642,7 +1642,9 @@ export type WebviewMsg =
    *  CLI locators and re-probes the credentials of accounts already connected,
    *  so Settings → Providers can be made to tell the truth on demand.
    *
-   *  `credentials: false` asks for the LOCAL half only: re-run the locators and
+   *  The picker sets `missingModels` to request only uncached catalogs for
+   *  usable agents. It sends `credentials: false` for older hosts.
+   *  Otherwise `credentials: false` asks for the LOCAL half only: re-run the locators and
    *  re-read `--version`, and contact nobody. Proving an account means starting
    *  the agent's ACP adapter and creating a session against its vendor, which
    *  is real network traffic to an account the person may never have connected
@@ -1650,7 +1652,7 @@ export type WebviewMsg =
    *
    *  Absent means false. Refresh never grants connection consent; only Connect
    *  may do that. Even an explicit credential refresh skips disconnected agents. */
-  | { type: "refreshProviders"; credentials?: boolean }
+  | { type: "refreshProviders"; credentials?: boolean; missingModels?: true }
   | { type: "retryProviderSession"; provider?: AcpProvider }
   | { type: "listSessions"; offset?: number; limit?: number; providerCursor?: { grokOffset: number; codexHighWater?: { updatedAt: number; id: string } }; query?: string }
   // Preview rows for a repo the client is NOT currently in — the projects rail

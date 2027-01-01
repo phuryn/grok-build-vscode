@@ -5891,6 +5891,9 @@
     // under the gear because only their own openers dismissed the others.
     closePopovers();
     state.gearSurface = surface;
+    if (surface === "composer" && state.availableModels.some(m => m.defaultImplied)) {
+      vscode.postMessage({ type: "refreshProviders", credentials: false, missingModels: true });
+    }
     pickerPage = page;
     renderGearMain();
     gearPopover.hidden = false;
@@ -7588,7 +7591,7 @@
     if (state.sessions.length === 0 && !state.sessionHasMore) {
       const empty = document.createElement("div");
       empty.className = "history-empty";
-      empty.textContent = state.sessionLoading ? l10n("Loading…") : state.sessionSearch.trim() ? l10n("No matches.") : l10n("No sessions yet.");
+      empty.textContent = state.sessionLoading || state.historyPending ? l10n("Loading…") : state.sessionSearch.trim() ? l10n("No matches.") : l10n("No sessions yet.");
       list.appendChild(empty);
     } else if (state.sessions.length > 0) {
       for (const s of state.sessions) list.appendChild(renderSessionRow(s));
@@ -10643,7 +10646,8 @@
         list.appendChild(renderRailSessionRow(s, { cwd: recentProjectCwd(s), available: true }, { recent: true }));
       }
       root.appendChild(list);
-      if (!shownAnything && q && !groups.recent.length) {
+      if (!shownAnything && !groups.recent.length && state.historyPending) root.appendChild(railNote(l10n("Loading…")));
+      else if (!shownAnything && q && !groups.recent.length) {
         root.appendChild(railNote(l10n("No matches.")));
       }
     } else {
@@ -12547,7 +12551,7 @@
     }
 
     if (!entries.length) {
-      body.appendChild(railNote(l10n("No sessions yet")));
+      body.appendChild(railNote(state.historyPending ? l10n("Loading…") : l10n("No sessions yet")));
       return body;
     }
 
@@ -31391,6 +31395,7 @@ ${fullText}`
         break;
       }
       case "sessions": {
+        state.historyPending = !!msg.historyPending;
         const entries = uniqueSessionRows(msg.entries);
         // Empty startup snapshot: use the same height as the incoming model
         // row. A restore strips the interim activeId and keeps its own layout.
@@ -31534,6 +31539,7 @@ ${fullText}`
         break;
       }
       case "recentSessions":
+        state.historyPending = !!msg.historyPending;
         state.recentSessions = uniqueSessionRows(Array.isArray(msg.entries) ? msg.entries : []);
         settlePendingRename(state.recentSessions);
         state.dots = Object.assign({}, state.dots, msg.dots || {});

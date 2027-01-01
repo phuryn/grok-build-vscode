@@ -970,6 +970,8 @@ const CANCEL_SETTLE_GRACE_MS = 10_000;
 
 // Records the extension version at the last silent CLI-update check. A fresh
 // install establishes the baseline; a later extension upgrade updates once.
+/** The longest a background job waits for a chat, or keeps the next job waiting. */
+const BACKGROUND_SLOT_MS = 30_000;
 const CLI_UPDATE_VERSION_KEY = "grok.cliUpdateExtVersion";
 
 // grok's non-plan ("act") mode id on the wire. The CLI reports this via
@@ -1221,6 +1223,8 @@ export class GrokSidebar {
   private adapterHistoryStamps?: Map<AcpProvider, { at: number; refused?: boolean }>;
   /** The listing running for a provider, which every caller shares. Never rejects. */
   private adapterHistoryRuns?: Map<AcpProvider, Promise<void>>;
+  private firstChatUntil = Date.now() + 3_000;
+  private background?: AsyncSerialQueue;
   private historyWaits?: Map<AcpProvider, { release(): void; started: number }>;
   private codexInstallAbort?: AbortController;
   private agyInstallAbort?: AbortController;
@@ -1434,6 +1438,7 @@ export class GrokSidebar {
   /** The Codex this run installed. A stale `codexCliPath` must not hide it. */
   private codexInstalled?: string;
   private cliLookups?: Map<AcpProvider, { at: number; configured: string; path?: string }>;
+  private codexUpgradeQueued = false;
   private codexManagedUpgrade?: Promise<string | undefined>;
   private codexManagedLatest?: CodexManagedRelease;
   private museCliPath?: string;
@@ -1447,7 +1452,6 @@ export class GrokSidebar {
   private agyCliLookup?: { at: number; path: string | undefined };
   private agyCliInstall?: Promise<string>;
   private agyCliInstallError?: string;
-  private agyCliUpdate?: Promise<void>;
   private agyCliVersion?: { binary: string; version: string };
   private readonly agyGoogleAuthenticated: Partial<Record<AgyProfile, boolean>> = {};
   private agyMeter?: { binary: string; signal: AbortSignal; meter: AgyUsageMeter };
@@ -1785,7 +1789,7 @@ export class GrokSidebar {
         changed: () => this.postSkillPacks(),
         log: line => this.host.appendLine(line),
       });
-      void this.skillPacks.refresh();
+      void this.afterForegroundChat(async () => this.skillPacks?.refresh());
     }
     if (context.globalStorageUri?.fsPath) {
       this.helperCards = new HelperCardHistory(path.join(context.globalStorageUri.fsPath, "helper-cards"),
@@ -2369,7 +2373,7 @@ export class GrokSidebar {
   }
 
   private async prepareAgyCli(binary: string, signal?: AbortSignal): Promise<void> {
-    this.agyCliUpdate ??= updateAgyCliOnUpgrade(
+    await updateAgyCliOnUpgrade(
       // agy's own marker only. Grok's is written by its own updater, so
       // reading it here would skip agy's update whenever Grok's ran first.
       // The first run records a baseline; agy also updates itself.
@@ -2378,14 +2382,12 @@ export class GrokSidebar {
       (line) => this.host.appendLine(line),
       signal ? { signal } : undefined,
     ).finally(() => { this.agyCliLookup = undefined; });
-    await this.agyCliUpdate;
   }
 
   private async refreshAgyCliVersion(): Promise<void> {
     if (this.agyCliInstall || !this.hasProviderConsent("agy")) return;
     const binary = this.installedAgyCli();
     if (!binary) return;
-    await this.prepareAgyCli(binary);
     try { this.noteAgyVersion(await readAgyCliVersion(binary), binary); }
     catch (error) { this.host.appendLine(`[agy] Version check failed: ${errorDetail(error)}`); }
   }
@@ -2415,9 +2417,18 @@ export class GrokSidebar {
   }
 
   private prepareManagedCodex(binary: string): void {
-    if (this.codexManagedUpgrade || this.codexInstallAbort || this.providerCliUpdate
+    if (this.codexUpgradeQueued || this.codexManagedUpgrade || this.codexInstallAbort || this.providerCliUpdate
         || !this.isManagedCodexBinary("codex", binary) || !this.hasProviderConsent("codex")) return;
     const signal = this.providerRunSignal("codex");
+    this.codexUpgradeQueued = true;
+    void this.afterForegroundChat(async () => {
+      this.codexUpgradeQueued = false;
+      if (signal.aborted || this.providerCliUpdate || this.codexInstallAbort) return;
+      await this.upgradeManagedCodex(binary, signal);
+    }).catch((error) => this.host.appendLine(`[codex] Could not refresh managed CLI state: ${errorDetail(error)}`));
+  }
+
+  private async upgradeManagedCodex(binary: string, signal: AbortSignal): Promise<void> {
     // The selected binary starts now. The next lookup sees the new path after
     // the verified package is published, while running chats keep their binary.
     this.codexManagedUpgrade = updateManagedCodexOnUpgrade({
@@ -2428,7 +2439,7 @@ export class GrokSidebar {
       onRelease: (release) => this.rememberManagedCodexRelease(release),
       log: (line) => this.host.appendLine(line),
     });
-    void this.codexManagedUpgrade.then(async (updated) => {
+    return this.codexManagedUpgrade.then(async (updated) => {
       if (updated) this.forgetCli("codex");
       if (signal.aborted) return;
       if (updated && !this.providerCliUpdate) {
@@ -2436,7 +2447,7 @@ export class GrokSidebar {
         await this.refreshModelsIfCliChanged("codex", this.providerCliVersions.codex ?? "");
       }
       this.postProviderState();
-    }).catch((error) => this.host.appendLine(`[codex] Could not refresh managed CLI state: ${errorDetail(error)}`));
+    });
   }
 
   private forgetCli(provider: AcpProvider): void {
@@ -2804,9 +2815,9 @@ export class GrokSidebar {
    *  already fills the picker and every real session refreshes it; probing
    *  anyway starts a second dsh beside the conversation's own, and two ~18 s
    *  boots beside the other agents' starts measured 64 s on a desk (2026-11-03). */
-  private warmDeepSeekCatalogOnBoot(): void {
+  private async warmDeepSeekCatalogOnBoot(): Promise<void> {
     if (this.state.get<ProviderModelCache>(PROVIDER_MODEL_CACHE_KEY, {}).deepseek?.models?.length) return;
-    void this.warmConnectedDeepSeekModels();
+    await this.warmConnectedDeepSeekModels();
   }
 
   /** session/new discovers models without sending a prompt or proving the key. */
@@ -3045,8 +3056,6 @@ export class GrokSidebar {
   private async readAgyModels(): Promise<void> {
     const signal = this.providerRunSignal("agy");
     if (signal.aborted || this.agyCliInstall) return;
-    await this.agyCliUpdate;
-    if (signal.aborted) return;
     const cliPath = this.installedAgyCli();
     if (!cliPath) return;
     const method = this.agyMethod();
@@ -3121,12 +3130,13 @@ export class GrokSidebar {
       const attempts = modelRefreshAttempts(this.state.get(MODEL_REFRESH_ATTEMPTS_KEY, {}));
       if (!modelListIsStale(seenAt, attempts[provider], now)) continue;
       await this.state.update(MODEL_REFRESH_ATTEMPTS_KEY, { ...attempts, [provider]: now });
-      await this.rereadProviderModels(provider);
+      await this.afterForegroundChat(() => this.rereadProviderModels(provider));
     }
   }
 
   private startModelRefresh(): void {
     if (this.modelRefreshTimer) return;
+    if (this.firstChatUntil !== 0) this.firstChatUntil = Date.now() + 3_000;
     const schedule = (delay: number): void => {
       const timer = setTimeout(() => {
         const stopped = () => this.modelRefreshTimer !== timer;
@@ -3141,8 +3151,24 @@ export class GrokSidebar {
     schedule(MODEL_REFRESH_FIRST_DELAY_MS);
     // Defaults need this process's catalog even if the saved model list is
     // fresh. Reuse the connected providers' existing background catalog reads.
-    void this.rereadProviderModels("muse");
-    void this.rereadProviderModels("agy");
+    for (const provider of INTERNAL_PROVIDERS) {
+      if (!this.hasProviderConsent(provider)) continue;
+      const signal = this.providerRunSignal(provider);
+      void this.afterForegroundChat(async () => {
+        const binary = !signal.aborted && this.locateProvider(provider, true);
+        if (!binary) return;
+        if (provider === "deepseek") return this.warmDeepSeekCatalogOnBoot();
+        if (provider === "grok" && process.platform !== "win32" && this.providerCliUpdate?.provider !== provider) {
+          if (!this.providerCliVersions.grok) await this.probeProviderVersion(provider);
+          if (!signal.aborted) await this.maybeUpdateCliOnUpgrade(binary);
+        }
+        if (provider === "agy") await this.prepareAgyCli(binary, signal);
+        if (provider === "muse" || provider === "agy") await this.rereadProviderModels(provider);
+        if (signal.aborted) return;
+        const version = (provider === "grok" && this.providerCliVersions.grok) || await this.probeProviderVersion(provider);
+        if (!signal.aborted) await this.refreshModelsIfCliChanged(provider, version);
+      }).catch(error => this.host.appendLine(`[models] refresh failed: ${errorDetail(error)}`));
+    }
   }
 
   /**
@@ -3167,8 +3193,6 @@ export class GrokSidebar {
   ): Promise<void> {
     if (provider !== "vibe" && !this.hasProviderConsent(provider)) return;
     if (provider === "agy" && !isCloudEnvironment() && (opts.remote || clientId)) return;
-    if (provider === "agy") await this.prepareAgyCli(cliPath);
-    if (provider !== "vibe" && !this.hasProviderConsent(provider)) return;
     const displayName = providerDisplayName(provider);
     const isCloud = isCloudEnvironment();
     // The entry is created before the runner so `send` reads the CURRENT
@@ -3796,7 +3820,6 @@ export class GrokSidebar {
       this.postProviderSetup({ type: "agyInstallProgress", provider: "agy", phase, ...(reason ? { reason } : {}) }, requester);
     const task = installAgyCli({
       signal: controller.signal,
-      beforeVersion: (binary) => this.prepareAgyCli(binary, controller.signal),
       log: (line) => this.host.appendLine(`[agy installer] ${line}`),
     }).then(({ binary, version }) => {
       this.agyCliLookup = { at: Date.now(), path: binary };
@@ -3914,6 +3937,11 @@ export class GrokSidebar {
     const installed = managedVibeVersion(storageRoot, binary);
     if (!installed || !this.context.extensionVersion) return;
     this.vibeUpgradeChecked = true;
+    await this.afterForegroundChat(() => this.upgradeManagedVibe(binary, storageRoot, installed));
+  }
+
+  private async upgradeManagedVibe(binary: string, storageRoot: string, installed: string): Promise<void> {
+    if (!this.hasProviderConsent("vibe")) return;
     if (!await this.claimVibeUpgrade()) return;
     const signal = AbortSignal.any([this.providerRunSignal("vibe"), AbortSignal.timeout(CODEX_MANAGED_UPGRADE_TIMEOUT_MS)]);
     try {
@@ -13246,7 +13274,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.requestRecentHistory(authorized, providers, resolveGrokHome(process.env), Date.now());
       return;
     }
-    const message: HostMsg = { type: "recentSessions", ...this.buildRecentSessions(authorized) };
+    const message: HostMsg = { type: "recentSessions", ...this.buildRecentSessions(authorized), ...this.historyLoading() };
     if (hasLocalRail) this.postLocal(message);
     for (const id of this.remoteClients.clients()) this.sendRemoteClient(id, message);
   }
@@ -13681,7 +13709,6 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       if (choice !== "Sign Out") return;
     }
     if (cli) {
-      await this.prepareAgyCli(cli);
       const profiles: AgyProfile[] = legacy ? ["cli", "server"] : ["cli"];
       for (const profile of profiles) {
         const client = this.agySignInClient(cli, new AbortController().signal, profile);
@@ -14318,7 +14345,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    *
    * Keyed on the OBSERVED version rather than on an update we performed, so a
    * CLI that updated itself, or one an agent or `npm` moved underneath us,
-   * counts the same. That matters here: the CLIs all self-update.
+   * counts the same.
    *
    * ONE attempt per observed version, whatever the outcome — the stamp is
    * written BEFORE the probe. A CLI that cannot answer must not re-probe on
@@ -14446,11 +14473,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     return this.museVersionProbe;
   }
 
-  /** Once per extension upgrade, from session start, with a fresh install only
-   * establishing the baseline. Bounded at 20s and attempted ONCE per extension
-   * version whether or not it succeeds — it blocks the composer, and a network
-   * that cannot reach x.ai would otherwise re-charge that wait on every
-   * window. */
+  /** Windows locks grok.exe. Only there does the first Grok launch await
+   * the update. Linux and macOS select versioned files through a symlink. */
   private async maybeUpdateCliOnUpgrade(cliPath: string, session?: Session): Promise<void> {
     if (!this.hasProviderConsent("grok")) return;
     if (this.cliUpdateChecked) return;
@@ -14459,7 +14483,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const lastSeen = this.state.get<string>(CLI_UPDATE_VERSION_KEY);
     try {
       if (!extensionWasUpgraded(lastSeen, current)) return;
-      const policy = grokUpdatePolicy(await this.readGrokVersion(cliPath), process.platform);
+      const banner = session ? await this.readGrokVersion(cliPath) : this.providerCliVersions.grok ?? "";
+      const policy = grokUpdatePolicy(banner, process.platform);
       if (!policy.allow) {
         this.host.appendLine(
           `Extension upgraded ${lastSeen} → ${current}; skipping silent CLI update (${policy.note}).`,
@@ -14473,39 +14498,20 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       if (session) {
         this.setStartupStage(session, "updating", policy.target);
         this.emit(session, { type: "cliUpdating" });
-      } else this.post({ type: "cliUpdating" });
+      }
       try {
-        // 20s, not the 180s the manual update gets. This one is awaited BEFORE
-        // the CLI spawns, with the composer already locked, so every second of
-        // it is a second the user cannot type — and it is optional work: the
-        // installed binary is fine. A no-op `grok update` is ~0.8s where x.ai
-        // is reachable and 68s where it is not (measured by funkpopo behind a
-        // blocked x.ai, PR #129), so a short budget separates the two without
-        // needing to detect which network we are on.
         const { stdout, stderr } = await this.execProviderCli("grok", cliPath, args, { timeout: 20_000 });
         this.forgetCli("grok");
+        this.grokVersionProbe = undefined;
+        delete this.providerCliVersions.grok;
         if (stdout?.trim()) this.host.appendLine(stdout.trim());
         if (stderr?.trim()) this.host.appendLine(stderr.trim());
       } catch (e) {
         this.host.appendLine(`grok update failed (continuing with current binary): ${(e as Error).message}`);
       }
     } finally {
-      // ONE attempt per extension version, whatever the outcome.
-      //
-      // This used to leave the marker unwritten on failure so the next window
-      // would retry, reasoning that the likely cause was transient — on Windows
-      // another grok.exe holding the binary's lock, which a worktree create
-      // leaves for a moment. That is true of a lock, which fails instantly and
-      // costs nothing to retry. It is false of an unreachable x.ai: that
-      // failure is persistent, and retrying it charged the full timeout to
-      // session startup on EVERY new window, indefinitely. A user behind a
-      // blocked x.ai paid it forever (funkpopo, PR #129).
-      //
-      // So a failed attempt now counts as the attempt. The cost of being wrong
-      // is small and self-correcting: the update is optional, the version floor
-      // and Plan-mode checks still run against whatever is installed, and the
-      // CLI's own autoUpdate catches it up. The next extension version tries
-      // again.
+      // Count failures too. An unreachable update server would otherwise
+      // cost the full timeout in every new window (PR #129).
       void this.state.update(CLI_UPDATE_VERSION_KEY, current);
     }
   }
@@ -14522,12 +14528,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
    */
   private async planModeCompatibility(
     cliPath: string,
-    opts: { notify?: boolean } = {},
+    opts: { notify?: boolean; verifiedBanner?: string } = {},
   ): Promise<CliCompatibilityResult> {
     const notify = opts.notify !== false;
     const cache = this.state.get<CliVersionCache>(CLI_VERSION_CACHE_KEY, {});
     const { decision, nextCache, usedCache, versionOutput } = await resolvePlanModeAvailability({
-      readOnce: () => this.readGrokVersion(cliPath),
+      readOnce: async () => opts.verifiedBanner ?? this.readGrokVersion(cliPath),
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       identity: readCliBinaryIdentity(cliPath),
       cache,
@@ -14609,14 +14615,15 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   }
 
   /** Pin the bounded Windows stdio-hang range before spawning ACP. */
-  private async maybePinBrokenCli(cliPath: string): Promise<void> {
+  private async maybePinBrokenCli(cliPath: string): Promise<string | undefined> {
     if (!this.hasProviderConsent("grok")) return;
-    if (this.brokenCliPinned) return;
+    if (process.platform !== "win32" || this.brokenCliPinned) return;
     const versionOutput = await this.readGrokVersion(cliPath);
     if (!versionOutput) return;
     if (!isStdioBrokenGrokVersion(versionOutput, process.platform)) {
+      if (!parseGrokVersion(versionOutput)) return;
       this.brokenCliPinned = true;
-      return;
+      return versionOutput;
     }
     const detected = parseGrokVersion(versionOutput)?.join(".") ?? versionOutput;
     if (await this.downgradeBrokenCli(cliPath, detected, "proactive")) {
@@ -14877,8 +14884,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       ? this.managedCodexRelease()?.version ?? CODEX_MANAGED_VERSION
       : CLAUDE_PINNED_CLI_VERSION;
     if (!versionIsOlder(installed, target)) return;
+    // One after the other: an update is skipped while another one runs.
     this.cloudCliAutoUpdates = (this.cloudCliAutoUpdates ?? Promise.resolve())
-      .then(() => this.runCloudCliAutoUpdate(provider, installed, target))
+      .then(() => this.afterForegroundChat(() => this.runCloudCliAutoUpdate(provider, installed, target)))
       .catch((error) => this.host.appendLine(`[${provider}] automatic update failed: ${errorDetail(error)}`));
   }
 
@@ -14969,6 +14977,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       await Promise.all(affected().map((s) => this.waitForSessionStart(s)));
       await (provider === "codex" ? this.codexVersionProbe : this.claudeVersionProbe);
       await Promise.all(this.providerModelProbes?.get(provider) ?? []);
+      // A queued listing cannot run behind the update that is draining it.
+      this.historyWaits?.get(provider)?.release();
       await this.adapterHistoryRuns?.get(provider);
       // The history listener is a LONG-LIVED process now, one per provider
       // rather than one per listing, so it outlives the drain above and holds
@@ -15264,6 +15274,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     tails.set(session, tail);
     return run.finally(() => {
       if (tails.get(session) === tail) tails.delete(session);
+      this.firstChatUntil = 0;
     });
   }
 
@@ -15723,7 +15734,6 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         return undefined;
       }
     }
-    if (agyMethod && cliPath) await this.prepareAgyCli(cliPath);
     if (gen !== session.gen) return undefined;
     if (!cliPath) {
       if (gen !== session.gen) return undefined;
@@ -15761,9 +15771,6 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       return undefined;
     }
 
-    // Keep the established once-per-extension-upgrade update trigger, then read
-    // the resulting version solely to decide whether Plan is safe to expose
-    // and which initialize handshake to advertise.
     // Everything before the version probe that is not the dispose itself. Cheap
     // in principle — mode/flag resets — which is exactly why it needs measuring
     // rather than assuming: an open that is slow here would otherwise land in
@@ -15774,12 +15781,14 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     let grokHandshakeVersion: string | undefined;
     let grokVersionVerified = false;
     if (session.provider === "grok") {
-      await this.maybeUpdateCliOnUpgrade(cliPath, session);
-      if (gen !== session.gen) return undefined;
+      if (process.platform === "win32") {
+        await this.maybeUpdateCliOnUpgrade(cliPath, session);
+        if (gen !== session.gen) return undefined;
+      }
       this.setStartupStage(session, "starting");
-      await this.maybePinBrokenCli(cliPath);
+      const verifiedBanner = await this.maybePinBrokenCli(cliPath);
       if (gen !== session.gen) return undefined;
-      const compatibility = await this.planModeCompatibility(cliPath);
+      const compatibility = await this.planModeCompatibility(cliPath, { verifiedBanner });
       if (gen !== session.gen) return undefined;
       if (compatibility.usedCache) versionNote = "cached";
       // initialize cannot be renegotiated; only a live probe may change the fs handshake.
@@ -19237,6 +19246,15 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         );
         break;
       case "refreshProviders":
+        if (msg.missingModels === true) {
+          const cache = this.state.get<ProviderModelCache>(PROVIDER_MODEL_CACHE_KEY, {});
+          for (const id of this.usableProviders()) {
+            if (!cache[id]?.models?.length && !(session.provider === id && session.client?.availableModels?.length)) {
+              void this.rereadProviderModels(id);
+            }
+          }
+          break;
+        }
         // Absent means FALSE — see the message's own doc comment. The field is
         // opt-IN because the expensive half of a refresh is the half that talks
         // to a vendor, and a client that did not ask for that has not asked for
@@ -21332,6 +21350,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const total = merged?.length ?? nextOffset + Number(!!combinedPage?.hasMore);
     return {
       type: "sessions",
+      ...this.historyLoading(),
       entries,
       activeId,
       dots,
@@ -21342,6 +21361,13 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       ...(!query && combinedPage ? { providerCursor: combinedPage.providerCursor } : {}),
       query: opts?.query ?? "",
     };
+  }
+
+  private historyLoading(): { historyPending?: true } {
+    for (const id of this.adapterHistoryRuns?.keys() ?? []) {
+      if (!this.adapterHistoryStamps?.has(id)) return { historyPending: true };
+    }
+    return {};
   }
 
   private scheduleCodexHistoryRefresh(cwd: string): void {
@@ -21395,9 +21421,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       .catch((error) => {
         this.host.appendLine(`[${provider}] session listing failed: ${(error as Error).message}`);
         const credential = this.createProviderBackend(provider)?.isCredentialError(error);
-        if (!credential) return;
+        const cold = !this.adapterHistoryStamps?.has(provider);
         (this.adapterHistoryStamps ??= new Map()).set(provider, { at: Date.now(), refused: true });
-        this.setProviderNeedsLogin(provider, true);
+        if (credential) this.setProviderNeedsLogin(provider, true);
+        if (cold && !this.shutdown) this.postSessionsList();
       }));
   }
 
@@ -21441,39 +21468,48 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     for (const tab of this.editorChats ?? []) {
       if (tab.panel.active && opening(tab.session)) return true;
     }
+    for (const id of this.remoteClients?.clients?.() ?? []) {
+      const session = this.remoteClients.active(id);
+      if (session && opening(session)) return true;
+    }
     // A cold open reserves its id before selecting the session and starting it.
     for (const load of this.sessionLoadReservations?.values() ?? []) {
-      if (!load.session || load.session === this.focused) return true;
+      if (!load.session || load.session === this.focused || this.remoteClients?.clientsForActiveValue?.(load.session).length) return true;
     }
     return false;
   }
 
-  private waitForForegroundChat(provider: AcpProvider): Promise<void> | undefined {
-    if (!this.foregroundOpening()) return;
-    const waits = this.historyWaits ??= new Map();
-    return new Promise<void>(resolve => {
-      const deadline = Date.now() + 3_000;
-      const release = () => {
-        clearTimeout(timer);
-        wait.started = Date.now();
-        waits.delete(provider);
-        resolve();
-      };
-      // Focus can change while the old start is still blocked on the agent.
-      const check = () => {
-        if (!this.foregroundOpening() || Date.now() >= deadline) release();
-        else timer = setTimeout(check, 50);
-      };
-      let timer = setTimeout(check, 50);
-      const wait = { release, started: Date.now() };
-      waits.set(provider, wait);
-      if (this.focused?.priming || this.sessionStartTails?.has(this.focused)) {
-        // The send waiting on this same start gets the first turn.
-        void this.waitForSessionStart(this.focused).then(() => setImmediate(() => {
-          if (waits.get(provider) === wait && !this.foregroundOpening()) release();
-        }));
-      }
+  /** Only the head polls. Explicit History can start its listing even when
+   * an unrelated background process is still running. A start that waits for
+   * a person, a download or a hung CLI must not stop the jobs behind it, so
+   * waiting and holding the queue each end after BACKGROUND_SLOT_MS. */
+  private afterForegroundChat(work: () => Promise<unknown>, history?: AcpProvider): Promise<void> {
+    let release!: () => void;
+    const ready = new Promise<void>(resolve => { release = resolve; });
+    const wait = { release, started: Date.now() };
+    const waitUntil = wait.started + BACKGROUND_SLOT_MS;
+    if (history) (this.historyWaits ??= new Map()).set(history, wait);
+    let started = false;
+    const run = ready.then(async () => {
+      started = true;
+      wait.started = Date.now();
+      if (history) this.historyWaits?.delete(history);
+      if (!this.shutdown) await work();
     });
+    void (this.background ??= new AsyncSerialQueue()).run(async () => {
+      while (!started && !this.shutdown && Date.now() < waitUntil
+        && (Date.now() < this.firstChatUntil || this.foregroundOpening())) {
+        await new Promise<void>(resolve => setTimeout(resolve, 50).unref?.());
+      }
+      if (!started) release();
+      let slot: ReturnType<typeof setTimeout> | undefined;
+      const slotEnds = new Promise<void>(resolve => {
+        slot = setTimeout(resolve, BACKGROUND_SLOT_MS);
+        slot.unref?.();
+      });
+      await Promise.race([run, slotEnds]).finally(() => clearTimeout(slot));
+    }).catch(() => { /* The caller owns the error. */ });
+    return run;
   }
 
   /**
@@ -21609,8 +21645,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const signal = this.providerRunSignal(provider);
     const previous = this.adapterHistoryRuns?.get(provider);
     if (!background) this.historyWaits?.get(provider)?.release();
-    const run = (previous ?? (background ? this.waitForForegroundChat(provider) : undefined) ?? Promise.resolve())
-      .then(() => { if (!signal.aborted && !this.shutdown) return this.listAdapterHistory(provider, recentOnly); });
+    const list = async () => { if (!signal.aborted && !this.shutdown) await this.listAdapterHistory(provider, recentOnly); };
+    const run = background && !previous ? this.afterForegroundChat(list, provider) : (previous ?? Promise.resolve()).then(list);
     this.trackAdapterHistoryRun(provider, run.catch(() => { /* handled by whoever awaited it */ }));
     return run;
   }
@@ -21687,7 +21723,6 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         }
       }
       if (cliPath) {
-        await this.prepareAgyCli(cliPath);
         const profiles: AgyProfile[] = fs.existsSync(path.join(agyProfileDir("server"), "conversations")) ? ["cli", "server"] : ["cli"];
         const legacyMeterCwd = path.join(agyProfileDir("server"), "afk-pilot-meter");
         for (const profile of profiles) {
@@ -21729,7 +21764,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       const chat = this.focused;
       const borrow = provider === "codex" && this.host.canSwitchWorkspaceFolder &&
         chat?.provider === provider && !this.adapterHistoryClients?.has(provider);
-      // Past the shared wait's limit too: a second Codex process would slow the chat it lists beside.
+      // A direct History request can bypass the wait while Codex is starting.
       if (borrow && chat.priming) await this.waitForSessionStart(chat);
       if (signal.aborted || this.providerCliUpdate?.provider === provider) return;
       const client = borrow && chat.client?.cliPath === cliPath && sessionReadyForPrompt(chat)
@@ -27263,22 +27298,12 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     this.forgetPostedVoiceConfigured("local");
     this.post(this.buildInitialStateMsg());
     this.postProviderState();
-    void this.refreshGithubState();
+    void this.afterForegroundChat(() => this.refreshGithubState());
     this.postMcpConnectors();
     // Where new projects go. Static per host, but the Add project form needs it
     // before the user has done anything, so it rides the initial burst rather
     // than waiting for a first attempt.
     this.postProjectSetup();
-    for (const provider of this.connectedProviders()) {
-      if (provider === "deepseek") {
-        this.warmDeepSeekCatalogOnBoot();
-        continue;
-      }
-      const signal = this.providerRunSignal(provider);
-      void this.probeProviderVersion(provider).then(version => {
-        if (!signal.aborted) return this.refreshModelsIfCliChanged(provider, version);
-      }).catch(() => { /* advisory: a version read must not reject into the void */ });
-    }
     this.startModelRefresh();
     this.post({
       type: "summarizeRepliesAloud",
@@ -32324,7 +32349,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // pushed from there would simply never arrive on a fresh tab or a reconnect.
     // buildPinnedSessions filters to the live authorized set.
     snap.push({ type: "pinnedSessions", ...this.buildPinnedSessions(), pinRequests: true });
-    snap.push({ type: "recentSessions", ...recent });
+    snap.push({ type: "recentSessions", ...recent, ...this.historyLoading() });
     // A remote may flush a waiting send on setBusy. Its session identity must be ready first.
     if (!demoted && session && sessionCwdOk) snap.push({ type: "setBusy", ...rehydrateBusyChrome(session) });
     const out: HostMsg[] = [];

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Your first chat opens before other agents refresh their models and history. After an AFK upgrade, Antigravity updates in the background on all platforms, as does Grok on Linux and macOS.
+
 ## 5.6.9 — 2027-01-01
 
 ### Fixed

@@ -210,7 +210,8 @@ describe("live Grok titles and startup signals", () => {
     await sidebar.startSession("resume-1", sidebar.focused);
     const frames = sidebar.view.webview.postMessage.mock.calls.map(([m]: [HostMsg]) => m);
     const stages = frames.filter((m: HostMsg) => m.type === "startupStatus").map((m: any) => m.stage);
-    expect(stages).toEqual(["starting", "updating", "starting", "starting", "opening", "loading", null]);
+    expect(stages).toEqual(["starting", ...(process.platform === "win32" ? ["updating"] : []),
+      "starting", "starting", "opening", "loading", null]);
     expect(sidebar.focused.startup).toBeUndefined();
   });
   it("returns a locked conversation to idle when the always-approve warning is declined", async () => {
