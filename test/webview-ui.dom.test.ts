@@ -175,6 +175,16 @@ describe("focused conversation name chip", () => {
 });
 
 describe("history popover (regression: popover that never closed)", () => {
+  it("keeps a cold empty list loading until the last agent answers", () => {
+    const { window, doc } = bootWebview();
+    click(window, $(doc, "history-btn"));
+    const empty = { type: "sessions", entries: [], dots: {}, offset: 0 };
+    dispatch(window, { ...empty, historyPending: true });
+    expect(doc.querySelector(".history-empty")?.textContent).toBe("Loading…");
+    dispatch(window, empty);
+    expect(doc.querySelector(".history-empty")?.textContent).toBe("No sessions yet.");
+  });
+
   it("opens on the history button and requests the session list", () => {
     const { window, posted, doc } = bootWebview();
     const pop = $(doc, "history-popover");

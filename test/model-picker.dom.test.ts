@@ -75,6 +75,7 @@ describe("model picker provider marks and manage-providers", () => {
       { provider: "grok", modelId: "grok-build", name: "Grok Build" },
       { provider: "claude", modelId: "", name: "Claude default", defaultImplied: true },
     ]);
+    expect(h.posted).toContainEqual({ type: "refreshProviders", missingModels: true, credentials: false });
     click(h.window, [...h.doc.querySelectorAll(".model-picker-row")].find(row => row.textContent?.includes("Claude default"))!);
     expect(h.doc.querySelector(".confirm-overlay .confirm-title")?.textContent).toBe("Continue with Claude?");
     await h.window.happyDOM.close();

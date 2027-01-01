@@ -4,7 +4,7 @@ AFK uses Google's `agy acp` for Antigravity. `AgyBackend` uses stdio and adverti
 
 ## Installation and history
 
-`ensureAgyCli` shares a cancellable install of up to three minutes. Desktop and phone can start one explicitly. A key setup or a connected chat can also start one at first use. `locateAgyCli` searches the vendor's install location before PATH. Installation verifies `agy --version`. The existing after-upgrade check allows 20 seconds for `agy update` before the first CLI launch. `providerState.agyCli` carries version and status. `agyInstallProgress` retains its wire format, including byte-based frames that older hosts and the DeepSeek installer send.
+`ensureAgyCli` shares a cancellable install of up to three minutes. Desktop and phone can start one explicitly. A key setup or a connected chat can also start one at first use. `locateAgyCli` searches the vendor's install location before PATH. Installation verifies `agy --version`. After an AFK upgrade the startup queue allows 20 seconds for `agy update` on all platforms. Antigravity supports self-update while running, so chats can start during the update. `providerState.agyCli` carries version and status. `agyInstallProgress` retains its wire format, including byte-based frames that older hosts and the DeepSeek installer send.
 
 New Google sessions use agy's default `antigravity-cli` profile. New key sessions use `agy acp --gemini-dir <agyGeminiHome(env)> --app-data-dir antigravity-acp`. Reopen uses the session's recorded profile, or looks for its database in the two folders. The legacy `agyProgram: "server"` value still selects `antigravity-acp` and `"cli"` selects the default profile. The selected sign-in method is independent of this choice.
 

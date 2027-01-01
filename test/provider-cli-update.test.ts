@@ -661,6 +661,7 @@ it("returns the installed Codex while the background update is pending and locat
     expect(host.locateProvider("codex")).toBe(current);
     expect(host.locateProvider("codex")).toBe(current);
     expect(locator).toHaveBeenCalledOnce();
+    await new Promise(resolve => setImmediate(resolve));
     expect(updater).toHaveBeenCalledOnce();
     expect(store["grok.codexManagedRelease"]).toEqual(latest);
     releaseDownload.resolve();

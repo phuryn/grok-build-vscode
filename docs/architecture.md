@@ -178,8 +178,7 @@ one, and repaints pickers only when the list changed. A chat that is already
 open keeps the list its own session gave for its agent; the next new chat
 starts from the new one. A changed CLI version and Settings' credential Refresh
 read Muse the same way. The credential Refresh reads Antigravity too; its
-version is not checked at start, so a list that came with an Antigravity update
-waits for the daily read or its next chat.
+background startup read also supplies the current mode catalog.
 
 If no Codex binary is found, onboarding installs the latest stable Codex package
 into versioned global storage. `resolveCodexManagedRelease` allows four seconds
@@ -365,7 +364,9 @@ ids, so drafts and linked pages stay with them and a queue waits, paused. It tak
 freshness guard through `grok update --check --json`, skipped only when the
 update policy names a specific target, since “is there a newer one” is a
 different question from “are you on the version we require”.
-Grok is updated automatically while connected. Installed Antigravity CLIs get one bounded `agy update` attempt after an observed AFK upgrade, before AFK launches the CLI.
+After an AFK upgrade, Antigravity updates in the background on every platform.
+Grok does the same on Linux and macOS. On Windows the first Grok chat waits
+for the update before it starts the agent.
 Provider account rows appear on the rail gear only when no
 provider is connected or one needs login; healthy accounts (`connected && needsLogin !== true`) live in
 Settings → Providers — reached on VS Code, which has no rail gear, through the
@@ -1237,8 +1238,7 @@ errors remain marked until someone opens the chat.
 
 One safety valve sits next to this: the explicit **Update Grok Build CLI** action
 stops every Grok session to swap the binary, so it confirms first if any of them
-is `working` or `needs-you` (the silent startup auto-update runs before
-anything is in flight, so it doesn't ask). The teardown is **awaited** before
+is `working` or `needs-you`. The teardown is **awaited** before
 `grok update` runs — `kill()` only signals, and on Windows the `grok.exe` lock
 clears a beat after the process actually exits, so an un-awaited update would race
 it and fail with *"cannot rename locked executable"*. On Windows the kill is a
@@ -1246,21 +1246,23 @@ it and fail with *"cannot rename locked executable"*. On Windows the kill is a
 children that a parent-only kill would orphan, and they keep the binary locked),
 and the update retries once if a lingering lock still slips through.
 
-`maybeUpdateCliOnUpgrade` retains the normal session-start trigger, and returns without spawning when Grok is not connected: once per
-activation it compares `CLI_UPDATE_VERSION_KEY`, updating only after an extension
-version change; a fresh install records its baseline without updating. The update
-is bounded at **20 seconds** and attempted **once per extension version whether or
-not it succeeds** — it is awaited before the spawn with the composer locked, so a
-network that cannot reach `x.ai` (where a no-op `grok update` costs ~68s rather
-than ~0.8s) would otherwise re-charge that wait on every new window forever. A
-skipped update is self-correcting: the version floor and Plan gating still run
-against whatever is installed, and a later explicit update can bring the CLI to the required version.
-After that,
-every Grok session start calls `resolvePlanModeAvailability`, whose `readGrokVersion` runs `grok --version` only when Grok is connected
+The first install records a baseline. Each AFK version change allows one
+`grok update` attempt under `grokUpdatePolicy` and one `agy update` attempt
+under its own marker. Each has a **20 second** limit. Failures count, including
+a failed spawn. On Windows, `maybeUpdateCliOnUpgrade` runs before the first
+Grok chat spawns and shows the `updating` stage because Windows locks `grok.exe`.
+
+On Linux and macOS, the startup queue runs the Grok update after the first
+chat is usable or the initial grace period expires. Antigravity supports
+self-update while running, so its update uses this queue on all platforms.
+Open chats keep running. A new chat can start during either background update.
+
+The handshake and Plan checks still need the installed version, so every Grok session start calls `resolvePlanModeAvailability`, whose `readGrokVersion` runs `grok --version` only when Grok is connected
 (one short retry when the first read is empty/unparseable, then the last verified
 banner in `grok.cliVersionCache` when that binary's mtime/size still match). A live
 parseable answer always wins over the cache. On Windows, `maybePinBrokenCli` uses the
-bounded `isStdioBrokenGrokVersion` check to move 0.2.61–0.2.70 to the current
+same live banner for the `isStdioBrokenGrokVersion` check. A successful pin
+requires a fresh read of the replacement. Recovery moves 0.2.61–0.2.70 to the current
 `GROK_STDIO_DOWNGRADE_TARGET` before ACP spawn. `GROK_REQUIRED_VERSION` is the
 cross-platform ACP behavior floor and the current recovery target.
 A live parseable CLI below the floor latches Plan off (`planModeVersionVerified:true`);
@@ -1280,6 +1282,15 @@ Availability is session-scoped so a later successful update re-enables Plan only
 newly started compatible processes, never for an older process that is still alive.
 Reactive Windows stdio recovery remains a separate single-retry backstop after an
 observed startup failure.
+
+### Grok CLI upgrade measurement
+
+On 2027-01-01 a Linux test kept `grok agent stdio` open through
+`grok update --version 1.0.106` and then `grok update` to 1.0.122. Both
+succeeded. The agent kept its old file and `grok --version` reported the
+new version. A no-op took about 0.3 seconds. On both Linux and macOS,
+`~/.grok/bin/grok` links to `../downloads/grok-<version>-<platform>`.
+The macOS check inspected the layout only.
 
 ## Plan Mode — provider-owned review, Grok client safety gate
 
@@ -1662,11 +1673,20 @@ directories and activity timestamps asynchronously and yields while ranking
 entries. While a rail has a viewer, Recent polls every 45 seconds for
 terminal chats, plus the time needed to list the provider's history. After a
 listing the background leaves that provider alone for 20 times as long as it
-took, at most 10 minutes. A scheduled adapter listing waits up to three
-seconds for the focused chat to finish starting or loading. That wait ends
-on failure or a change to a ready chat and does not count toward the next
-refresh interval. Opening History or searching releases pending listings
-immediately; the rail's own project previews do not. A Recent-only listing reuses an existing
+took, at most 10 minutes. The per-window `afterForegroundChat` queue serves
+scheduled adapter listings, startup version and model checks, skill and GitHub
+refreshes, and automatic CLI updates. It waits up to three seconds for a first
+chat to start. While a focused chat, active editor or linked chat opens, the
+next job waits for it to finish or fail. Only one background job runs at a time.
+The wait does not count toward the next history refresh interval.
+
+Opening History or searching releases pending listings immediately. Automatic
+project previews leave the wait intact. The optional `historyPending` flag on
+`sessions` and `recentSessions` keeps an empty list loading during the first
+listings. Provider state and cached models appear immediately. Opening the
+picker with a default placeholder asks for missing catalogs through
+`refreshProviders.missingModels`. Settings keeps its explicit version, credential
+and connector requests. A Recent-only listing reuses an existing
 connection or closes its own when the listing ends. On desktop, when no
 dedicated Codex history connection exists, `listAdapterHistory` borrows the
 focused Codex chat's connection if it is ready and uses the same CLI.
@@ -2165,7 +2185,7 @@ request and checks the installed asset version when the host returns.
 
 ### Session pool (Agent Dashboard)
 
-The sidebar runs a **pool of live sessions** (one selected backend process each) with one `focused` (the one rendered). Each session's state is a `Session` (`src/session.ts`); the sidebar holds `focused` + a `Set<Session>` `pool`. **Re-focus is lossless**: every session buffers the webview posts that built its chat (`Session.buffer`), so `focusSession` is `clearMessages` + replay of that buffer — no grok reload, no kill, even mid-turn/mid-approval. The webview (`resetForNewSession`) marks existing transcript nodes `data-pending-clear` instead of destroying them; `appendTranscriptChild` drops those nodes in the same task as the first replacement, and `flushPendingTranscriptClear` does so on the next animation frame if none arrives. `body.identity-restoring` suspends that next-frame flush — a restore is already in flight, so wait for the class to lift (`syncIdentityRestoreHold`) and flush then only if nothing replaced the nodes. While a conversation is still on screen (`welcomeHoldActive` — pending-clear or not, so a remote snapshot's `initialState`-first order cannot stamp the empty state before `clearMessages` marks the nodes) or `body.identity-restoring` is set (a cold load of a remembered conversation, when the welcome starts visible and there are no `.msg` nodes — hide it, do not stamp), the welcome stays hidden and unstamped (`pendingWelcomeReveal`) and the title, worktree flag, in-progress rename, composer focus, and the reader's pin stay put (`pendingSessionChromeReset`) — a resync must not blank the name, steal focus, re-pin to the bottom, or paint Starting / Loading conversation / Connected over a conversation that is about to reappear. Desktop launch still lands the caret once (`takeDesktopLaunchComposerFocus`: first focused window-focus or the first settled `historyReplay` of this document) so a restored conversation is ready to type into; a later resync of an already-open surface does not, and VS Code never takes this shot. A replacement drops those holds; only the empty-state flush applies them (`resetSessionChrome`, including the pin). A held resync that turns out to be a different conversation re-pins and focuses from `sessionName`. Clicking a *cold* session (no live process — reaped or pre-window) loads it from disk into a fresh member (`openSession`); a live one re-focuses instantly. Two guards keep it safe: a **per-session `gen`** (bumped only when *that* session's client is torn down, captured by handlers when wired) so a backgrounded session's in-flight events aren't judged stale when focus moves; and **session-scoped `emit(session,…)`** (buffers, then forwards to the focused view, the conversation's bound editor tab or desktop chat, and remote viewers) vs UI-wide `post(…)` (chat states, sessions list). See [chat row state](#the-session-pool-agent-dashboard) for `pushDot`, `sessionDot` and persisted unread flags. **Reaping** is the pure `selectReapable` (`src/session-pool.ts`): an **idle TTL** (untouched ≥1h, swept every 5 min) + an **LRU cap** (~8 live; least-recently-used eligible evicted past it), but it **never** reaps the focused or a `working`/`needs-you` session (so the cap can be exceeded when everything spare is busy, by design). Opening a reaped session reloads it from disk while the [idle preview](#reading-a-chat-while-its-agent-starts) is readable where available. Recency (`Session.lastActiveAt`) is stamped on create/focus/made-busy via `touch`. **CLI-update guard:** the explicit *Update Grok Build CLI* action (`updateGrokCliOnDemand`) confirms before tearing the pool down if any session is `working`/`needs-you`; the silent startup auto-update has nothing in flight by construction, so it doesn't ask. Per-workspace scope. The impure `voice-recorder`/`voice-streamer` (ffmpeg spawn + STT fetch/WebSocket) are smoke-tested manually via the `research/voice-*.cjs` probes (`voice-stt-probe`, `voice-e2e-verify`, `voice-stream-probe`, `voice-stream-verify`, `voice-cost-probe`).
+The sidebar runs a **pool of live sessions** (one selected backend process each) with one `focused` (the one rendered). Each session's state is a `Session` (`src/session.ts`); the sidebar holds `focused` + a `Set<Session>` `pool`. **Re-focus is lossless**: every session buffers the webview posts that built its chat (`Session.buffer`), so `focusSession` is `clearMessages` + replay of that buffer — no grok reload, no kill, even mid-turn/mid-approval. The webview (`resetForNewSession`) marks existing transcript nodes `data-pending-clear` instead of destroying them; `appendTranscriptChild` drops those nodes in the same task as the first replacement, and `flushPendingTranscriptClear` does so on the next animation frame if none arrives. `body.identity-restoring` suspends that next-frame flush — a restore is already in flight, so wait for the class to lift (`syncIdentityRestoreHold`) and flush then only if nothing replaced the nodes. While a conversation is still on screen (`welcomeHoldActive` — pending-clear or not, so a remote snapshot's `initialState`-first order cannot stamp the empty state before `clearMessages` marks the nodes) or `body.identity-restoring` is set (a cold load of a remembered conversation, when the welcome starts visible and there are no `.msg` nodes — hide it, do not stamp), the welcome stays hidden and unstamped (`pendingWelcomeReveal`) and the title, worktree flag, in-progress rename, composer focus, and the reader's pin stay put (`pendingSessionChromeReset`) — a resync must not blank the name, steal focus, re-pin to the bottom, or paint Starting / Loading conversation / Connected over a conversation that is about to reappear. Desktop launch still lands the caret once (`takeDesktopLaunchComposerFocus`: first focused window-focus or the first settled `historyReplay` of this document) so a restored conversation is ready to type into; a later resync of an already-open surface does not, and VS Code never takes this shot. A replacement drops those holds; only the empty-state flush applies them (`resetSessionChrome`, including the pin). A held resync that turns out to be a different conversation re-pins and focuses from `sessionName`. Clicking a *cold* session (no live process — reaped or pre-window) loads it from disk into a fresh member (`openSession`); a live one re-focuses instantly. Two guards keep it safe: a **per-session `gen`** (bumped only when *that* session's client is torn down, captured by handlers when wired) so a backgrounded session's in-flight events aren't judged stale when focus moves; and **session-scoped `emit(session,…)`** (buffers, then forwards to the focused view, the conversation's bound editor tab or desktop chat, and remote viewers) vs UI-wide `post(…)` (chat states, sessions list). See [chat row state](#the-session-pool-agent-dashboard) for `pushDot`, `sessionDot` and persisted unread flags. **Reaping** is the pure `selectReapable` (`src/session-pool.ts`): an **idle TTL** (untouched ≥1h, swept every 5 min) + an **LRU cap** (~8 live; least-recently-used eligible evicted past it), but it **never** reaps the focused or a `working`/`needs-you` session (so the cap can be exceeded when everything spare is busy, by design). Opening a reaped session reloads it from disk while the [idle preview](#reading-a-chat-while-its-agent-starts) is readable where available. Recency (`Session.lastActiveAt`) is stamped on create/focus/made-busy via `touch`. **CLI-update guard:** the explicit *Update Grok Build CLI* action (`updateGrokCliOnDemand`) confirms before tearing the pool down if any session is `working`/`needs-you`; the silent update never stops a chat. Per-workspace scope. The impure `voice-recorder`/`voice-streamer` (ffmpeg spawn + STT fetch/WebSocket) are smoke-tested manually via the `research/voice-*.cjs` probes (`voice-stt-probe`, `voice-e2e-verify`, `voice-stream-probe`, `voice-stream-verify`, `voice-cost-probe`).
 
 **Empty-session cleanup (#24, #97).** Two mechanisms, and the split matters. `parkFocused` / `parkRemoteSession` use `hasHistory === false` to delete an untouched session's on-disk dir the moment the user leaves it, where the provider supports deletion; Muse history and protected drafts are retained, and so is a source chat while its managed worktree is being created for its first send. `sweepEmptySessions` covers what parking cannot reach — a window closed without a prompt, a crashed host, a remote tab that vanished — and runs on activation and after every new/opened session, scoped to that session's repo. It deletes only when `isEmptySession` confirms **zero real user queries** in `chat_history.jsonl`; that content check is authoritative regardless of `num_messages` (an agentic legacy primer turn could balloon past any gate), and `EMPTY_PRIMER_MAX_MESSAGES` now gates only the no-content title fallback. **The predicate used to require our hidden primer, which made it a silent no-op for every session created after v2.2.0 retired it** — that is #97, and the lesson is that a compatibility check keyed on a thing we stopped emitting stops being a check at all. Guards, each load-bearing: live sessions, sessions with a load reservation in flight, renamed, pinned, worktree-bound, `session_kind: "subagent"`, an unreadable (as opposed to absent) history file, and anything newer than `SWEEP_MIN_AGE_MS` (30 min). That last one is sized for the case this process cannot see: **another VS Code window's live sessions are invisible here**, so the delay — plus the fact that only a zero-user-message session is ever swept, and grok re-persists it on its next turn — is what bounds a cross-window delete. It costs nothing, because an orphan is stamped when its window opened and is already old by the next activation. `historyIsIntelligible` is the other interlock and the more important one: "no real user queries" is evidence of emptiness **only if the file could be parsed at all**, because a reader that skips what it doesn't recognize cannot tell "nothing was said" from "grok changed the format" — without it a single CLI schema change turns the sweep into a shredder that finds every session empty. `provenNonEmpty` caches the ids a repo has already cleared so repeat sweeps cost a readdir plus stats, not a re-read of every summary. The newest-`SWEEP_SCAN_LIMIT` slice is joined by every `indexSessions` entry with `hasTranscript === false` (summary-only, no `events.jsonl`) so old probe leftovers cannot hide behind 300 newer conversations. **Verify a predicate change against a real store before shipping it** (`isEmptySession` over `~/.grok`, reporting rather than deleting): the pre-ship dry run covered 1435 sessions and had to show zero candidates carrying a real title or any user query.
 
@@ -2173,7 +2193,7 @@ The sidebar runs a **pool of live sessions** (one selected backend process each)
 
 **History row names (#96).** Grok `session_info_update.title` feeds the existing `sessionTitle` handler. `Session.agentTitle` supplies the live rail, project previews and header before the CLI flushes its summary; `customName` always wins. Precedence is `customName` → live agent title → grok's own title (`cliSessionTitle`: `session_summary`, else `generated_title`, both rejected when primer-derived) → `autoName` → `Untitled (<date>)`. `maybeGenerateTitle` writes the truncated first user message to **`autoName`, never `customName`** — a name the user typed and a name we guessed are different claims, and writing the guess into the rename field made it permanent, so the CLI's own title for the same session could never surface. Sessions named before this keep what they have: an auto title already sitting in `customName` is indistinguishable from a rename, and guessing wrong there would discard names people typed. `autoName` is stored through `capAutoName` (`AUTO_NAME_MAX_CHARS` 120, whitespace-collapsed, nearby word-boundary cut) at every write and again inside `updateSessionMeta`; `PersistedState` caps every stored `autoName` on load and writes once if anything changed, so a fat disk copy cannot rebase back in. `customName` is never touched.
 
-**Running-work line.** `Session.startup` derives from the existing CLI-update wait (Grok's startup update, and the conversations a Codex or Claude update stopped, from Settings or a cloud machine's automatic update, both `updating`), `initialized`, history replay and startup busy lock. The transient `startupStatus` frame and `sessionUiSnapshot` carry the current stage and elapsed duration to the focused desk and the phone holding that session, including during replay. Grok `_x.ai/session/setup` contributes only the mapped detail while opening; other providers use the same host stages. The renderer gates startup on frame arrival, shows seconds at 3 s and the plain delay message at 20 s (45 s for DeepSeek, never for `updating`, which routinely takes minutes), and offers `showLogs` only on a desk advertising `showOutput`. `runningWorkRow` puts each source in one absolutely positioned line above the composer. Priority is reconnect, cold restore, worktree progress, startup, then a legacy busy welcome. The transcript reserves the gap at rest regardless of which source is active. The in-turn working row remains in the transcript. Once any `startupStatus` frame has arrived (a null one included), the welcome panel hides Starting / Connecting / Loading conversation / Connected, including a Connecting the relay shell painted before the host answered; before the first frame, and on an older host that sends none, busy welcome copy appears in the shared line and the idle version remains below the logo. It keeps errors, sign-in and update offers; "Updating Grok Build CLI" is hidden only while startup shows a stage, so an on-demand Grok update, which sets none, stays visible. Machine wake hides startup. Readiness and teardown clear it. Live frames carry a rising, clock-seeded `seq` and the renderer drops one older than a frame it already handled, because an "opening" delivered after its clear once left the startup status and a disabled Send up until the next start; snapshots omit `seq` and always apply. Text typed into an empty composer while a conversation loads stays with that conversation when its identity arrives after the transcript, merged after any saved draft; a parked draft (`restoreComposer.draft`) is appended beside typed text unless the composer already holds it.
+**Running-work line.** `Session.startup` derives from the CLI-update wait for sessions stopped by a Grok, Codex or Claude update (`updating`), `initialized`, history replay and startup busy lock. The transient `startupStatus` frame and `sessionUiSnapshot` carry the current stage and elapsed duration to the focused desk and the phone holding that session, including during replay. Grok `_x.ai/session/setup` contributes only the mapped detail while opening; other providers use the same host stages. The renderer gates startup on frame arrival, shows seconds at 3 s and the plain delay message at 20 s (45 s for DeepSeek, never for `updating`, which routinely takes minutes), and offers `showLogs` only on a desk advertising `showOutput`. `runningWorkRow` puts each source in one absolutely positioned line above the composer. Priority is reconnect, cold restore, worktree progress, startup, then a legacy busy welcome. The transcript reserves the gap at rest regardless of which source is active. The in-turn working row remains in the transcript. Once any `startupStatus` frame has arrived (a null one included), the welcome panel hides Starting / Connecting / Loading conversation / Connected, including a Connecting the relay shell painted before the host answered; before the first frame, and on an older host that sends none, busy welcome copy appears in the shared line and the idle version remains below the logo. It keeps errors, sign-in and update offers. "Updating Grok Build CLI" is hidden while startup shows a stage. The Windows pre-launch update shows `updating`. Background updates send no startup stage or welcome message. Machine wake hides startup. Readiness and teardown clear it. Live frames carry a rising, clock-seeded `seq` and the renderer drops one older than a frame it already handled, because an "opening" delivered after its clear once left the startup status and a disabled Send up until the next start; snapshots omit `seq` and always apply. Text typed into an empty composer while a conversation loads stays with that conversation when its identity arrives after the transcript, merged after any saved draft; a parked draft (`restoreComposer.draft`) is appended beside typed text unless the composer already holds it.
 
 ### Message times
 

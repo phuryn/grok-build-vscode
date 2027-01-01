@@ -165,7 +165,11 @@ describe("codex: one catalog read serves every project", () => {
           sidebar.focused = { provider: "grok", priming: false };
           await vi.advanceTimersByTimeAsync(100);
         } else if (outcome === "timeout") {
-          await vi.advanceTimersByTimeAsync(3_000);
+          await vi.advanceTimersByTimeAsync(10_000);
+          expect(calls.pages).toBe(0);
+          finish();
+          await loading;
+          await vi.advanceTimersByTimeAsync(50);
         } else {
           finish();
           expect(await loading).toBe(outcome === "failed" ? "load failed" : undefined);
@@ -204,6 +208,7 @@ describe("codex: one catalog read serves every project", () => {
       expect(calls.pages).toBe(0);
       finish();
       await loading;
+      await vi.advanceTimersByTimeAsync(50);
       await settle();
       expect(calls.pages).toBe(PAGES.length);
       expect(sidebar.adapterHistoryClient).not.toHaveBeenCalled();
@@ -225,7 +230,10 @@ describe("codex: one catalog read serves every project", () => {
       sidebar.focused.priming = false;
       chat.sessionId = "active";
     });
-    await sidebar.refreshAdapterHistory("codex", FOLDERS[0], true);
+    const listing = sidebar.refreshAdapterHistory("codex", FOLDERS[0], true);
+    sidebar.releaseHistoryWaits();
+    await listing;
+    expect(sidebar.waitForSessionStart).toHaveBeenCalledOnce();
     expect(sidebar.adapterHistoryClient).not.toHaveBeenCalled();
     expect(calls.pages).toBe(3);
     expect(dispose).not.toHaveBeenCalled();

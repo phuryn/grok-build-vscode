@@ -12,9 +12,6 @@ import {
 } from "../src/cli-locator";
 
 const sidebar = readFileSync(new URL("../src/sidebar.ts", import.meta.url), "utf8");
-const updateStart = sidebar.indexOf("  private async maybeUpdateCliOnUpgrade(");
-const updateEnd = sidebar.indexOf("  /**", updateStart + 5);
-const update = sidebar.slice(updateStart, updateEnd);
 const compatibilityStart = sidebar.indexOf("  private async planModeCompatibility(");
 const compatibilityEnd = sidebar.indexOf("  /**", compatibilityStart + 5);
 const compatibility = sidebar.slice(compatibilityStart, compatibilityEnd);
@@ -34,7 +31,7 @@ const fullSessionStart = sidebar.slice(
 );
 
 describe("CLI startup compatibility", () => {
-  it("has no startup freshness cache or background update check", () => {
+  it("has no separate startup freshness cache or polling check", () => {
     for (const removed of [
       "cliUpdateAvailable",
       "cliUpdateCheckedAt",
@@ -46,30 +43,10 @@ describe("CLI startup compatibility", () => {
     }
   });
 
-  it("keeps the original once-per-extension-upgrade update trigger", () => {
-    expect(update).toContain("if (this.cliUpdateChecked) return");
-    expect(update).toContain("extensionWasUpgraded(lastSeen, current)");
-    expect(update).toContain('execProviderCli("grok", cliPath, args');
-    // Same store, different accessor: CLI_UPDATE_VERSION_KEY is not one of the
-    // keys that moved to ~/.grok, so it still lands in globalState. See
-    // persisted-state.ts.
-    expect(update).toContain("this.state.update(CLI_UPDATE_VERSION_KEY, current)");
-    expect(sessionStart).toContain("await this.maybeUpdateCliOnUpgrade(cliPath, session)");
-  });
-
-  it("bounds the silent update at 20s and spends it ONCE per extension version", () => {
-    // This runs before the spawn with the composer locked, so its budget is
-    // the user's typing time. It used to get 180s AND leave the marker
-    // unwritten on failure so the next window retried — correct for a Windows
-    // binary lock (instant, free to retry), pathological for an unreachable
-    // x.ai, where a no-op `grok update` costs ~68s and the retry re-charged it
-    // on every window forever (funkpopo, PR #129).
-    expect(update).toContain('execProviderCli("grok", cliPath, args, { timeout: 20_000 })');
-    // No conditional around the marker write: a failed attempt still counts.
-    expect(update).not.toContain("updateFailed");
-    const finallyBlock = update.slice(update.indexOf("} finally {"));
-    expect(finallyBlock).toMatch(/void this\.state\.update\(CLI_UPDATE_VERSION_KEY, current\);/);
-    expect(finallyBlock).not.toMatch(/if\s*\(/);
+  it("awaits the silent update on the Grok launch path only on Windows", () => {
+    expect(sessionStart).toMatch(/if \(process\.platform === "win32"\) \{\s*await this\.maybeUpdateCliOnUpgrade\(cliPath, session\)/);
+    expect(sessionStart).not.toContain("runGrokUpdate");
+    expect(sidebar).toContain("await this.updateGrokCliOnDemand()");
   });
 
   it("keeps version gating separate from all update orchestration", () => {
@@ -84,15 +61,14 @@ describe("CLI startup compatibility", () => {
   });
 
   it("proactively pins only the bounded Windows hang range before compatibility and spawn", () => {
-    expect(pin).toContain("if (this.brokenCliPinned) return");
+    expect(pin).toContain("this.brokenCliPinned");
     expect(pin).toContain("isStdioBrokenGrokVersion(versionOutput, process.platform)");
     expect(pin).toContain('this.downgradeBrokenCli(cliPath, detected, "proactive")');
     expect(sidebar).toContain('reason: "proactive" | "reactive"');
 
-    const update = sessionStart.indexOf("await this.maybeUpdateCliOnUpgrade(cliPath, session)");
-    const proactivePin = sessionStart.indexOf("await this.maybePinBrokenCli(cliPath)", update);
-    const compatibilityCheck = sessionStart.indexOf("await this.planModeCompatibility(cliPath)", proactivePin);
-    expect(proactivePin).toBeGreaterThan(update);
+    const proactivePin = sessionStart.indexOf("await this.maybePinBrokenCli(cliPath)");
+    const compatibilityCheck = sessionStart.indexOf("await this.planModeCompatibility(cliPath, { verifiedBanner })", proactivePin);
+    expect(proactivePin).toBeGreaterThan(-1);
     expect(compatibilityCheck).toBeGreaterThan(proactivePin);
   });
 
@@ -143,7 +119,7 @@ describe("CLI startup compatibility", () => {
     expect(fullSessionStart).not.toMatch(/grokHandshakeVersion = compatibility\.cliVersion\s*;/);
   });
 
-  it("awaits the replaced process before the upgrade trigger can replace the binary", () => {
+  it("awaits the replaced process before the Windows update can replace the binary", () => {
     const capture = fullSessionStart.indexOf("const replacedClient = session.client");
     const clear = fullSessionStart.indexOf("session.client = undefined", capture);
     const dispose = fullSessionStart.indexOf("await replacedClient.dispose()", clear);
@@ -230,6 +206,23 @@ describe("planModeCompatibility cache substitute", () => {
       vi.useRealTimers();
     }
   }
+
+  it.each(["0.2.69", "0.2.100", "1.0.4"])("shares the Windows check only for an unchanged CLI (%s)", async version => {
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    const s = makeSidebar("grok " + version);
+    s.hasProviderConsent = () => true;
+    s.downgradeBrokenCli = vi.fn(async () => true);
+    try {
+      Object.defineProperty(process, "platform", { value: "win32" });
+      const verifiedBanner = await s.maybePinBrokenCli(cliPath);
+      s.readGrokVersion.mockResolvedValue("grok 0.2.117");
+      const result = await s.planModeCompatibility(cliPath, { verifiedBanner });
+      expect(s.readGrokVersion).toHaveBeenCalledTimes(version === "0.2.69" ? 2 : 1);
+      expect(s.downgradeBrokenCli).toHaveBeenCalledTimes(version === "0.2.69" ? 1 : 0);
+      expect(result.planModeVersionVerified).toBe(true);
+      expect(result.planModeAvailable).toBe(version !== "0.2.100");
+    } finally { Object.defineProperty(process, "platform", platform); }
+  });
 
   it("timeout + cached 1.x stays unverified even when the number is at the image-read floor", async () => {
     const sidebar = makeSidebar("", matchingCache("grok 1.0.4 (x) [stable]"));

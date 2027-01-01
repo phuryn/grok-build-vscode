@@ -1521,6 +1521,166 @@ describe("startSession bounded spawn retry", () => {
     startControl.agyCliModes = ["default", "accept-edits", "auto", "plan"];
   });
 
+  const upgradeKey = "grok.cliUpdateExtVersion";
+  function upgradedGrok() {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    onTestFinished(() => vi.useRealTimers());
+    const s = makeSidebar("/repo");
+    delete s.maybeUpdateCliOnUpgrade;
+    s.context.extensionVersion = "5.6.9";
+    s.providerCliVersions.grok = "1.0.4";
+    s.probeProviderVersion = vi.fn(async () => "1.0.4");
+    s.readGrokVersion = vi.fn(async () => "grok 1.0.4");
+    s.execProviderCli = vi.fn(async () => ({ stdout: "Already up to date" }));
+    return s;
+  }
+
+  it.each(["linux", "darwin"])("updates beside an open Grok chat on %s and lets another start during the update", async platform => {
+    Object.defineProperty(process, "platform", { value: platform });
+    const s = upgradedGrok();
+    await s.state.update(upgradeKey, "5.6.8");
+    let ready!: () => void;
+    startControl.startWait = new Promise<void>(resolve => { ready = resolve; });
+    let finish!: () => void;
+    s.execProviderCli.mockImplementation(() => new Promise(resolve => {
+      finish = () => resolve({ stdout: "Already up to date" });
+    }));
+    s.startModelRefresh();
+    const first = s.startSession();
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(s.execProviderCli).not.toHaveBeenCalled();
+    ready();
+    expect(await first).toBeDefined();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(s.execProviderCli).toHaveBeenCalledWith("grok", "grok", ["update"], { timeout: 20_000 });
+    expect(s.posted.some((m: HostMsg) => m.type === "cliUpdating")).toBe(false);
+    const other = new Session();
+    other.provider = "grok";
+    other.cwd = "/repo";
+    const second = s.startSession(undefined, other);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(startControl.starts).toBe(2);
+    expect(startControl.disposes).toBe(0);
+    finish();
+    expect(await second).toBeDefined();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(s.execProviderCli).toHaveBeenCalledOnce();
+    expect(s.host.appendLine).toHaveBeenCalledWith("Already up to date");
+    expect(s.state.get(upgradeKey)).toBe("5.6.9");
+    const next = upgradedGrok();
+    next.state = s.state;
+    next.startModelRefresh();
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(next.execProviderCli).not.toHaveBeenCalled();
+  });
+
+  it("on Windows only the first Grok launch awaits the upgrade and shows updating", async () => {
+    Object.defineProperty(process, "platform", { value: "win32" });
+    const s = upgradedGrok();
+    await s.state.update(upgradeKey, "5.6.8");
+    let fail!: () => void;
+    s.execProviderCli.mockImplementation(() => new Promise((_, reject) => {
+      fail = () => reject(new Error("timed out"));
+    }));
+    s.startModelRefresh();
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(s.execProviderCli).not.toHaveBeenCalled();
+    const chat = s.startSession();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(s.execProviderCli).toHaveBeenCalledWith("grok", "grok", ["update"], { timeout: 20_000 });
+    expect(s.focused.startup?.stage).toBe("updating");
+    expect(s.posted.some((m: HostMsg) => m.type === "cliUpdating")).toBe(true);
+    expect(s.maybePinBrokenCli).not.toHaveBeenCalled();
+    expect(startControl.starts).toBe(0);
+    fail();
+    expect(await chat).toBeDefined();
+    expect(s.host.appendLine).toHaveBeenCalledWith("grok update failed (continuing with current binary): timed out");
+    expect(s.state.get(upgradeKey)).toBe("5.6.9");
+    expect(await s.startSession()).toBeDefined();
+    expect(s.execProviderCli).toHaveBeenCalledOnce();
+    const next = upgradedGrok();
+    next.state = s.state;
+    expect(await next.startSession()).toBeDefined();
+    expect(next.execProviderCli).not.toHaveBeenCalled();
+  });
+
+  it("a hanging background version read owns no launch lock or upgrade marker", async () => {
+    const s = upgradedGrok();
+    await s.state.update(upgradeKey, "5.6.8");
+    delete s.providerCliVersions.grok;
+    s.probeProviderVersion.mockImplementation(() => new Promise(() => {}));
+    s.startModelRefresh();
+    await vi.advanceTimersByTimeAsync(3100);
+    expect(s.probeProviderVersion).toHaveBeenCalledOnce();
+    expect(await s.startSession()).toBeDefined();
+    expect(s.execProviderCli).not.toHaveBeenCalled();
+    expect(s.state.get(upgradeKey)).toBe("5.6.8");
+  });
+
+  it("records a fresh install baseline and counts a failed spawn once per upgrade", async () => {
+    const s = upgradedGrok();
+    s.startModelRefresh();
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(s.execProviderCli).not.toHaveBeenCalled();
+    expect(s.state.get(upgradeKey)).toBe("5.6.9");
+    const next = upgradedGrok();
+    next.context.extensionVersion = "5.7.0";
+    next.state = s.state;
+    next.execProviderCli.mockRejectedValue(new Error("ENOENT"));
+    next.startModelRefresh();
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(next.execProviderCli).toHaveBeenCalledOnce();
+    expect(s.state.get(upgradeKey)).toBe("5.7.0");
+  });
+
+  it("starts the chat before background agents, even on upgrade and through a quick second open", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    onTestFinished(() => vi.useRealTimers());
+    const s = makeSidebar("/repo");
+    s.context.extensionVersion = "5.6.9";
+    await s.state.update("grok.cliUpdateExtVersion", "5.6.8");
+    delete s.maybeUpdateCliOnUpgrade;
+    startControl.startEnvs = [];
+    s.post = vi.fn();
+    const never = new Promise<never>(() => {});
+    const work: string[] = [];
+    s.execProviderCli = vi.fn((id: string, _path: string, args: string[]) => { work.push(id + " " + args[0]); return never; });
+    s.providerConnectionState = { grok: true, claude: true, muse: true };
+    s.connectedProviders = s.usableProviders = () => ["grok", "claude", "muse"];
+    s.defaultProviderForProject = () => "grok";
+    for (const name of ["initializeProjects", "postRemoteStatus", "postMcpConnectors", "postProjectSetup", "refreshGithubState",
+      "postVoiceConfigured", "refreshImplicitChip", "buildInitialStateMsg", "modelPinsMessage", "conversationToReopen", "sweepEmptySessions"]) s[name] = vi.fn();
+    let finish!: () => void;
+    startControl.startWait = new Promise<void>(resolve => { finish = resolve; });
+    s.probeProviderVersion = async (id: string) => { work.push(id); return never; };
+    s.rereadProviderModels = async (id: string) => { work.push(id); return never; };
+    s.claudeSessionCache = new Map();
+    s.authorizedSessionCwds = () => ["/repo"];
+    s.listAdapterHistory = async (id: string) => { work.push(id); return never; };
+    s.postInitialState();
+    s.scheduleAdapterHistoryRefresh("claude", "/repo");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(startControl.startEnvs.length).toBeGreaterThan(0);
+    expect(work).toEqual([]);
+    expect(s.execProviderCli).not.toHaveBeenCalled();
+    finish();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(startControl.starts).toBe(1);
+    let again!: () => void;
+    startControl.startWait = new Promise<void>(resolve => { again = resolve; });
+    const second = s.startSession();
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(work).toEqual([]);
+    again();
+    await second;
+    await vi.advanceTimersByTimeAsync(200);
+    expect(work).toEqual(["grok update"]);
+    await s.startSession();
+    expect(startControl.starts).toBe(3);
+    await s.onMessage({ type: "listSessions" }, "local");
+    expect(work).toContain("claude");
+  });
+
   it.each([undefined, "saved-session"])("a new/load start (%s) clears grants even when reusing a Session object", async (resumeId) => {
     const sidebar = makeSidebar("/repo");
     const session = sidebar.focused;
@@ -2019,27 +2179,41 @@ describe("startSession bounded spawn retry", () => {
     expect(install).toHaveBeenCalledOnce();
   });
 
-  it("waits for a single upgrade before another operation or chat can spawn agy", async () => {
+  it.each(["linux", "darwin", "win32"])("updates agy after the first chat on %s without holding the next one", async platform => {
+    Object.defineProperty(process, "platform", { value: platform });
+    vi.useFakeTimers();
+    onTestFinished(() => vi.useRealTimers());
     const sidebar = googleAgySidebar();
     sidebar.installedAgyCli.mockReturnValue("fake agy");
     await sidebar.state.update("grok.agyCliLastUpdateVersion", "4.17.2");
     let finish!: () => void;
     const update = vi.spyOn(agyLifecycle, "updateAgyCliOnUpgrade").mockImplementation(() => new Promise(resolve => { finish = resolve; }));
     const version = vi.spyOn(agyLifecycle, "readAgyCliVersion").mockResolvedValue("1.5.8");
-    const prepare = vi.spyOn(sidebar, "prepareAgyCli");
-    const reading = sidebar.refreshAgyCliVersion();
+    sidebar.rereadProviderModels = vi.fn(async () => {});
+    let ready!: () => void;
+    startControl.startWait = new Promise<void>(resolve => { ready = resolve; });
+    sidebar.startModelRefresh();
     const chat = sidebar.startSession();
-    await vi.waitFor(() => expect(prepare).toHaveBeenCalledTimes(2));
-    await new Promise<void>(resolve => setImmediate(resolve));
-    expect(update).toHaveBeenCalledOnce();
-    expect(update).toHaveBeenCalledWith("fake agy", "4.17.3", "4.17.2", expect.any(Function), expect.any(Function), undefined);
-    expect(startControl.agyPrograms).toEqual([]);
-    expect(version).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(3500);
+    expect(update).not.toHaveBeenCalled();
+    ready();
+    expect(await chat).toBeDefined();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(update).toHaveBeenCalledWith("fake agy", "4.17.3", "4.17.2", expect.any(Function), expect.any(Function),
+      expect.objectContaining({ signal: expect.anything() }));
+    const other = new Session();
+    other.provider = "agy";
+    other.cwd = "/repo";
+    const second = sidebar.startSession(undefined, other);
+    const reading = sidebar.refreshAgyCliVersion();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(startControl.agyPrograms).toEqual(["cli", "cli"]);
+    expect(startControl.disposes).toBe(0);
+    expect(version).toHaveBeenCalledWith("fake agy");
     finish();
     await reading;
-    expect(await chat).toBeDefined();
-    expect(startControl.agyPrograms).toEqual(["cli"]);
-    expect(version).toHaveBeenCalledWith("fake agy");
+    expect(await second).toBeDefined();
+    expect(update).toHaveBeenCalledOnce();
   });
 
   it("starts CLI sign-in on a desk and gives an unattended phone a reason", async () => {
