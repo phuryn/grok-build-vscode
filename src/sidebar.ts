@@ -14884,7 +14884,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       ? this.managedCodexRelease()?.version ?? CODEX_MANAGED_VERSION
       : CLAUDE_PINNED_CLI_VERSION;
     if (!versionIsOlder(installed, target)) return;
-    this.cloudCliAutoUpdates = this.afterForegroundChat(() => this.runCloudCliAutoUpdate(provider, installed, target))
+    // One after the other: an update is skipped while another one runs.
+    this.cloudCliAutoUpdates = (this.cloudCliAutoUpdates ?? Promise.resolve())
+      .then(() => this.afterForegroundChat(() => this.runCloudCliAutoUpdate(provider, installed, target)))
       .catch((error) => this.host.appendLine(`[${provider}] automatic update failed: ${errorDetail(error)}`));
   }
 
