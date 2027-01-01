@@ -111,6 +111,7 @@ export interface CloudUpdateSession {
   pendingExitPlans: { size: number };
   priming: boolean;
   queuedSends: readonly unknown[];
+  agentMessages?: { hasMessages: boolean };
 }
 
 interface CloudHostActivity<S> {
@@ -145,6 +146,8 @@ export function cloudHostBusyReason<S extends CloudUpdateSession>(sessions: Iter
       const info = describeSession?.(s);
       return `A message${info?.agent ? ` to ${info.agent}` : ""} is queued to send${inConversation(info?.title)}.`;
     }
+    // Held in memory only, so a restart would lose it.
+    if (s.agentMessages?.hasMessages) return sessionReason(s, "has a message from another agent waiting");
   }
   if (runningCommand) {
     const info = runningCommand === true ? undefined : describeSession?.(runningCommand);

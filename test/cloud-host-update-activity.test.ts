@@ -322,3 +322,11 @@ it.skipIf(!relayBootstrap.length)("pins the restart-safe BOOT marker to the rela
   expect(CLOUD_UPDATE_BOOT_MARKER).toBe("cleanup_display");
   expect(relayBootstrap.map(file => readFileSync(file, "utf8")).join("\n")).toContain(`${CLOUD_UPDATE_BOOT_MARKER}() {`);
 });
+
+it("waits for a message from another agent, which a restart would lose", () => {
+  const session = new Session();
+  const reason = () => cloudHostBusyReason([session], { describeSession: () => ({ agent: "Codex", title: "Fix login" }) });
+  expect(reason()).toBeNull();
+  session.agentMessages.add({ id: "m", harness: "Claude Code", title: "Review", machine: "here", text: "Please check", senderHandle: "h" } as any);
+  expect(reason()).toBe("Codex has a message from another agent waiting in “Fix login”.");
+});
