@@ -6010,7 +6010,9 @@
     if (!cloudUpdateRequest || !cloudUpdateRequest.started || cloudUpdateRequest.timedOut) return;
     cloudUpdateTimer = setTimeout(() => {
       cloudUpdateRequest.timedOut = true;
-      state.cloudHostUpdateOutcome = "The cloud host has not confirmed its update after 15 minutes. Try reconnecting.";
+      state.cloudHostUpdateOutcome = cloudUpdateRequest.server
+        ? l10n("Your server has not confirmed the update after 15 minutes. Try reconnecting.")
+        : "The cloud host has not confirmed its update after 15 minutes. Try reconnecting.";
       saveCloudUpdateRequest();
       // An outcome is a notice about our request, not a capability advertisement.
       // With no frame on this connection, the update controls remain absent.
@@ -6024,7 +6026,7 @@
     const update = state.cloudHostUpdate;
     if (!IS_REMOTE || !update?.installed || !update.latest) return "";
     const immediate = update.busyReason !== undefined;
-    if (update.state === "available" || update.state === "failed" || (immediate && update.state === "queued")) {
+    if (update.state === "available" || update.state === "failed" || (immediate && !update.server && update.state === "queued")) {
       return immediate ? l10n("Update now") : l10n("Request update");
     }
     return "";
@@ -6034,7 +6036,7 @@
     if (!cloudHostUpdateAction()) return;
     const update = state.cloudHostUpdate;
     cloudUpdateRequest = { installed: update.installed, latest: update.latest, started: null, reconnecting: false,
-      restarts: update.busyReason !== undefined };
+      server: update.server, restarts: update.server ? !update.busyReason : update.busyReason !== undefined };
     state.cloudHostUpdateOutcome = "";
     saveCloudUpdateRequest();
     vscode.postMessage({ type: "cloudHostUpdate" });
@@ -6057,8 +6059,14 @@
     if (!IS_REMOTE) return;
     state.cloudHostUpdate = msg;
     updateSendButton();
-    if (msg.state === "updating") {
-      if (!cloudUpdateRequest) cloudUpdateRequest = { installed: msg.installed, latest: msg.latest };
+    if (msg.server && (msg.state === "queued" || msg.state === "failed")) {
+      // Neither a queued request nor a failed handoff is a live restart.
+      state.cloudHostUpdateOutcome = "";
+      cloudUpdateRequest = null;
+      clearTimeout(cloudUpdateTimer);
+      saveCloudUpdateRequest();
+    } else if (msg.state === "updating") {
+      if (!cloudUpdateRequest) cloudUpdateRequest = { installed: msg.installed, latest: msg.latest, server: msg.server };
       if (!cloudUpdateRequest.started) cloudUpdateRequest.started = Date.now();
       cloudUpdateRequest.restarts = true;
       saveCloudUpdateRequest();
@@ -6072,6 +6080,7 @@
       };
       state.cloudHostUpdateOutcome = msg.installed !== cloudUpdateRequest.installed && newer(msg.installed, cloudUpdateRequest.latest)
         ? "Updated to " + msg.installed
+        : msg.server ? l10n("Your server reconnected, but AFK Pilot could not confirm the update.")
         : "The cloud host came back " + (msg.installed ? "on " + msg.installed : "without an installed version") + ". The update was not confirmed.";
       cloudUpdateRequest = null;
       clearTimeout(cloudUpdateTimer);
@@ -6081,10 +6090,13 @@
     renderCloudHostUpdate();
   }
 
-  const CLOUD_UPDATING_TEXT = "Updating the cloud host… This page reconnects by itself when it is ready.";
+  function updatingText(server) {
+    return server ? l10n("Updating AFK Pilot on your server… This page reconnects automatically.")
+      : "Updating the cloud host… This page reconnects by itself when it is ready.";
+  }
   function cloudHostUpdateText() {
     const update = state.cloudHostUpdate;
-    if (!update) return awaitingCloudUpdate() ? CLOUD_UPDATING_TEXT : "";
+    if (!update) return awaitingCloudUpdate() ? updatingText(cloudUpdateRequest.server) : "";
     const outcome = state.cloudHostUpdateOutcome;
     const immediate = update.busyReason !== undefined;
     let status;
@@ -6096,15 +6108,15 @@
       case "queued":
         status = update.mandatory ? l10n("Required update to {0}.", update.latest) : l10n("Update to {0} requested.", update.latest);
         break;
-      case "updating": return CLOUD_UPDATING_TEXT;
+      case "updating": return updatingText(update.server);
       case "failed":
         status = outcome.startsWith("Updated to ") && !cloudUpdateRequest ? outcome
-          : update.error || outcome || "The cloud host update failed. Please try again.";
+          : update.error || outcome || (update.server ? l10n("The server update failed. Please try again.") : "The cloud host update failed. Please try again.");
         if (!immediate) return status.replace("Update now", l10n("Request update"));
         break;
       default: return outcome || (update.installed
         ? (update.latest ? "Up to date · " : "Installed · ") + update.installed
-        : "No installed cloud release to update");
+        : update.server ? l10n("Could not read the installed version.") : "No installed cloud release to update");
     }
     if (!immediate) {
       return l10n("{0} Installs after about 90 seconds without agent activity, once all work is finished and nothing is waiting for your input.", status);
@@ -6113,8 +6125,10 @@
     if (update.busyReason) {
       const reason = update.busyReason === "A helper request is waiting for your answer."
         ? l10n("A helper request is waiting for your answer.") : update.busyReason;
+      if (update.server) return l10n("{0} {1} AFK Pilot will wait until all work finishes and agents have been quiet for 90 seconds before restarting.", status, reason);
       return l10n("{0} {1} Updating now will restart the host and interrupt any ongoing work.", status, reason);
     }
+    if (update.server) return l10n("{0} The update restarts AFK Pilot on your server.", status);
     return l10n("{0} Update now restarts the cloud host.", status);
   }
 
@@ -24647,7 +24661,8 @@ ${fullText}`
     }
     const vibe = state.activeProvider === "vibe" && call?._meta?.effect_kind === "user_question";
     const result = vibe ? call.rawOutput : undefined;
-    if (result?.cancelled === true) {
+    // Grok reports a skipped question as this text, addressed to the agent.
+    if (result?.cancelled === true || /^\s*User declined to answer the questions/.test(answerText || "")) {
       el._questionTitle.textContent = l10n("Skipped");
       el._answered = true;
       return;
@@ -26467,6 +26482,7 @@ ${fullText}`
     const kind = /: (send|queueSend|steerSend) failed — /.exec(msg.text)?.[1];
     const unavailable = msg.code === "interrupted-send" ||
       msg.text === "The cloud host is updating. Please wait for it to reconnect." ||
+      msg.text === "AFK Pilot is updating on your server. Please wait for it to reconnect." ||
       msg.text === "That project folder is no longer open on the desktop. Select another project to continue.";
     for (const waiting of remoteSendWaits()) {
       if (unavailable || kind === waiting.kind || (msg.code === SESSION_SUPERSEDED_CODE &&
@@ -30462,10 +30478,6 @@ ${fullText}`
           const live = restoredEl._replacedBy;
           // A timeout ends the call the same way; its card keeps what was typed.
           if (live?._outcome === "accepted" && !live._showsAnswer && restoredEl._answered) {
-            if (/^\s*User declined to answer the questions/.test(toolUpdateText(msg.call))) {
-              restoredEl._questionTitle.textContent = l10n("Skipped");
-              restoredEl.querySelector(".question-answer")?.remove();
-            }
             live.replaceWith(restoredEl);
             restoredEl._replacedBy = undefined;
           }

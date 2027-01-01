@@ -12,7 +12,7 @@ import { remoteHandoffUrl, remoteHandoffQr, type HandoffSession } from "./remote
 import type { RemoteHandoffSource } from "./protocol";
 import type { DesktopChatDraftSnapshot, DesktopMainCloseSnapshot, DesktopPaneCloseSnapshot } from "./desktop/conversation-layout";
 import { removeGatewayInstructions } from "./cloud-image-instructions";
-import { CloudHostUpdate, cloudHostBusyReason, cloudHostBootSupportsUpdate, cloudLiveWorkflowRuns, installedCloudHostVersion, parseCloudHostUpdateAttempt, removeCloudHostUpdateStamps, CLOUD_UPDATE_REFUSAL } from "./cloud-host-update";
+import { CloudHostUpdate, cloudHostBusyReason, hostUpdateFiles, cloudLiveWorkflowRuns, installedCloudHostVersion, parseCloudHostUpdateAttempt } from "./cloud-host-update";
 import { MuseBackend, withMuseCredentialBackend } from "./muse-backend";
 import { locateMuseCli, parseMuseVersionOutput } from "./muse-cli-locator";
 import { museInstallCommand } from "./muse-install";
@@ -1313,7 +1313,7 @@ export class GrokSidebar {
   private lastRealTextEditor?: HostTextEditor;
   private terminalManager = new TerminalManager({
     beforeCreate: () => {
-      if (this.cloudHostUpdate && !this.cloudHostUpdate.admitting) throw new Error(CLOUD_UPDATE_REFUSAL);
+      if (this.cloudHostUpdate && !this.cloudHostUpdate.admitting) throw new Error(this.cloudHostUpdate.refusal);
     },
   });
   private voiceRecorder?: VoiceRecorder;
@@ -1846,12 +1846,12 @@ export class GrokSidebar {
 
   private startCloudHostUpdate(): void {
     if (!isCloudEnvironment() || !this.host.exitCloudHost) return;
-    if (!cloudHostBootSupportsUpdate(os.homedir())) return;
-    const app = path.join(os.homedir(), "afkpilot");
+    const files = hostUpdateFiles(os.homedir());
+    if (!files) return;
     let record: string | undefined;
-    try { record = fs.readFileSync(path.join(app, ".afkpilot-asset"), "utf8"); }
+    try { record = fs.readFileSync(files.asset, "utf8"); }
     catch { /* Source installs have no asset record and cannot offer an update. */ }
-    const attemptPath = path.join(app, ".afkpilot-host-update-attempt");
+    const attemptPath = path.join(files.app, ".afkpilot-host-update-attempt");
     let attempt = null;
     try { attempt = parseCloudHostUpdateAttempt(fs.readFileSync(attemptPath, "utf8")); }
     catch (error) {
@@ -1861,6 +1861,7 @@ export class GrokSidebar {
       }
     }
     this.cloudHostUpdate = new CloudHostUpdate({
+      server: files.server,
       installed: installedCloudHostVersion(record),
       attempt,
       saveAttempt: (value) => {
@@ -1884,6 +1885,7 @@ export class GrokSidebar {
         const now = Date.now();
         const command = this.terminalManager.runningCommand();
         return cloudHostBusyReason(sessions, {
+          server: files.server,
           runningCommand: command && (sessions.find((s) => s.client && s.client === command.owner) ?? true),
           signingIn: this.deviceLoginInFlight() || !!this.mcpRemoteAuthorization,
           admittedWork: this.cloudHostWork + (this.providerCliUpdate || this.agentHelpers?.working ? 1 : 0),
@@ -1898,9 +1900,9 @@ export class GrokSidebar {
       maintenance: async () => {
         if (!this.uplink) throw new Error("No uplink for maintenance hold");
         await this.parkQueuedSendsForRestart();
-        return this.uplink.maintenance();
+        if (!files.server) await this.uplink.maintenance();
       },
-      removeStamp: () => removeCloudHostUpdateStamps(os.homedir()),
+      removeStamp: files.removeStamps,
       exit: () => this.host.exitCloudHost!(),
     });
   }
@@ -17196,12 +17198,20 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
 
   private async onMessage(msg: WebviewMsg, origin: MsgOrigin, clientId?: string, tab?: EditorChatTab): Promise<void> {
     if (this.cloudHostUpdate && !this.cloudHostUpdate.admitting) {
-      const refusal: HostMsg = { type: "error", text: CLOUD_UPDATE_REFUSAL,
+      const refusal: HostMsg = { type: "error", text: this.cloudHostUpdate.refusal,
         ...(msg.type === "queueSubmit" ? { submissionId: msg.submissionId, deliveryRefused: true } : {}) };
       if (msg.type === "toggleModelPin") this.post(this.modelPinsMessage());
       if (origin === "remote" && clientId) this.sendRemoteClient(clientId, refusal);
       else if (tab) this.emitEditorSession(tab.session, refusal);
       else this.post(refusal);
+      return;
+    }
+    // The restart decision must see outstanding work without counting this
+    // synchronous request itself as a new piece of work.
+    if (msg.type === "cloudHostUpdate") {
+      if (origin === "remote" && isCloudEnvironment() && Object.keys(msg).length === 1) {
+        this.cloudHostUpdate?.request();
+      }
       return;
     }
     try {
@@ -17264,12 +17274,6 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     }
     if (msg.type === "starPromptAction") {
       if (!tab) await this.handleStarPromptAction(msg, origin);
-      return;
-    }
-    if (msg.type === "cloudHostUpdate") {
-      if (origin === "remote" && isCloudEnvironment() && Object.keys(msg).length === 1) {
-        this.cloudHostUpdate?.request();
-      }
       return;
     }
     // GitHub sign-in and the repository list act on the machine's GitHub
@@ -20349,7 +20353,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       }
     }
     if (name !== "start_helper") return this.agentHelpers.call(session, name, input);
-    if (this.cloudHostUpdate && !this.cloudHostUpdate.admitting) return helperError(CLOUD_UPDATE_REFUSAL);
+    if (this.cloudHostUpdate && !this.cloudHostUpdate.admitting) return helperError(this.cloudHostUpdate.refusal);
     const agent = input.agent;
     const mode = input.mode;
     const agents = this.usableProviders();
@@ -25458,7 +25462,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     launchMatches?: () => boolean,
   ): Promise<void> {
     if (this.cloudHostUpdate && !this.cloudHostUpdate.admitting) {
-      this.emit(target ?? this.focused, { type: "error", text: CLOUD_UPDATE_REFUSAL });
+      this.emit(target ?? this.focused, { type: "error", text: this.cloudHostUpdate.refusal });
       return;
     }
     const session = target ?? this.focused;

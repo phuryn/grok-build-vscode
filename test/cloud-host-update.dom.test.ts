@@ -18,6 +18,46 @@ function request(h: Harness) {
 }
 
 describe("cloud update capability and outcome", () => {
+  it("clears the restart deadline if a server could not hand off to its launcher", () => {
+    const h = boot(); link(h, true);
+    const server = { ...available, server: true, busyReason: null };
+    dispatch(h.window, server);
+    click(h.window, banner(h)!.querySelector("button")!);
+    dispatch(h.window, { ...server, state: "updating" });
+    dispatch(h.window, { ...server, state: "failed", error: "Could not restart AFK Pilot on your server." });
+    link(h, false);
+    expect(banner(h)?.textContent).toBeUndefined();
+  });
+
+  it("shows a server update in both places, waits while queued and explains the restart offline", () => {
+    const h = boot(); link(h, true);
+    const server = { ...available, server: true, busyReason: "An agent is working." };
+    openAppSettings(h.window, h.doc);
+    click(h.window, h.doc.querySelector('[data-category="about"]')!);
+    dispatch(h.window, server);
+    const row = h.doc.querySelector('[data-id="aboutCloudHostUpdate"]')!;
+    expect(row.textContent).toContain("Server update");
+    expect(row.textContent).toContain("An agent is working.");
+    expect(row.textContent).not.toMatch(/cloud|interrupt/i);
+    expect(banner(h)?.querySelector("button")?.textContent).toBe("Update now");
+    click(h.window, banner(h)!.querySelector("button")!);
+    expect(h.posted).toContainEqual({ type: "cloudHostUpdate" });
+    dispatch(h.window, { ...server, state: "queued" });
+    expect(banner(h)?.textContent).toContain("90 seconds");
+    expect(banner(h)?.querySelector("button")).toBeNull();
+    link(h, false);
+    expect(banner(h)).toBeNull();
+    link(h, true, 2);
+    dispatch(h.window, { ...server, state: "updating", busyReason: null });
+    link(h, false, 2);
+    expect(banner(h)?.textContent).toContain("Updating AFK Pilot on your server");
+    link(h, true, 3);
+    dispatch(h.window, { ...server, state: "failed", error: "4.13.0 is still running.", busyReason: null });
+    expect(banner(h)?.textContent).toContain("4.13.0 is still running.");
+    expect(banner(h)?.textContent).not.toMatch(/cloud/i);
+    expect(banner(h)?.querySelector("button")?.textContent).toBe("Update now");
+  });
+
   it("uses frame arrival, never the host version or cloud hint", () => {
     const h = boot(true, (win) => { (win as any).grokCloudHost = true; });
     dispatch(h.window, { type: "initialState", extVersion: "99.0.0", hostKind: "desktop" });

@@ -30,6 +30,7 @@ const wsMock = vi.hoisted(() => {
     }
     send(raw: string, done?: (error?: Error) => void) { this.sent.push(raw); done?.(); }
     close() {}
+    terminate = vi.fn(() => this.emit("close", 1006));
   }
   return { FakeWebSocket, sockets };
 });
@@ -63,6 +64,58 @@ function makeUplink(overrides: Partial<ConstructorParameters<typeof RemoteUplink
     ...overrides,
   });
 }
+
+describe("uplink deadlines", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    wsMock.sockets.length = 0;
+    return () => { vi.useRealTimers(); };
+  });
+
+  it.each(["opening", "admission"])("bounds %s even if the relay pings before self", phase => {
+    const uplink = makeUplink();
+    uplink.start();
+    const [ws] = wsMock.sockets;
+    vi.advanceTimersByTime(20_000);
+    if (phase === "admission") {
+      ws.emit("open");
+      ws.emit("ping");
+      ws.emit("message", '{"t":"clients","count":0}');
+    }
+    vi.advanceTimersByTime(11_000);
+    expect(ws.terminate).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(1_000);
+    expect(wsMock.sockets).toHaveLength(2);
+    uplink.dispose();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("waits for the first ping on each admission and drains queued traffic before timing out", () => {
+    const uplink = makeUplink();
+    uplink.start();
+    const [ws] = wsMock.sockets;
+    ws.emit("open");
+    ws.emit("message", '{"t":"self","deviceId":"desk"}');
+    vi.advanceTimersByTime(600_000);
+    expect(ws.terminate).not.toHaveBeenCalled();
+    ws.emit("ping");
+    vi.advanceTimersByTime(89_000);
+    ws.emit("ping");
+    vi.advanceTimersByTime(90_000);
+    ws.emit("message", '{"t":"unknown"}');
+    vi.advanceTimersByTime(89_000);
+    expect(ws.terminate).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(3_000);
+    expect(ws.terminate).toHaveBeenCalledOnce();
+    const next = wsMock.sockets[1];
+    next.emit("open");
+    next.emit("message", '{"t":"self","deviceId":"desk"}');
+    vi.advanceTimersByTime(600_000);
+    expect(next.terminate).not.toHaveBeenCalled();
+    uplink.dispose();
+  });
+});
 
 describe("RemoteUplink client identity and targeted sends", () => {
   beforeEach(() => { wsMock.sockets.length = 0; });
@@ -1204,6 +1257,7 @@ describe("saying \"still working\" while a turn is in flight", () => {
     uplink.start();
     const ws = wsMock.sockets[wsMock.sockets.length - 1];
     ws.emit("open");
+    ws.emit("message", '{"t":"self","deviceId":"desk"}');
     ws.sent.length = 0; // drop the hello
     return { uplink, ws };
   };

@@ -1,5 +1,5 @@
 import type { HostMsg } from "./protocol";
-import { promises as fs, readFileSync } from "node:fs";
+import { existsSync, promises as fs, readFileSync } from "node:fs";
 import * as path from "node:path";
 import { agentAwaitsPermission } from "./agent-helper-policy";
 
@@ -8,6 +8,32 @@ export const CLOUD_UPDATE_BOOT_MARKER = "cleanup_display";
 export function cloudHostBootSupportsUpdate(home: string): boolean {
   try { return readFileSync(path.join(home, "afkpilot-boot.sh"), "utf8").includes(CLOUD_UPDATE_BOOT_MARKER); }
   catch { return false; }
+}
+
+export function hostUpdateFiles(home: string, env: NodeJS.ProcessEnv = process.env) {
+  // Older service launchers already export APPDIR. A server installation in
+  // the same home alone must never opt another host into restarting.
+  const legacy = path.join(home, ".local", "share", "afk-pilot-server");
+  const server = env.GROK_SERVER_UPDATE_DIR ||
+    (env.APPDIR === path.join(legacy, "squashfs-root") ? legacy : undefined);
+  if (server) {
+    if (!path.isAbsolute(server) || !existsSync(path.join(server, "owner")) || !existsSync(path.join(server, "run"))) return;
+    return {
+      server: true, app: server, asset: path.join(server, "asset"),
+      removeStamps: async () => {
+        const agents = path.join(server, "agents");
+        const names = await fs.readdir(agents).catch(error => {
+          if (error.code === "ENOENT") return [];
+          throw error;
+        });
+        for (const name of names) if (name.endsWith(".checked")) await removeStamp(path.join(agents, name));
+        await removeStamp(path.join(server, "host-checked"));
+      },
+    };
+  }
+  if (!cloudHostBootSupportsUpdate(home)) return;
+  const app = path.join(home, "afkpilot");
+  return { server: false, app, asset: path.join(app, ".afkpilot-asset"), removeStamps: () => removeCloudHostUpdateStamps(home) };
 }
 
 export const CLOUD_WORKFLOW_SILENCE_MS = 30 * 60_000;
@@ -30,19 +56,20 @@ export function cloudLiveWorkflowRuns(sessions: Iterable<{ buffer: readonly Host
   return count;
 }
 
+async function removeStamp(stamp: string): Promise<void> {
+  try { await fs.unlink(stamp); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+}
+
 /** BOOT rechecks the host and reinstalls agent CLIs after this handoff. */
 export async function removeCloudHostUpdateStamps(home: string): Promise<void> {
-  for (const stamp of [path.join(home, "afkpilot", ".afkpilot-host-checked"),
-    path.join(home, ".afkpilot-agents-updated")]) {
-    try { await fs.unlink(stamp); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-  }
+  await removeStamp(path.join(home, "afkpilot", ".afkpilot-host-checked"));
+  await removeStamp(path.join(home, ".afkpilot-agents-updated"));
 }
 
 export type CloudHostUpdateState = Extract<HostMsg, { type: "cloudHostUpdateState" }>;
 const HOUR = 3_600_000;
 const CLIENT_THROTTLE = 300_000;
-export const CLOUD_UPDATE_REFUSAL = "The cloud host is updating. Please wait for it to reconnect.";
 
 export interface CloudHostUpdateAttempt { target: string; at: number }
 
@@ -87,6 +114,7 @@ export interface CloudUpdateSession {
 }
 
 interface CloudHostActivity<S> {
+  server?: boolean;
   runningCommand?: true | S;
   signingIn?: boolean;
   admittedWork?: number;
@@ -99,7 +127,7 @@ interface CloudHostActivity<S> {
 
 /** Automatic restarts require no blocker, including in background sessions. */
 export function cloudHostBusyReason<S extends CloudUpdateSession>(sessions: Iterable<S>, {
-  runningCommand, signingIn, admittedWork = 0, liveWorkflow, backgroundWork, lastAgentActivity = -Infinity, now = 0, describeSession,
+  server, runningCommand, signingIn, admittedWork = 0, liveWorkflow, backgroundWork, lastAgentActivity = -Infinity, now = 0, describeSession,
 }: CloudHostActivity<S> = {}): string | null {
   const inConversation = (title?: string) => title ? ` in “${title}”` : "";
   const sessionReason = (s: S, action: string) => {
@@ -128,7 +156,7 @@ export function cloudHostBusyReason<S extends CloudUpdateSession>(sessions: Iter
     return `A ${info?.agent ? info.agent + " " : ""}workflow is running${inConversation(info?.title)}.`;
   }
   if (backgroundWork) return sessionReason(backgroundWork, "is working in the background");
-  if (admittedWork > 0) return "The cloud host is finishing work in progress.";
+  if (admittedWork > 0) return server ? "AFK Pilot is finishing work in progress." : "The cloud host is finishing work in progress.";
   if (now - lastAgentActivity < CLOUD_AGENT_QUIET_MS) {
     return "Waiting for 90 seconds of quiet after the last agent activity.";
   }
@@ -136,6 +164,7 @@ export function cloudHostBusyReason<S extends CloudUpdateSession>(sessions: Iter
 }
 
 interface Options {
+  server?: boolean;
   installed: string | null;
   attempt?: CloudHostUpdateAttempt | null;
   /** Small synchronous record: persist before exit; null clears a completed attempt. */
@@ -189,7 +218,11 @@ export class CloudHostUpdate {
     this.timer.unref?.();
   }
 
-  get snapshot(): CloudHostUpdateState { return { ...this.state }; }
+  get snapshot(): CloudHostUpdateState { return this.opts.server ? { ...this.state, server: true } : { ...this.state }; }
+  get refusal(): string {
+    return this.opts.server ? "AFK Pilot is updating on your server. Please wait for it to reconnect."
+      : "The cloud host is updating. Please wait for it to reconnect.";
+  }
   get admitting(): boolean { return !this.applying; }
 
   private automaticRetryHeld(): boolean {
@@ -200,6 +233,7 @@ export class CloudHostUpdate {
 
   private attemptFailureText(mandatory = false): string {
     return `The update to ${this.attempt!.target} did not finish installing. `
+      + (this.opts.server ? `AFK Pilot ${this.state.installed} is still running. ` : "")
       + (mandatory ? "It will retry automatically in about an hour — or press Update now."
         : "Press Update now to try again.");
   }
@@ -260,6 +294,14 @@ export class CloudHostUpdate {
     if (this.disposed || this.applying || !this.state.installed || !this.state.latest
       || compareCloudVersions(this.state.installed, this.state.latest) >= 0
       || !["available", "queued", "failed"].includes(this.state.state)) return;
+    // On personal servers even a stale or repeated press must respect live work.
+    if (this.opts.server) {
+      const busyReason = this.opts.busyReason();
+      if (busyReason !== null) {
+        void this.publishState({ ...this.state, state: "queued", busyReason, error: undefined }).catch(() => {});
+        return;
+      }
+    }
     this.startApply();
   }
 
@@ -307,7 +349,8 @@ export class CloudHostUpdate {
     } catch {
       this.applying = false;
       await this.publishState({ ...this.state, state: "failed", busyReason: this.opts.busyReason(),
-        error: "Could not restart the cloud host to update. Please try again." }).catch(() => {});
+        error: this.opts.server ? "Could not restart AFK Pilot on your server. Please try again."
+          : "Could not restart the cloud host to update. Please try again." }).catch(() => {});
     }
   }
 

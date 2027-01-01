@@ -1753,7 +1753,7 @@
     {
       id: "aboutCloudHostUpdate",
       category: "about",
-      title: l10n("Cloud host update"),
+      title: (s) => s?.cloudHostUpdate?.server ? l10n("Server update") : l10n("Cloud host update"),
       kind: "action",
       actionLabel: (s) => s.cloudHostUpdateAction,
       visible: (s, env) => !!(env && env.isRemote && s.cloudHostUpdateAction),
@@ -1763,7 +1763,7 @@
     {
       id: "aboutCloudHostUpdateStatus",
       category: "about",
-      title: l10n("Cloud host update"),
+      title: (s) => s?.cloudHostUpdate?.server ? l10n("Server update") : l10n("Cloud host update"),
       kind: "status",
       visible: (s, env) => !!(env && env.isRemote && s.cloudHostUpdate && !s.cloudHostUpdateAction),
       describe: (s) => s.cloudHostUpdateText,

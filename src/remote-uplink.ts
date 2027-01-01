@@ -56,6 +56,9 @@ import {
  * minute, and this only has to beat that.
  */
 export const WORKING_HEARTBEAT_MS = 30_000;
+const ADMISSION_MS = 30_000;
+const RELAY_SILENCE_MS = 90_000; // three normal ping intervals
+const DRAIN_MS = 1_000;
 
 export interface RemoteUplinkAuth {
   /** Currently authorized session/repo cwds (open folders + worktrees). */
@@ -199,6 +202,7 @@ export class RemoteUplink {
   /** When the live socket opened, so a close can tell healthy from flapping. */
   private openedAt = 0;
   private reconnectTimer?: NodeJS.Timeout;
+  private relayDeadline?: NodeJS.Timeout;
   private disposed = false;
   private awaitingRosterCount = false;
   private workingTimer?: NodeJS.Timeout;
@@ -462,6 +466,7 @@ export class RemoteUplink {
     this.clientTransports.clear();
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = undefined;
+    clearTimeout(this.relayDeadline);
     if (this.workingTimer) clearInterval(this.workingTimer);
     this.workingTimer = undefined;
     try {
@@ -590,6 +595,28 @@ export class RemoteUplink {
     const url = buildUplinkUrl(this.opts.relayUrl, this.opts.token);
     const ws = new WebSocket(url);
     this.ws = ws;
+    let admitted = false;
+    let sawPing = false;
+    const watch = (delay: number) => {
+      clearTimeout(this.relayDeadline);
+      this.relayDeadline = setTimeout(() => {
+        // After sleep the timer can run before the socket is polled. Give
+        // buffered traffic a chance to cancel expiry, even after a long stall.
+        this.relayDeadline = setTimeout(() => {
+          if (this.disposed || this.ws !== ws) return;
+          this.opts.log(admitted ? "[remote] relay went silent" : "[remote] uplink admission timed out");
+          ws.terminate();
+        }, DRAIN_MS);
+        this.relayDeadline.unref();
+      }, delay);
+      this.relayDeadline.unref();
+    };
+    watch(ADMISSION_MS);
+    ws.on("ping", () => {
+      if (this.disposed || this.ws !== ws) return;
+      sawPing = true;
+      if (admitted) watch(RELAY_SILENCE_MS);
+    });
     const peer = this.opts.onPeerRequest && new RemotePeerConnection(
       () => this.deviceId,
       (frame) => {
@@ -613,6 +640,7 @@ export class RemoteUplink {
     });
     ws.on("message", (raw) => {
       if (this.disposed || this.ws !== ws) return;
+      if (admitted && sawPing) watch(RELAY_SILENCE_MS);
       const frame = parseRelayFrame(raw.toString());
       if (!frame) return;
       switch (frame.t) {
@@ -622,6 +650,11 @@ export class RemoteUplink {
           peer?.accept(frame);
           return;
         case "self":
+          if (!admitted) {
+            admitted = true;
+            if (sawPing) watch(RELAY_SILENCE_MS);
+            else clearTimeout(this.relayDeadline);
+          }
           this.deviceId = frame.deviceId;
           this.alerts = frame.alerts === true;
           this.heldElsewhere = false;
@@ -669,6 +702,7 @@ export class RemoteUplink {
     });
     ws.on("close", (code) => {
       if (this.disposed || this.ws !== ws) return;
+      clearTimeout(this.relayDeadline);
       this.ws = undefined;
       this.queueDeliveryAvailable = false;
       peer?.close();

@@ -26,7 +26,7 @@ afterEach(() => {
 
 function fixture(boot: string | null = `${CLOUD_UPDATE_BOOT_MARKER}() { :; }`, provider: Session["provider"] = "grok") {
   if (boot !== null) writeFileSync(join(home, "afkpilot-boot.sh"), boot);
-  mkdirSync(join(home, "afkpilot"));
+  mkdirSync(join(home, "afkpilot"), { recursive: true });
   writeFileSync(join(home, "afkpilot", ".afkpilot-asset"), "Grok-Build-Desktop-4.13.0-linux-x86_64.AppImage");
   const sidebar = Object.create(GrokSidebar.prototype) as any;
   const session = new Session(); session.provider = provider;
@@ -51,6 +51,81 @@ function fixture(boot: string | null = `${CLOUD_UPDATE_BOOT_MARKER}() { :; }`, p
   }));
   return { sidebar, session, client, workflow, update: sidebar.cloudHostUpdate, exit: sidebar.host.exitCloudHost };
 }
+
+function serverInstall() {
+  const app = join(home, ".local", "share", "afk-pilot-server");
+  mkdirSync(join(app, "agents"), { recursive: true });
+  vi.stubEnv("GROK_SERVER_UPDATE_DIR", app);
+  const stamps = ["host-checked", ...["grok", "claude", "codex", "muse"].map(a => join("agents", a + ".checked"))];
+  const keep = ["owner", "device", "run", "agents/credentials", "projects", "other.checked"];
+  for (const file of [...stamps, ...keep]) writeFileSync(join(app, file), "keep");
+  writeFileSync(join(app, "asset"), "https://example.test/Grok-Build-Desktop-4.12.0-linux-x86_64.AppImage\n");
+  return { app, stamps, keep, attempt: join(app, ".afkpilot-host-update-attempt") };
+}
+
+it.each([false, true])("personal server waits for idle even on repeated remote presses (required=%s)", async mandatory => {
+  const { app, stamps, keep, attempt } = serverInstall();
+  vi.mocked(fetch).mockResolvedValue({ ok: true, json: async () => ({ latest: "4.13.1", mandatoryBelow: mandatory ? "4.13.1" : null }) } as Response);
+  const h = fixture(null);
+  expect(h.update).toBeDefined();
+  h.session.turnToken = {};
+  await h.update.check();
+  expect(h.update.snapshot).toMatchObject({ server: true, installed: "4.12.0", state: mandatory ? "queued" : "available" });
+  for (let i = 0; i < 2; i++) h.sidebar.handleRemoteMessage("phone", { type: "cloudHostUpdate" });
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(h.update.snapshot).toMatchObject({ state: "queued", busyReason: expect.stringContaining("working") });
+  expect(h.update.admitting).toBe(true);
+  h.session.turnToken = undefined;
+  h.session.queuedSends = [{ text: "next", chips: [] }];
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(h.update.snapshot.busyReason).toContain("queued");
+  h.session.queuedSends = [];
+  h.sidebar.cloudLastAgentActivity = Date.now();
+  await vi.advanceTimersByTimeAsync(89_999);
+  expect(h.exit).not.toHaveBeenCalled();
+  expect(existsSync(attempt)).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  await vi.waitFor(() => expect(h.exit).toHaveBeenCalledOnce());
+  expect(h.sidebar.uplink.maintenance).not.toHaveBeenCalled();
+  expect(h.sidebar.uplink.publishCloudUpdate).toHaveBeenLastCalledWith(expect.objectContaining({ state: "updating", server: true }));
+  expect(JSON.parse(readFileSync(attempt, "utf8")).target).toBe("4.13.1");
+  for (const stamp of stamps) expect(existsSync(join(app, stamp))).toBe(false);
+  for (const file of keep) expect(readFileSync(join(app, file), "utf8")).toBe("keep");
+  expect(readFileSync(join(app, "asset"), "utf8")).toContain("4.12.0");
+  h.update.dispose();
+
+  const fallback = fixture(null);
+  expect(fallback.update.snapshot).toMatchObject({ server: true, state: "failed", error: expect.stringContaining("4.12.0 is still running") });
+  await fallback.update.check();
+  expect(fallback.exit).not.toHaveBeenCalled();
+  fallback.update.dispose();
+  writeFileSync(join(app, "asset"), "Grok-Build-Desktop-4.13.1-linux-x86_64.AppImage");
+  expect(fixture(null).update.snapshot).toMatchObject({ server: true, installed: "4.13.1", state: "current" });
+  expect(existsSync(attempt)).toBe(false);
+});
+
+it("does not count the Update now press itself as server work, and fails closed on a stamp error", async () => {
+  const { app } = serverInstall();
+  mkdirSync(join(app, "agents", "blocked.checked"));
+  vi.mocked(fetch).mockResolvedValue({ ok: true, json: async () => ({ latest: "4.13.1" }) } as Response);
+  const h = fixture(null);
+  await h.update.check();
+  h.sidebar.handleRemoteMessage("phone", { type: "cloudHostUpdate" });
+  await vi.waitFor(() => expect(h.update.snapshot.state).toBe("failed"));
+  expect(h.sidebar.uplink.publishCloudUpdate.mock.calls.map(([frame]: any[]) => frame.state))
+    .toEqual(["available", "updating", "failed"]);
+  expect(h.update.snapshot.error).not.toContain("cloud");
+  expect(h.update.admitting).toBe(true);
+  expect(h.exit).not.toHaveBeenCalled();
+});
+
+it("recognizes the existing server launcher only for its own running AppImage", () => {
+  const { app } = serverInstall();
+  vi.stubEnv("GROK_SERVER_UPDATE_DIR", "");
+  expect(fixture(null).update).toBeUndefined();
+  vi.stubEnv("APPDIR", join(app, "squashfs-root"));
+  expect(fixture(null).update?.snapshot).toMatchObject({ server: true, installed: "4.12.0" });
+});
 
 it.each([null, "#!/bin/sh\nXvfb :99 &\nexec host", "directory"])(
   "old, missing or unreadable BOOT offers nothing and ignores the floor (%s)", async boot => {

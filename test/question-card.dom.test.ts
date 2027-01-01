@@ -111,6 +111,12 @@ describe("question card (real chat.js in a DOM)", () => {
     expect(h.cards()).toEqual([["Skipped", undefined]]);
   });
 
+  it("reopens a skipped Grok question from its tool call alone as skipped", () => {
+    const h = grokAsk();
+    h.replay(declined);
+    expect(h.cards()).toEqual([["Skipped", undefined]]);
+  });
+
   it.each([["before", true], ["after", false]])("keeps a typed answer when Grok times out, result %s the closure", (_, first) => {
     const h = grokAsk();
     h.replay(h.request);
