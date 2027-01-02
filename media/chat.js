@@ -11334,8 +11334,12 @@
     }
   }
 
+  function hasProjectChoice(project) {
+    return canAddProjectFolder() || state.repos.some(r => r.available && !sameCwd(r.cwd, project.cwd));
+  }
+
   function paintChatStart(box, project, hasMenu) {
-    const choice = project && (canAddProjectFolder() || state.repos.some(r => r.available && !sameCwd(r.cwd, project.cwd)));
+    const choice = project && hasProjectChoice(project);
     if (!box.firstChild) {
       box.innerHTML = `<div class="chat-start-field">
         <button type="button" class="icon-btn" data-action="add" aria-label="${escapeHtml(l10n("Add context"))}">${ICON.plus}</button>
@@ -11478,17 +11482,16 @@
     // actions need the new host identity before they can be used.
     if (pendingNewOpen?.phoneNew && !pendingNewOpen.fromProjectSheet && phonePage()) {
       const repo = state.repos.find(r => sameCwd(r.cwd, pendingNewOpen.repoCwd));
-      return repo ? { repo, canSwitch: state.hostCaps?.newSessionInProject && state.repos.some(
-        other => other.available && !sameCwd(other.cwd, repo.cwd)), where: null } : null;
+      return repo ? { repo, canSwitch: state.hostCaps?.newSessionInProject && hasProjectChoice(repo), where: null } : null;
     }
     const named = state.sessionName;
     const newChat = named?.sessionId === state.activeSessionId && named?.newChat === true && !named.hasHistory;
-    if (openingChat || !touchRailLayout() || editorChat || visibleUserBubbleCount() > 0 || (!newChat && whereBtn.hidden)) return null;
+    if (openingChat || !touchRailLayout() || editorChat || composerClosed() || visibleUserBubbleCount() > 0 || (!newChat && whereBtn.hidden)) return null;
     const cwd = named?.repoCwd || named?.cwd || state.activeRepoCwd || state.selectedRepoCwd;
-    const repo = openConversationProject() || state.repos.find(r => sameCwd(r.cwd, cwd));
+    const project = openConversationProject();
+    const repo = project || state.repos.find(r => sameCwd(r.cwd, cwd));
     if (!repo) return null;
-    const canSwitch = !!(newChat && railAvailable() && state.hostCaps?.newSessionInProject && openConversationProject() &&
-      state.repos.some(other => other.available && !sameCwd(other.cwd, repo.cwd)));
+    const canSwitch = !!(newChat && railAvailable() && project && hasProjectChoice(project));
     const where = whereBtn.hidden ? null : desktopWorktreeOptions();
     return { repo, canSwitch, where };
   }
@@ -11621,7 +11624,7 @@
     const row = document.createElement("button");
     row.type = "button";
     row.className = "toolbar-popover-item project-choice-row";
-    if (value === undefined) row.setAttribute("aria-pressed", String(!!current));
+    if (value === undefined && current != null) row.setAttribute("aria-pressed", String(!!current));
     const copy = `<span class="project-choice-label">${escapeHtml(label)}</span>`;
     row.innerHTML = `<span class="project-choice-mark rail-twisty">${icon || ""}</span>` +
       (description ? `<span class="rail-menu-text">${copy}<small class="rail-menu-desc">${escapeHtml(description)}</small></span>` : copy) +
@@ -11697,6 +11700,16 @@
     let rowOrder = null;
     function rootPage({ repo, canSwitch, where }, focusKey) {
       const content = document.createElement("div");
+      function section(title) {
+        const heading = document.createElement("div");
+        heading.className = "rail-menu-heading";
+        heading.textContent = title;
+        const group = document.createElement("div");
+        group.className = "picker-group";
+        nameGroup(group, title);
+        content.append(heading, group);
+        return group;
+      }
       const whereRows = [];
       if (canSwitch) {
         const group = document.createElement("div");
@@ -11728,12 +11741,7 @@
         content.appendChild(group);
       }
       if (where) {
-        const heading = document.createElement("div");
-        heading.className = "rail-menu-heading";
-        heading.textContent = l10n("Where");
-        const group = document.createElement("div");
-        group.className = "picker-group";
-        nameGroup(group, heading.textContent);
+        const group = section(l10n("Where"));
         for (const [id, label, icon] of [["project", l10n("Project folder"), ICON.folder], ["worktree", l10n("New worktree"), ICON.gitBranch]]) {
           const row = projectChoiceRow(label, icon, where.where === id, () => {
             if (!liveContext()?.where) return;
@@ -11744,13 +11752,26 @@
           whereRows.push(row);
           group.appendChild(row);
         }
-        content.append(heading, group);
+      }
+      const add = canSwitch ? railAddProjectItems(true) : [];
+      if (add.length) {
+        const group = section(l10n("Or add a project"));
+        for (const item of add) {
+          group.appendChild(projectChoiceRow(item.label, item.icon, null, () => {
+            if (!liveContext()?.canSwitch) return;
+            replaceLayer(() => {
+              closeProjectSheet();
+              item.onSelect();
+            });
+          }, undefined, item.description));
+        }
       }
       const focus = focusKey && [...content.querySelectorAll("button")].find(row => !row.disabled && row.dataset.sheetRow === focusKey);
       show(l10n("Project"), content, null, focus);
       const catalog = state.repos;
+      const caps = state.hostCaps;
       sheet._refresh = current => {
-        if (catalog !== state.repos || current.canSwitch !== canSwitch || !!current.where !== !!where) {
+        if (catalog !== state.repos || caps !== state.hostCaps || current.canSwitch !== canSwitch || !!current.where !== !!where) {
           rootPage(current, document.activeElement?.dataset.sheetRow);
           return;
         }
