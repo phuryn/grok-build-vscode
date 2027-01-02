@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
   One-command release for grok-build-vscode — encodes the standing
-  "release push to main" procedure from CLAUDE.md so it doesn't have to be
+  "release push to main" procedure from docs/releasing.md so it doesn't have to be
   orchestrated by hand each time.
 
 .DESCRIPTION
@@ -135,7 +135,7 @@ if (-not $NoTest) {
   } else {
     Step "SKIPPING the Extension Host smoke (-SkipIntegration) - CI still runs it, but only AFTER the release is public"
   }
-  # The real-grok suite is a mandatory part of the release gate (CLAUDE.md § Publishing).
+  # The real-grok suite is a mandatory part of the release gate (docs/releasing.md).
   # It spawns the actual CLI, so it can only run where grok is logged in — hence the
   # explicit -SkipLive escape hatch, but the DEFAULT is to run it so it can't be
   # silently forgotten under release pressure. A live FAIL (non-zero exit) aborts the

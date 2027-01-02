@@ -47,7 +47,7 @@ relay retains its existing keys. Link a development relay once through its
 own link flow.
 Details live in the header of `scripts/lifecycle-host.mjs`.
 
-Full test taxonomy: **[CLAUDE.md](../CLAUDE.md#test-taxonomy--three-layers)**.
+Full test taxonomy: **[releasing.md](releasing.md#the-test-layers-a-release-relies-on)**.
 Architecture: **[architecture.md](architecture.md)**.
 Desktop packaging: **[desktop.md](desktop.md)**.
 

@@ -89,7 +89,7 @@ if [ "$NO_TEST" -eq 0 ]; then
   else
     step "SKIPPING the Electron desktop gate (--skip-screens) - nothing else exercises the packaged app"
   fi
-  # The real-grok suite is a mandatory part of the release gate (CLAUDE.md § Publishing).
+  # The real-grok suite is a mandatory part of the release gate (docs/releasing.md).
   # It spawns the actual CLI, so it only runs where grok is logged in — hence --skip-live,
   # but the DEFAULT runs it so it can't be silently forgotten under release pressure. A live
   # FAIL aborts (set -e); an in-suite SKIP (no subscription / grok declined) is exit 0.
