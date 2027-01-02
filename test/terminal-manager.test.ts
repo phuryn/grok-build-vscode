@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import * as os from "node:os";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -157,11 +157,19 @@ describe("TerminalManager", () => {
   // agent assumed a command it interrupted had actually succeeded.
   it("reports a non-zero exit code when a running process is killed", async () => {
     const m = new TerminalManager();
-    const { terminalId } = m.create({ command: nodeEval("setInterval(()=>{}, 1000)") });
-    await new Promise((r) => setTimeout(r, 150)); // let it start
+    const { terminalId } = m.create({ command: nodeEval("console.log(process.pid); setInterval(()=>{}, 1000)") });
+    // Kill only once node itself runs. On Windows `taskkill /T` misses a child
+    // PowerShell starts a moment later; that orphan then ran forever and kept
+    // the program that launched the suite open.
+    const pid = await vi.waitFor(() => {
+      const printed = m.output(terminalId).output.match(/\d+/);
+      expect(printed).not.toBeNull();
+      return Number(printed![0]);
+    }, { timeout: 15_000 });
     m.kill(terminalId);
     const { exitCode } = await m.waitForExit(terminalId);
     expect(exitCode).not.toBe(0);
+    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 5_000 });
     m.release(terminalId);
   });
 });

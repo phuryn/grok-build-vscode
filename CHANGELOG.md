@@ -14,6 +14,7 @@
 ### Fixed
 
 - A photo you add while a new chat opens goes into that chat.
+- After you sign in to an agent again from your phone, the waiting chat starts that agent by itself.
 
 ## 5.7.0 — 2027-01-02
 

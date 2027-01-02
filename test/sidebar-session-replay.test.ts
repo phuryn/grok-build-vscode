@@ -353,6 +353,27 @@ describe("remote opening snapshot", () => {
 });
 
 describe("live state after replay without a buffered handshake", () => {
+  it.each(["grok", "codex"] as const)("replaces the fallback picker on rejoining a starting %s chat", async provider => {
+    const session = new Session();
+    session.provider = provider;
+    session.priming = true;
+    const { sidebar } = replayHost(session);
+    const h = bootWebview({ remote: true });
+    try {
+      const chip = h.doc.getElementById("gear-btn")!;
+      dispatch(h.window, { type: "otherAgentModels", provider, models: [
+        { provider: provider === "grok" ? "codex" : "grok", modelId: "other", name: "Other" },
+      ] });
+      expect(chip.textContent).toBe("Choose model");
+      for (const msg of sidebar.buildRemoteSnapshot("viewer")) dispatch(h.window, msg);
+      expect(chip.textContent).toBe("Loading…");
+      expect(chip.classList.contains("model-chip-loading")).toBe(true);
+      dispatch(h.window, { type: "session", sessionId: "started", provider, currentModelId: "test",
+        models: [{ modelId: "test", name: "Test model" }] });
+      expect(chip.textContent).toContain("Test model");
+    } finally { await h.window.happyDOM.close(); }
+  });
+
   it("only sends the reconnect readiness signal after the session and catalogs", () => {
     const { sidebar, session } = setup();
     session.buffer.unshift({ type: "initialized", info: { cliPath: "", cwd: "", version: null, init: {} } });

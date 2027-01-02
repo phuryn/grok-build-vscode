@@ -14097,6 +14097,7 @@ ${many ? `${working.length} chats are` : "A chat is"} still working. ` +
       if (!this.providerNeedsLogin?.[provider]) this.reportActivation("activation_agent_connected", provider);
       // Every view stranded by a last-provider sign-out, not just this one.
       const adopted = await this.retargetNeedsProviderSessions(provider);
+      if (session.deleted || this.sessionStartTails?.has(session)) adopted.add(session);
       // An empty conversation bound to a provider that cannot answer has
       // nothing worth preserving, so hand it to the one just connected. This
       // used to require `firstConnection`, computed from CONNECTED providers,
@@ -14111,6 +14112,7 @@ ${many ? `${working.length} chats are` : "A chat is"} still working. ` +
       const nowUsable = this.usableProviders();
       const pendingFork = this.pendingPromptHandoff(session);
       const strandedOnUnusable = !this.sessionHasConversation(session) && !pendingFork
+        && !session.client
         && !nowUsable.includes(session.provider)
         && nowUsable.includes(provider);
       // Say it worked. An empty session looks exactly like a re-check that did
@@ -14170,7 +14172,12 @@ ${many ? `${working.length} chats are` : "A chat is"} still working. ` +
 
   private async retargetNeedsProviderSessions(provider: AcpProvider): Promise<Set<Session>> {
     const targets = new Set<Session>();
+    const usable = this.usableProviders().includes(provider);
     const consider = (session: Session | undefined) => {
+      if (!session || session.client || session.deleted || this.sessionStartTails?.has(session)) return;
+      // Expiry leaves the provider selected, unlike signing out of the last
+      // account. The tab may still be away on the provider's sign-in page.
+      if (usable && session.provider === provider && !session.priming && !this.sessionHasConversation(session)) targets.add(session);
       if (session?.needsProvider) targets.add(session);
     };
     consider(this.focused);
@@ -14183,6 +14190,7 @@ ${many ? `${working.length} chats are` : "A chat is"} still working. ` +
       if (active?.needsProvider) clientOf.set(active, clientId);
     }
     if (!targets.size) return targets;
+    const retries = new Map<Session, Promise<AcpClient | undefined>>();
     // Bind and lock all of them before the first start can await, for the same
     // reason the sign-out path detaches before it starts: a send arriving
     // mid-adoption must queue against a priming session, not fall back through
@@ -14191,11 +14199,19 @@ ${many ? `${working.length} chats are` : "A chat is"} still working. ` +
       session.provider = provider;
       session.priming = true;
       this.emit(session, { type: "setBusy", value: true, locked: true });
+      if (!session.needsProvider) {
+        // Take each start lock immediately so a returning tab cannot start a
+        // second process while a different chat is still starting.
+        this.emit(session, { type: "sessionTarget", provider });
+        retries.set(session, this.startSession(undefined, session, "ensure"));
+      }
     }
+    if (retries.size) await Promise.all(retries.values());
     // `needsProvider` is cleared by a start that actually succeeds, so a refused
     // one (closed folder, missing CLI) stays adoptable by the next re-check
     // rather than becoming permanently unreachable.
     for (const session of targets) {
+      if (retries.has(session)) continue;
       const started = await this.startSession(undefined, session);
       const clientId = clientOf.get(session);
       if (clientId) {
@@ -31761,6 +31777,7 @@ ${many ? `${working.length} chats are` : "A chat is"} still working. ` +
         async (currentClientId) => {
           await new Promise<void>((resolve) => setTimeout(resolve, 0));
           if (this.remoteClients.active(currentClientId) !== session) return;
+          if (this.sessionStartTails?.has(session)) return;
           if (session.client || this.startingForRemote.has(session)) return;
           this.startingForRemote.add(session);
           this.pool.add(session);
@@ -32330,6 +32347,11 @@ ${many ? `${working.length} chats are` : "A chat is"} still working. ` +
       }
     }
     if (session && sessionCwdOk) {
+      // A returning tab may have missed the live target and still show the
+      // fallback picker. Supersede that frame even before the buffer resets.
+      if (session.priming && !session.activeSessionId && !session.client?.sessionId && !this.sessionHasConversation(session)) {
+        snap.push({ type: "sessionTarget", provider: session.provider });
+      }
       snap.push(...this.uiSnapshot(session));
     }
     const usesLegacyQueue = session && sessionCwdOk && session.queuedSendRequiresRelay

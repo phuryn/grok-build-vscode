@@ -117,6 +117,68 @@ function makeSidebar(options: {
   return sidebar;
 }
 
+describe.each(["grok", "codex"] as const)("%s device sign-in after expiry", provider => {
+  it.each(["connected", "detached", "reattached"])("starts each waiting empty chat once (%s)", async phase => {
+    const sidebar = makeSidebar({ connected: ["grok", "codex"] });
+    sidebar.providerNeedsLogin = { [provider]: true };
+    sidebar.reprobeProviderCredentials = vi.fn(async () => true);
+    sidebar.reportActivation = vi.fn();
+    sidebar.startingForRemote = new WeakSet();
+    sidebar.startModelRefresh = vi.fn();
+    const emit = vi.spyOn(sidebar, "emit");
+    const clients = sidebar.remoteClients as RemoteClientState<Session>;
+    const empty = () => Object.assign(new Session(), { provider, cwd: "/repo" });
+    sidebar.focused = empty();
+    const phone = empty(), other = empty(), history = empty(), live = empty(), starting = empty();
+    const unrelated = empty();
+    unrelated.provider = provider === "grok" ? "codex" : "grok";
+    history.hasHistory = true;
+    history.activeSessionId = "parked";
+    live.client = {} as Session["client"];
+    starting.priming = true;
+    sidebar.pool = new Set([sidebar.focused, history, live, starting, unrelated]);
+    for (const [id, chat] of [["phone", phone], ["other", other], ["history", history]] as const) {
+      clients.identify(id, "tab-" + id);
+      clients.ready(id);
+      clients.setActive(id, chat);
+    }
+    clients.detachClient("history");
+    if (phase !== "connected") clients.detachClient("phone");
+    if (phase === "reattached") {
+      sidebar.handleRemoteClientReady("new", "tab-phone");
+    }
+    // Keep the real per-chat start lock. Return from the provider's page
+    // between verification and the point where a process would be attached.
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    delete sidebar.startSession;
+    const starts: Session[] = [];
+    sidebar.startSessionBody = async (_id: unknown, chat: Session) => {
+      starts.push(chat);
+      await gate;
+      chat.priming = false;
+      chat.client = { sessionId: "ready" } as Session["client"];
+      return chat.client;
+    };
+    const send = vi.fn();
+    const login = sidebar.confirmDeviceLoginInner(provider, send, provider, () => ({ clientId: "phone", tabToken: "tab-phone" }));
+    await new Promise(resolve => setImmediate(resolve));
+    expect(send).toHaveBeenCalledWith({ status: "done" });
+    expect(starts).toContain(phone);
+    expect(starts).toContain(other);
+    expect(starts).toContain(sidebar.focused);
+    if (phase === "detached") sidebar.handleRemoteClientReady("new", "tab-phone");
+    if (phase !== "connected") {
+      await clients.runAfterSessionTransition("new", async () => {});
+      expect(clients.active("new")).toBe(phone);
+    }
+    release();
+    await login;
+    expect(starts).toHaveLength(3);
+    expect(emit).toHaveBeenCalledWith(phone, { type: "sessionTarget", provider });
+  });
+});
+
 function logout(sidebar: any, provider: "grok" | "codex" = "grok"): Promise<void> {
   return sidebar.onMessage({ type: "logout", provider }, "local");
 }

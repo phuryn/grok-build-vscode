@@ -10005,6 +10005,9 @@
   /** An existing chat the person just opened, until it is ready: no start
    *  screen flashes in between, and the status line waits until it takes long. */
   let openingChat = null;
+  // The catalog can lag a live replay. A cold resume may have only a
+  // named preview, and a stopped agent may have only the host's chat name.
+  const renderedChatId = () => renderedSessionId || state.namedResumeId || state.sessionName?.sessionId;
   function setOpeningChat(id) {
     openingChat = id || null;
     document.body.classList.toggle("chat-opening", !!openingChat);
@@ -10727,8 +10730,11 @@
 
   let firstPhonePage = true, listScroll = 0;
 
-  function showListNotice(message) {
-    $("chat-list-notice").textContent = message;
+  function showListNotice() {
+    const nav = window.grokPhoneNavigation;
+    const message = nav.offline() ? l10n("Machine offline") : nav.online() ? "" : l10n("Loading…");
+    const notice = $("chat-list-notice");
+    if (notice.textContent !== message) notice.textContent = message;
   }
 
   function leavePhoneVoice() {
@@ -10747,12 +10753,16 @@
     layoutChatList();
     if (open) {
       $("rail-scroll").scrollTop = listScroll;
-      showListNotice(window.grokPhoneNavigation.online() ? "" : l10n("Machine offline"));
+      showListNotice();
+    } else if (restoreScroll.kind !== "none" && !identityRestoring()) {
+      applyRestoreScroll();
     }
   }
 
   if (IS_REMOTE && window.grokPhoneNavigation) window.grokChatList = {
-    show: showChatList, layout: layoutChatList, hasChat: () => !!state.activeSessionId,
+    renderedChatId,
+    show: showChatList, layout: layoutChatList, hasChat: () => !!state.activeSessionId || !!input.value || !!state.chips.length,
+    status() { if (phonePage() && document.body.classList.contains("rail-open")) showListNotice(); },
     cancelStartAction: () => finishChatStart(true),
     projects(show) {
       if (show) listScroll = $("rail-scroll").scrollTop;
@@ -13439,7 +13449,7 @@
     return (event, beside = false) => {
       if (isRailPendingRow(s)) return;
       if (phonePage()) {
-        if (!window.grokPhoneNavigation.connected() && !active) return showListNotice(l10n("Machine offline"));
+        if (!window.grokPhoneNavigation.connected() && !active) return showListNotice();
         window.grokPhoneNavigation.chat();
       }
       if (browserChat) {
@@ -23421,6 +23431,7 @@ ${fullText}`
   }
 
   function captureRestoreScroll() {
+    if (phonePage() && document.body.classList.contains("rail-open")) return { ...restoreScroll };
     restoreScrollOverriddenByUser = false;
     const messages = liveTranscriptQueryAll(".msg");
     if (state.stickToBottom || !messages.length) {
@@ -23469,6 +23480,7 @@ ${fullText}`
   }
 
   function applyRestoreScroll(opts) {
+    if (phonePage() && document.body.classList.contains("rail-open")) return { applied: false, reason: "held" };
     const { kind, anchorKey, offset, fallbackTop } = restoreScroll;
     if (kind === "none") {
       if (state.stickToBottom && !identityRestoring()) scrollToBottom();
@@ -30160,6 +30172,12 @@ ${fullText}`
         // Seed the incoming agent and model ahead of its catalog. During New
         // the composer paints them once startup settles.
         const provider = shownProvider(msg.provider);
+        // The first id after sign-in belongs to the chat already on screen.
+        // Keep its picker visible instead of sending the person back to Chats.
+        if (state.onlyOtherAgents && phonePage()) {
+          firstPhonePage = false;
+          engageCompactComposer();
+        }
         state.onlyOtherAgents = false;
         if (typeof msg.modelId === "string" && msg.modelId) {
           state.currentModelId = msg.modelId;
@@ -30256,7 +30274,7 @@ ${fullText}`
         pendingSessionChromeReset = false;
         // A new chat shows its model from the start, not after another tap.
         if (next.newChat === true && !next.hasHistory && (!sameId || openingNew)) {
-          setOpeningChat(null);
+          if (!phonePage()) setOpeningChat(null);
           engageCompactComposer();
         }
         if (prev && !sameId) {
@@ -31609,7 +31627,11 @@ ${fullText}`
         // CLI work.
         if (!msg.value) { state.startupStatus = null; renderStartupStatus(); syncProviderVoice(); }
         state.busy = !!msg.value;
-        if (!state.busy && !state.replaying) setOpeningChat(null);
+        // A live turn or approval is busy but unlocked. An earlier click's
+        // replay also ends with setBusy, so check which chat actually arrived.
+        if (openingChat && !state.replaying && (phonePage()
+          ? !msg.locked && openingChat === (renderedChatId() || state.activeSessionId)
+          : !state.busy)) setOpeningChat(null);
         if (!state.busy) settleNewComposerHold();
         if (!contextPopover.hidden) renderContextPopover();
         // An @ typed while the chat was opening went unanswered: ask again.
@@ -32252,9 +32274,6 @@ ${fullText}`
         firstPhonePage = false;
         if (msg.newChat && !msg.hasHistory && !chatSetupOffer && !window.grokPhoneNavigation.targeted() &&
             !input.value && !state.chips.length) window.grokPhoneNavigation.list();
-      }
-      if (msg.type === "hostLink" && document.body.classList.contains("rail-open")) {
-        showListNotice(window.grokPhoneNavigation.online() ? "" : l10n("Machine offline"));
       }
     }
     if (SETTINGS_LIVE_MSGS.has(msg.type)) refreshSettingsOverlay();

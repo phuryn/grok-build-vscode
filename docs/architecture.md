@@ -235,13 +235,17 @@ Picking another agent's row asks in a dialog before it opens the new chat.
 rendered buffer in global storage. The ACP prompt prepends a private text block
 to the next ordinary send and the host strips it during replay. The continuation
 owns the file through deletion, including after the first send consumes the block.
-Before a new chat's agent starts, the host sends the live-only `sessionTarget` frame
+Before a new chat's agent starts, the host sends the `sessionTarget` frame
 (never buffered, never for a reopened chat) with the provider, model and effort it is
 starting, so the composer shows the chat being started rather than the one left.
 An empty chat whose agent cannot start never gets a `session` frame. When another
 connected agent can be used, the host sends `otherAgentModels` instead. It carries the
 failed provider and, for each other agent, its known models or a default entry. The linked snapshot includes that frame so a fresh page
 can identify the chat's provider and offer the same recovery picker.
+When sign-in succeeds, `retargetNeedsProviderSessions` also starts empty chats
+waiting for that agent, including those held for detached tabs. A tab returning
+during startup gets `sessionTarget` in its snapshot so the picker shows loading
+until the agent supplies its models.
 
 Every remote snapshot also carries the relay-safe `providerState` frame
 (`id` + `connected`, optional `needsLogin`, plus CLI/adapter version facts probed only while that provider is connected). Chat rows show the agent mark independently of connection count. The local Connect cards use optional `cliFound` from the existing `locatedProviders()` pass, or the existing Antigravity and Vibe installation flags. Linked pages make no claim about programs on the viewing device.
