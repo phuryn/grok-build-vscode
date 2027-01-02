@@ -11298,6 +11298,8 @@
       if (!shownAnything && !groups.recent.length && state.historyPending) root.appendChild(railNote(l10n("Loading…")));
       else if (!shownAnything && q && !groups.recent.length) {
         root.appendChild(railNote(l10n("No matches.")));
+      } else if (chatList() && !shownAnything && !groups.recent.length && window.grokPhoneNavigation.online()) {
+        root.appendChild(railNote(l10n("No sessions yet")));
       }
     } else {
       renderProjectTree(root, q, shownAnything);
@@ -13331,7 +13333,7 @@
     if (s.worktreeLabel && name.startsWith("(WT)")) name = name.slice(4).trim() || l10n("Worktree");
     label.textContent = name;
     const isPinned = sessionIsPinned(s);
-    const showProject = phonePage() || opts?.recent || opts?.showRepo;
+    const showProject = opts?.recent || opts?.showRepo;
     const cwd = showProject ? recentProjectCwd(s) || repo.cwd : repo.cwd;
     const project = showProject ? railRepoLabelFor(cwd) : undefined;
     const mark = showProject ? railSessionProjectMark(cwd) : undefined;
