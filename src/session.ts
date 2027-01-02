@@ -837,9 +837,10 @@ export function sessionModeMessage(session: Session, modeId: string): Extract<Ho
   };
 }
 
-export function subscriptionUsageMessage(session: Session): Extract<HostMsg, { type: "subscriptionUsage" }> & { hideWhenEmpty?: true } {
+export function subscriptionUsageMessage(session: Session): Extract<HostMsg, { type: "subscriptionUsage" }> {
   const windows = session.subscriptionUsage?.snapshot() ?? [];
   return { type: "subscriptionUsage",
+    ...(windows.length && session.subscriptionUsage?.accountConfirmed ? { accountConfirmed: true } : {}),
     windows: session.provider === "agy" ? agyWindowsForModel(windows, session.client?.currentModelId) : windows,
     ...(session.provider === "agy" || session.provider === "vibe" ? { hideWhenEmpty: true } : {}) };
 }

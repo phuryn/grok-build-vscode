@@ -1151,7 +1151,9 @@ body.desk:not(.desk-with-ft) .rail-action-btn { width: 24px; height: 24px; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.rail-menu-item:hover:not(:disabled) { background: var(--vscode-list-hoverBackground); }
+@media (hover: hover) and (pointer: fine) {
+  .rail-menu-item:hover:not(:disabled) { background: var(--vscode-list-hoverBackground); }
+}
 .rail-menu-item:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: -2px; }
 .rail-menu-item:disabled { opacity: .4; cursor: default; }
 .rail-menu-item.danger { color: var(--vscode-errorForeground); }
@@ -1169,14 +1171,27 @@ body.desk:not(.desk-with-ft) .rail-action-btn { width: 24px; height: 24px; }
 .rail-menu-chevron { display: inline-flex; flex: 0 0 16px; color: var(--vscode-descriptionForeground); }
 .rail-menu-chevron svg { width: 16px; height: 16px; }
 .rail-menu-backdrop { position: fixed; inset: 0; z-index: 59; background: var(--menu-card-dim); touch-action: pinch-zoom; }
-.rail-menu.rail-menu-card {
+/* Shared card geometry for session actions, Add and app settings. */
+.toolbar-popover.toolbar-menu-card {
+  position: fixed; z-index: 60; padding: 4px;
+  box-shadow: 0 10px 30px rgba(0,0,0,.4);
+}
+.rail-menu.rail-menu-card, .toolbar-menu-card.rail-menu-card {
   box-sizing: border-box; width: max-content; max-width: var(--menu-card-max); gap: 0;
   border-radius: var(--menu-card-radius); overflow: auto; overscroll-behavior: contain;
   touch-action: pan-y pinch-zoom;
 }
-.rail-menu-card .rail-menu-item {
+.toolbar-menu-card .toolbar-popover-item, .rail-menu-card .rail-menu-item {
   box-sizing: border-box; flex: none; min-height: var(--menu-card-row); padding: 0 12px;
   gap: 12px; font-size: var(--menu-card-font); line-height: 1.35; border-radius: 8px;
+}
+.toolbar-menu-card .toolbar-popover-item { white-space: normal; overflow-wrap: anywhere; }
+.toolbar-menu-card .toolbar-popover-item .gear-lead { gap: 12px; }
+.toolbar-menu-card .toolbar-popover-item :is(.gear-lead, .add-item-icon) svg {
+  width: var(--menu-card-glyph); height: var(--menu-card-glyph);
+}
+.toolbar-popover-item + .app-settings-item {
+  margin-top: var(--menu-card-gap);
 }
 .rail-menu-card .rail-menu-icon { width: var(--menu-card-glyph); height: var(--menu-card-glyph); align-items: center; justify-content: center; }
 .rail-menu-card .rail-menu-icon svg { width: 100%; height: 100%; }
@@ -1259,14 +1274,14 @@ body.desk:not(.desk-with-ft) .rail-action-btn { width: 24px; height: 24px; }
   background: var(--vscode-editorWidget-background); border-radius: 24px 24px 0 0; display: flex; flex-direction: column;
   box-sizing: border-box; border: 1px solid var(--vscode-editorWidget-border); max-height: min(680px, calc(var(--visual-viewport-height, 100dvh) - 16px));
   padding: 6px 12px max(16px, env(safe-area-inset-bottom)); font-size: 16px;
-  --picker-row-gap: 2px; --picker-group-radius: 16px; --picker-group-gap: 12px;
+  --picker-group-gap: 12px;
 }
 .project-sheet-surface > :not(.picker-page-header) { min-height: 0; overflow-y: auto; }
 .project-choice-page { display: flex; flex-direction: column; gap: 12px; }
-.project-choice-list { display: flex; flex-direction: column; gap: 2px; border-radius: var(--menu-card-radius); overflow: hidden; }
+.project-choice-list { display: flex; flex-direction: column; gap: 2px; overflow: auto; }
 .project-choice-row.toolbar-popover-item {
   display: flex; flex: none; align-items: center; text-align: start; width: 100%; min-height: var(--rail-session-height); gap: 12px;
-  box-sizing: border-box; padding: 8px 16px; margin: 0; border: 0; border-radius: 0; background: var(--picker-row-background); font-size: var(--menu-card-font);
+  box-sizing: border-box; padding: 8px 16px; margin: 0; border: 0; border-radius: var(--chat-radius-code); background: transparent; font-size: var(--menu-card-font);
 }
 .project-choice-row[hidden] { display: none; }
 .project-choice-mark { display: inline-flex; flex: 0 0 20px; color: var(--vscode-descriptionForeground); }
@@ -1274,10 +1289,13 @@ body.desk:not(.desk-with-ft) .rail-action-btn { width: 24px; height: 24px; }
 .project-choice-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-sheet .project-choice-row .picker-value { flex: none; white-space: nowrap; color: var(--vscode-descriptionForeground); font-size: var(--rail-meta-font-size); }
 .project-choice-row > svg { width: 20px; height: 20px; flex: none; }
-.project-choice-row[aria-pressed="true"] { color: var(--vscode-textLink-foreground); }
+.project-choice-row[aria-pressed="true"], .rail-menu-project-picker .rail-menu-item[aria-pressed="true"],
+#where-popover button.toolbar-popover-item.active {
+  background: var(--vscode-list-inactiveSelectionBackground, var(--vscode-list-hoverBackground));
+}
 .project-choice-row[aria-pressed="true"]:not(.rail-menu-project) .project-choice-mark { color: inherit; }
 .project-choice-row .popover-check { font-size: 20px; color: var(--vscode-textLink-foreground); }
-/* The model sheet's groups clip; this one is the list that scrolls. */
+/* Keep the project filter in view while its list scrolls. */
 .project-sheet .picker-group.project-choice-list { flex: 0 1 auto; overflow-y: auto; }
 .project-sheet .rail-menu-enter { display: none; }
 .project-sheet .rail-menu-heading { padding: 4px 16px 8px; color: var(--vscode-descriptionForeground); font-size: var(--rail-meta-font-size); }
@@ -1745,15 +1763,22 @@ a.pr-open:hover {
 /* A figure is one word however the label behaves: `overflow-wrap: anywhere` is
    there for long version strings in the About panel, and applied to a number it
    breaks it mid-digits. Wrapping is the label's job. */
-#context-popover .popover-info > :last-child {
+#context-popover .popover-info > :nth-child(2) {
   white-space: nowrap;
   overflow-wrap: normal;
 }
-.subscription-usage { border-top: 1px solid var(--vscode-panel-border); margin-top: 8px; }
+.subscription-usage { margin-bottom: var(--menu-card-gap); }
+.ring-source { flex-basis: 100%; color: var(--vscode-descriptionForeground); font-size: max(12px, .875em); font-weight: normal; }
 .subscription-window + .subscription-window { margin-top: 10px; }
 .subscription-fullness { height: 5px; border-radius: 3px; overflow: hidden; margin: 2px 10px 8px; background: var(--vscode-editorWidget-border, #6666); }
 .subscription-fullness > i { display: block; height: 100%; background: var(--vscode-textLink-foreground); }
 .subscription-usage .popover-fineprint { margin-top: 4px; }
+@media (hover: none), (pointer: coarse) {
+  #context-popover { border-radius: var(--menu-card-radius); }
+  #context-popover :is(.subscription-usage .popover-section, .popover-fineprint, .ring-source) { font-size: 14px; }
+  #context-popover .subscription-usage .popover-section { text-transform: none; letter-spacing: normal; }
+  #context-popover .popover-info { font-size: var(--menu-card-font); }
+}
 /* .history-popover sets display:flex, which would otherwise beat the UA
    [hidden]{display:none} rule (author styles win), so it could never hide. */
 .toolbar-popover[hidden] { display: none; }
@@ -1770,10 +1795,11 @@ a.pr-open:hover {
   color: var(--vscode-foreground);
 }
 .toolbar-popover-item[data-upload-row="photo"][hidden] { display: none; }
-.toolbar-popover-item:hover { background: var(--vscode-list-hoverBackground); }
-.toolbar-popover-item:hover .mode-item-label { color: var(--vscode-list-hoverForeground, var(--vscode-foreground)); }
+@media (hover: hover) and (pointer: fine) {
+  .toolbar-popover-item:hover { background: var(--vscode-list-hoverBackground); }
+  .toolbar-popover-item:hover .mode-item-label { color: var(--vscode-list-hoverForeground, var(--vscode-foreground)); }
+}
 .toolbar-popover-item.active { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground)); }
-.toolbar-popover-item.active .mode-item-desc { color: var(--vscode-list-activeSelectionForeground, var(--vscode-descriptionForeground)); opacity: 0.75; }
 /* textLink, not button-background. `button.background` is a SURFACE colour and
    is only legible with `button.foreground` painted on it: VS Code's Dark High
    Contrast theme sets it to pure BLACK, so a bare check mark in it disappears
@@ -2016,7 +2042,6 @@ body.thinking-hidden .msg.thinking.find-reveal { display: block; }
 .card:is(.chat-setup, .project-import) {
   width: min(100%, 720px);
   box-sizing: border-box;
-  border-left: 1px solid var(--vscode-editorWidget-border);
   border-radius: var(--chat-radius-code);
   margin-top: var(--gap);
   padding: calc(var(--pad) * 1.5);
@@ -2033,7 +2058,7 @@ body.thinking-hidden .msg.thinking.find-reveal { display: block; }
 .card:is(.chat-setup, .project-import) legend { padding: 0 0 calc(var(--pad) * 1.5); font-size: inherit; }
 #chat-setup-required { margin: 0 0 var(--gap); }
 .card:is(.chat-setup, .project-import) .question-options { gap: var(--gap); }
-/* One weight for every option label in both steps; selection is shown by the row. */
+/* Native controls carry selection on both the setup and import lists. */
 .card:is(.chat-setup, .project-import) .question-option-label { font-weight: inherit; }
 .chat-setup-recommended { white-space: nowrap; }
 :is(.chat-setup, .project-import) .question-option {
@@ -2043,18 +2068,14 @@ body.thinking-hidden .msg.thinking.find-reveal { display: block; }
   flex-direction: column;
   padding: var(--pad);
   gap: var(--gap);
-  border: 1px solid var(--vscode-editorWidget-border);
   border-radius: var(--radius);
   color: var(--vscode-foreground);
   overflow-wrap: anywhere;
 }
-:is(.chat-setup, .project-import) .question-option:has(input:checked) {
-  border-color: var(--vscode-focusBorder);
-  /* Mixed from the text colour: a theme's own selection colour is often blue. */
-  background: color-mix(in srgb, var(--vscode-foreground) 10%, transparent);
-}
-:is(.chat-setup, .project-import) .question-option:hover:not(:has(input:checked)) {
-  background: var(--vscode-list-hoverBackground);
+@media (hover: hover) {
+  :is(.chat-setup, .project-import) .question-option:hover {
+    background: var(--vscode-list-hoverBackground);
+  }
 }
 :is(.chat-setup, .project-import) .question-option:has(input:focus-visible),
 .chat-setup-footer button:focus-visible {
@@ -2082,33 +2103,51 @@ body.thinking-hidden .msg.thinking.find-reveal { display: block; }
 .card:is(.chat-setup, .project-import) [hidden],
 .card.project-import[hidden] { display: none; }
 .chat-setup-preview {
+  display: grid;
+  align-items: start;
   pointer-events: none;
-  flex: 0 1 auto;
-  padding: var(--gap);
-  border: 1px solid var(--vscode-editorWidget-border);
-  border-radius: var(--radius);
-  background: var(--vscode-sideBar-background);
   color: var(--vscode-foreground);
   line-height: 1.35;
 }
-.chat-setup-sample { zoom: 0.92; }
-.chat-setup-preview :is(.thinking-header, .tool-group, .turn-diff-summary, .tdl, .cmd-io pre) {
+/* Size the one preview to the taller example, even after reflow or zoom.
+   Only the content uses a fill, leaving the rest of the slot clear. */
+.chat-setup-sample {
+  grid-area: 1 / 1;
+  min-width: 0;
+  font-size: max(12px, 0.875em);
+  padding: var(--gap);
+  border-radius: var(--chat-radius-code);
+  background: var(--vscode-sideBar-background);
+}
+.chat-setup-sample[aria-hidden="true"] { visibility: hidden; }
+.chat-setup-preview :is(.thinking-header, .tool-group, .turn-diff-summary, .tdl, .cmd-io pre, .cmd-io-tag) {
   font-size: inherit;
 }
 .chat-setup-preview :is(.thinking-icon, .tool-icon, .thinking-chevron svg, .tool-chevron svg) {
   width: 1em;
   height: 1em;
 }
-.chat-setup-preview :is(.thinking-header, .tool-group-header, .turn-diff-summary) { padding: 2px; }
+.chat-setup-preview :is(.thinking-header, .tool-group-header) { padding: 0; }
 .chat-setup-preview .tool-group-body { padding-left: var(--gap); }
 .chat-setup-preview .tool-item-details { margin: 0; }
 .chat-setup-preview .cmd-block { padding: calc(var(--gap) / 2); }
 .chat-setup-preview .cmd-io { grid-template-columns: 3.5ch minmax(0, 1fr); gap: var(--gap); }
-.chat-setup-preview .cmd-io-tag { white-space: nowrap; font-size: 0.85em; }
+.chat-setup-preview .cmd-io-tag { white-space: nowrap; padding: 0; }
 .chat-setup-preview .cmd-io + .cmd-io { margin-top: 2px; padding-top: 2px; }
-.chat-setup-preview :is(.turn-diff-file, .tdl) { padding-inline: 2px; }
-.chat-setup-preview .turn-diff-file { font-size: inherit; }
-.chat-setup-preview :is(.turn-diff-file, .turn-diff-summary-header) { min-height: 0; }
+/* The inert example needs neither the live file row's touch target nor a
+   second panel around the last two lines. */
+.chat-setup-preview .turn-diff-summary {
+  margin: var(--gap) 0 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.chat-setup-preview .turn-diff-summary :is(.turn-diff-file, .turn-diff-summary-header, .turn-diff-summary-title) {
+  min-height: 0;
+  font-size: inherit;
+  padding: 0;
+  margin: 0;
+}
 .chat-setup-preview-reply { margin-top: var(--gap); }
 body.hide-turn-diff-summary .chat-setup-preview .turn-diff-summary { display: block; }
 .chat-setup-footer {
@@ -2131,9 +2170,21 @@ body:has(.chat-setup) .scroll-bottom-btn { visibility: hidden; }
 @media (hover: none), (pointer: coarse) {
   :is(.chat-setup, .project-import) .question-option { box-sizing: border-box; min-height: 44px; }
   .chat-setup-footer button { min-height: 44px; }
+  .project-import :is(.project-import-close, .project-import-more) { min-width: 44px; min-height: 44px; }
   /* The phone page keeps space for its message box below the chat. Pinned above
      it, the footer covered the choices and they showed again underneath. */
   .chat-setup > .chat-setup-footer { position: static; }
+}
+@media (max-width: 899px) and (hover: none) and (pointer: coarse) {
+  .welcome:has(> .chat-setup) { padding-block: var(--pad); }
+  .card:is(.chat-setup, .project-import) { border: 0; }
+  .welcome > .card:is(.chat-setup, .project-import) {
+    background: transparent;
+    padding: 0;
+  }
+  .welcome > .chat-setup > .chat-setup-footer { background: transparent; }
+  .welcome > .project-import > .chat-setup-footer { background: var(--vscode-sideBar-background); }
+  .chat-setup-sample { background: var(--vscode-list-hoverBackground); }
 }
 .welcome:has(> .project-import:not([hidden])) { padding-block-start: calc(var(--pad) * 4); }
 .welcome:has(> .project-import:not([hidden])) > :is(.welcome-mark, h2, .welcome-byline, #welcome-e2e-notice) { display: none; }
@@ -2169,8 +2220,6 @@ body:has(.chat-setup) .scroll-bottom-btn { visibility: hidden; }
 .project-import-more { align-self: flex-start; }
 .project-import .chat-setup-footer {
   justify-content: flex-end;
-  border-top: 1px solid var(--vscode-editorWidget-border);
-  padding-top: var(--gap);
 }
 .project-import .chat-setup-actions {
   flex: 0 1 auto;
@@ -4451,6 +4500,7 @@ body.hide-turn-diff-summary .turn-diff-summary { display: none; }
    could never hide, and the diff rendered fully expanded. Same guard as
    .welcome / .msg-actions / .repo-chip above. */
 .tdl[hidden] { display: none; }
+.chat-setup-preview .tdl { padding-inline: 2px; }
 .tdl-sign {
   text-align: center;
   user-select: none;
@@ -5315,7 +5365,8 @@ textarea#input {
 #new-project-btn .project-entry-location { flex: none; white-space: pre; }
 #new-project-btn:has(.project-entry-location) > svg { flex: none; }
 .rail-menu-project-where > .rail-menu-item { flex: none; min-height: 44px; padding-inline: 12px; }
-.rail-menu-project-where > .rail-menu-heading, .rail-menu-project-where > .rail-menu-sep { flex: none; }
+.rail-menu-project-where > .rail-menu-heading { flex: none; }
+.rail-menu-project-where > .rail-menu-sep { flex: none; margin-block: 4px; background: transparent; border: 0; }
 .rail-menu-scroll-all { overflow-y: auto; }
 .rail-menu-scroll-all > .rail-project-choices { flex: none; overflow: visible; }
 .rail-menu-project-where .rail-menu-project .popover-check { margin-inline-start: auto; }
@@ -5477,31 +5528,37 @@ textarea#input {
   width: 100%; border: 0; background: transparent; color: inherit;
   font: inherit; text-align: left;
 }
-.model-picker button.toolbar-popover-item:hover,
-#where-popover button.toolbar-popover-item:hover { background: var(--vscode-list-hoverBackground); }
-#where-popover button.toolbar-popover-item.active {
-  background: var(--vscode-list-activeSelectionBackground);
-  color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground));
+@media (hover: hover) and (pointer: fine) {
+  .model-picker button.toolbar-popover-item:enabled:hover,
+  #where-popover button.toolbar-popover-item:enabled:hover,
+  .project-choice-row:enabled:hover,
+  .model-picker-option:has(> .model-picker-row:enabled):hover { background: var(--vscode-list-hoverBackground); }
 }
 #where-popover button.toolbar-popover-item { justify-content: flex-start; }
 #where-popover .rail-menu-text { flex: 1 1 auto; white-space: normal; }
 .project-choice-row .rail-menu-text { flex: 1 1 auto; min-width: 0; white-space: normal; }
 #where-popover button.toolbar-popover-item.active .add-item-icon { color: inherit; }
-/* Every row sits in a 4px gutter with rounded corners. The selected row is
-   outlined, and an edge-to-edge row put that outline on the popover's own border
-   on one side and against the scrollbar on the other. The effort segments sit on
-   the same 4px edge, so the two outlined things line up. */
+/* Search, scrolling rows and the fixed recovery action share the same
+   scrollbar gutter on classic scrollbars. Overlay scrollbars cost no space. */
+.model-picker[data-page="more"] :is(.model-picker-list, .model-filter, .model-picker-footer) {
+  scrollbar-gutter: stable;
+}
+.model-filter, .model-picker-footer { overflow: hidden; }
+.model-picker-footer { padding-block: 4px; }
+#gear-popover.model-picker { --picker-inset: 8px; }
 #gear-popover.model-picker .toolbar-popover-item {
-  width: calc(100% - 8px); margin-inline: 4px; padding-inline: 6px; border-radius: 6px;
+  width: calc(100% - 2 * var(--picker-inset)); margin-inline: var(--picker-inset);
+  padding-inline: var(--gap); border-radius: var(--chat-radius-code);
 }
 .model-picker-option {
   display: flex; align-items: stretch;
-  margin-inline: 4px; border-radius: 6px;
+  margin-inline: var(--picker-inset); border-radius: var(--chat-radius-code);
 }
 #gear-popover.model-picker .model-picker-row {
   flex: 1 1 0; min-width: 0; width: auto; margin: 0; background: transparent;
 }
-.model-picker-option:where(:has(> .model-picker-row:enabled)):hover { background: var(--vscode-list-hoverBackground); }
+.model-picker-option:has(:focus-visible), .model-picker button.toolbar-popover-item:focus-visible,
+.project-choice-row:focus-visible { background: var(--vscode-list-hoverBackground); }
 .model-picker-pin {
   flex: 0 0 33px; display: grid; place-items: center;
   border: 0; padding: 0; border-radius: inherit;
@@ -5517,7 +5574,7 @@ textarea#input {
   }
 }
 .model-picker-list { padding-block: 4px; }
-.model-filter { position: relative; padding: 8px 8px 4px; }
+.model-filter { position: relative; padding: 8px var(--picker-inset) 4px; }
 .model-filter svg {
   position: absolute;
   inset-inline-start: 17px;
@@ -5557,22 +5614,25 @@ textarea#input {
   cursor: default;
   color: var(--vscode-disabledForeground, var(--vscode-descriptionForeground));
 }
-.model-picker button:disabled:hover { background: transparent; }
+
 .model-picker button:focus-visible, .context-compact:focus-visible {
   outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px;
 }
-.model-picker-option.active {
+.model-picker-option.active,
+.model-picker button.effort-picker-row[aria-checked="true"],
+.model-picker button.mode-popover-item.active {
   background: var(--vscode-list-inactiveSelectionBackground, var(--vscode-list-hoverBackground));
-  outline: 1px solid var(--vscode-contrastActiveBorder, var(--vscode-contrastBorder, var(--vscode-textLink-foreground)));
+  color: var(--vscode-foreground);
+  outline: 1px solid var(--vscode-contrastActiveBorder, var(--vscode-contrastBorder, transparent));
   outline-offset: -1px;
 }
-.model-picker-row.active .popover-check {
-  flex: none; width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center;
-  background: var(--vscode-textLink-foreground); color: var(--vscode-editorWidget-background);
-  font-size: 10px; line-height: 1;
+.model-picker-row.active .popover-check { flex: none; }
+/* Space and headings separate choice groups. */
+.model-picker .popover-section, .toolbar-menu-card .popover-section {
+  border: 0; padding: 4px 12px; font-size: max(12px, .875em); font-weight: normal;
+  letter-spacing: normal; text-transform: none;
 }
-/* Picker pages share the popover's row, border and selection treatment. */
-.picker-page-header { display: flex; align-items: center; gap: 8px; padding: 4px; border-bottom: 1px solid var(--vscode-editorWidget-border); }
+.picker-page-header { display: flex; align-items: center; gap: 8px; padding: 4px; }
 .picker-heading-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); padding: 0; border: 0; }
 .picker-page-header h2 { font-size: inherit; margin: 0; font-weight: 600; }
 .picker-page-back, .effort-reset {
@@ -5581,21 +5641,17 @@ textarea#input {
   color: inherit; font: inherit; cursor: pointer;
 }
 .picker-page-back svg { width: 18px; height: 18px; }
-.picker-page-back:hover, .effort-reset:hover { background: var(--vscode-toolbar-hoverBackground); }
+@media (hover: hover) and (pointer: fine) {
+  .picker-page-back:hover, .effort-reset:hover { background: var(--vscode-toolbar-hoverBackground); }
+}
 .picker-models:empty { display: none; }
-.picker-settings { border-top: 1px solid var(--vscode-editorWidget-border); border-bottom: 1px solid var(--vscode-editorWidget-border); padding-block: 4px; margin-block: 4px; }
+.picker-settings { margin-block: var(--picker-group-gap, 12px); }
 .picker-navigation .picker-value { margin-left: auto; min-width: 0; white-space: normal; text-align: right; color: var(--vscode-descriptionForeground); }
 .picker-navigation svg { flex: none; color: var(--vscode-descriptionForeground); }
 .effort-strip-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 6px; color: var(--vscode-descriptionForeground); }
 .effort-picker-word { flex: 1; text-align: left; }
 .effort-picker-row .popover-check { margin-left: auto; }
 .effort-picker-row .popover-check[hidden] { display: inline-block; visibility: hidden; }
-.model-picker button.effort-picker-row[aria-checked="true"], .model-picker button.mode-popover-item.active {
-  background: var(--vscode-list-inactiveSelectionBackground, var(--vscode-list-hoverBackground));
-  color: var(--vscode-foreground);
-  outline: 1px solid var(--vscode-contrastActiveBorder, var(--vscode-contrastBorder, var(--vscode-textLink-foreground)));
-  outline-offset: -1px;
-}
 .model-picker button:is(.model-picker-row, .model-picker-pin, .effort-picker-row):focus-visible {
   outline: 2px dashed var(--vscode-focusBorder); outline-offset: -2px;
 }
@@ -5616,14 +5672,16 @@ textarea#input {
   .effort-bars .filled, .effort-picker-row:where(:enabled):hover .effort-bars .filled { background: CanvasText; }
   .effort-picker-row .effort-bars .filled { background: Highlight; }
   .model-picker button.effort-picker-row[aria-checked="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+  .project-choice-row[aria-pressed="true"], .model-picker button.mode-popover-item.active,
   .model-picker-option.active { outline: 1px solid CanvasText; }
   .model-picker button:is(.model-picker-row, .model-picker-pin, .effort-picker-row):focus-visible { outline: 2px dashed Highlight; outline-offset: -2px; }
 }
 @media (hover: none), (pointer: coarse) {
   .model-picker-list { max-height: none; }
-  .model-picker button.toolbar-popover-item { min-height: 40px; }
+  .model-picker button.toolbar-popover-item, .model-filter input { min-height: 44px; }
+  .model-picker :is(.picker-page-back, .effort-reset) { min-width: 44px; min-height: 44px; }
   #gear-popover.model-picker .model-picker-row:has(+ .model-picker-pin) { padding-inline-end: 0; column-gap: 8px; }
-  .model-picker-pin { flex-basis: 44px; min-height: 40px; }
+  .model-picker-pin { flex-basis: 44px; min-height: 44px; }
   .model-picker-pin svg { width: 16px; height: 16px; }
   /* 82% muted ink gives about 4.3:1 in dark and 3.4:1 in light on the default popovers. */
   .model-picker-option:not(.active) > .model-picker-pin[aria-pressed="false"] svg { opacity: .82; }
@@ -5649,8 +5707,7 @@ textarea#input {
 .model-sheet #gear-popover.model-picker {
   --picker-row-height: 54px;
   --picker-group-gap: 12px;
-  --picker-row-gap: 2px;
-  --picker-group-radius: 16px;
+  --picker-inset: 0px;
   /* Keep the accent readable on the tinted rows in both palettes. */
   --picker-accent: color-mix(in srgb, var(--vscode-textLink-foreground) 80%, var(--vscode-foreground));
   position: static; box-sizing: border-box; width: 100%; max-width: none;
@@ -5662,27 +5719,20 @@ textarea#input {
 .model-sheet .picker-page-header h2 { position: absolute; inset-inline: 44px; text-align: center; font-size: 17px; pointer-events: none; }
 .model-sheet .picker-page-back { width: 44px; height: 44px; }
 .model-sheet .picker-page-back svg { width: 22px; height: 22px; }
-.model-sheet .picker-group { display: flex; flex-direction: column; gap: var(--picker-row-gap); border-radius: var(--picker-group-radius); overflow: hidden; margin: 0 0 var(--picker-group-gap); border: 0; padding: 0; }
+.model-sheet .picker-group { display: flex; flex-direction: column; gap: 2px; overflow: hidden; margin: 0 0 var(--picker-group-gap); border: 0; padding: 0; }
 .model-sheet .picker-group:last-child { margin-bottom: 0; }
 .model-sheet .picker-group > * { flex-shrink: 0; }
-.model-sheet #gear-popover .toolbar-popover-item { box-sizing: border-box; min-height: var(--picker-row-height); width: 100%; margin: 0; padding: 8px 16px; border-radius: 0; gap: 12px; white-space: normal; }
-.model-sheet .model-picker-option, .model-sheet #gear-popover .toolbar-popover-item { background: var(--picker-row-background); }
-.model-sheet .model-picker-option { margin: 0; border-radius: 0; }
-.model-sheet [data-page="more"] .model-picker-option { margin-block: 2px; border-radius: 8px; }
-.model-sheet [data-page="more"] .model-manage-providers { border-radius: 8px; }
-.model-sheet #gear-popover .model-picker-option .model-picker-row { background: transparent; width: auto; }
-.model-sheet #gear-popover .toolbar-popover-item:enabled:hover { background: var(--vscode-list-hoverBackground); }
-.model-sheet #gear-popover .model-picker-option.active, .model-sheet #gear-popover button[aria-checked="true"] { outline: none; color: var(--picker-accent); }
+.model-sheet #gear-popover.model-picker .toolbar-popover-item {
+  box-sizing: border-box; min-height: var(--picker-row-height); padding: 8px 16px; gap: 12px; white-space: normal;
+}
+.model-sheet .model-picker .popover-section { padding-inline: var(--menu-card-gap); }
 .model-sheet #gear-popover button:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: -2px; }
-.model-sheet .model-picker-row.active .popover-check { background: transparent; color: var(--picker-accent); font-size: 20px; width: auto; }
 .model-sheet .popover-check { font-size: 20px; color: var(--picker-accent); }
 .model-sheet .picker-navigation svg { width: 20px; height: 20px; }
 .model-picker .mode-popover-item { min-width: 0; }
 .model-sheet .mode-item-label { font-size: 16px; font-weight: normal; line-height: 1.35; }
-.model-sheet .mode-item-desc, .model-sheet .mode-item-disabled-note, .model-sheet .effort-picker-tip { font-size: 14px; }
+.model-sheet :is(.mode-item-desc, .mode-item-disabled-note, .effort-picker-tip, .rail-menu-desc) { font-size: 14px; opacity: 1; }
 .model-sheet .mode-item-icon svg { width: 20px; height: 20px; }
-.model-sheet .model-picker-pin { flex-basis: 44px; min-height: 44px; }
-.model-sheet .effort-reset { min-height: 44px; min-width: 44px; }
 .model-sheet .effort-bars { min-width: 30px; }
 .model-sheet .model-picker-description { font-size: 14px; color: var(--vscode-descriptionForeground); }
 .model-sheet #gear-popover .model-picker-row:has(.model-picker-description) { row-gap: 2px; padding-block: 6px; }
@@ -5720,7 +5770,7 @@ textarea#input {
 .context-compact:hover { background: var(--vscode-button-hoverBackground, #1177bb); }
 .context-compact:disabled { opacity: .5; cursor: default; }
 .context-compact:disabled:hover { background: var(--vscode-button-background, #0e639c); }
-@media (hover: none), (pointer: coarse) { .context-compact { height: 38px; } }
+@media (hover: none), (pointer: coarse) { #context-popover .context-compact { min-height: 44px; } }
 
 /* ---- mode / section popover extras ---- */
 
@@ -5759,7 +5809,9 @@ textarea#input {
   cursor: pointer;
   user-select: none;
 }
-.popover-section-toggle:hover { color: var(--vscode-foreground); }
+@media (hover: hover) and (pointer: fine) {
+  .popover-section-toggle:hover { color: var(--vscode-foreground); }
+}
 .popover-value { color: var(--vscode-descriptionForeground); font-size: 10px; }
 .popover-external { color: var(--vscode-descriptionForeground); font-size: 12px; }
 .popover-back { color: var(--vscode-textLink-foreground); }
@@ -5805,7 +5857,6 @@ textarea#input {
 .popover-action.disabled { color: var(--vscode-descriptionForeground); opacity: 0.55; cursor: default; pointer-events: none; }
 .popover-action.disabled:hover { background: transparent; }
 /* Version & about panel: separators, tagline, repo link, trademark fine print. */
-.popover-sep { height: 0; border-top: 1px solid var(--vscode-editorWidget-border); margin: 4px 0; }
 .popover-muted { color: var(--vscode-descriptionForeground); }
 .popover-gh { display: inline-flex; align-items: center; gap: 6px; }
 .popover-fineprint { padding: 6px 10px; font-size: 11px; line-height: 1.45; color: var(--vscode-descriptionForeground); }
@@ -6150,7 +6201,18 @@ textarea#input {
   border-radius: 8px;
   padding: 0 6px;
 }
-.context-donut:hover { background: var(--vscode-toolbar-hoverBackground); }
+@media (hover: hover) and (pointer: fine) {
+  .context-donut:hover { background: var(--vscode-toolbar-hoverBackground); }
+}
+.context-donut.context-warning { position: relative; }
+.context-donut.context-warning::after {
+  content: ""; position: absolute; inset-block-start: 0; inset-inline-end: 0;
+  width: var(--menu-card-gap); height: var(--menu-card-gap); border-radius: 50%;
+  background: var(--vscode-charts-red); border: 1px solid var(--vscode-editor-background);
+}
+@media (forced-colors: active) {
+  .context-donut.context-warning::after { background: CanvasText; forced-color-adjust: none; }
+}
 
 /* ---- slash popover ---- */
 
@@ -8596,7 +8658,7 @@ body.host-wait-visible .gfp-panel.gfp-overlay { bottom: var(--host-wait-height, 
    above it grows to one too. Id weight, because settings.css loads after this. */
 #context-popover .context-window-select { min-width: 0; padding: 2px 6px; }
 #context-popover .context-window-select:disabled { opacity: .6; cursor: default; }
-@media (hover: none), (pointer: coarse) { #context-popover .context-window-select { min-height: 36px; } }
+@media (hover: none), (pointer: coarse) { #context-popover .context-window-select { min-height: 44px; } }
 
 .run-progress-btn.delegated-stop:disabled { opacity: 0.6; cursor: default; }
 .background-command-row > :is(.tool-item-label, .tool-label) {

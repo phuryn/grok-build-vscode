@@ -1,9 +1,10 @@
-# Subscription usage in the context popover (#159)
+# Subscription usage in the ring and context popover (#159)
 
 The account capacity section is separate from context occupancy and appears in
 both app purposes. Session total, Last turn, and the structured context breakdown
 retain their existing coding-purpose gate. Missing measurements show “No
-subscription usage reported yet.”, without a meter.
+subscription usage reported yet.”, without a meter. Claude has its own empty
+message. Antigravity and Vibe omit the empty section. DeepSeek omits it entirely.
 
 ## Provider contract
 
@@ -30,8 +31,9 @@ provider probes or model turns to obtain capacity.
   for those objects is `Math.round(utilization * 100)`. Labels distinguish
   five-hour, weekly, Opus, Sonnet, included overage, and overage windows. The SDK
   may omit reset time and never supplies period start here: these remain absent,
-  with an explicit “Reset time not reported.” when necessary. A new Claude
-  process starts empty, even if another process reported a window previously.
+  with an explicit “Reset time not reported.” when necessary. Opening the
+  popover can also read the SDK's full account report. Each subsequent reply
+  replaces only its own window, keeping the other reported limits.
 - Muse: MSP `usage/read` after each completed turn, and the `usage/changed`
   notification, which carries no session id. The adapter forwards the raw
   payload as `_muse/subscription_usage` `{sessionId, usage}` only once a
@@ -44,43 +46,56 @@ provider probes or model turns to obtain capacity.
   `codexWindowLabel(windowDurationMins)` (300 is "5-hour"); the weekly block
   is "Weekly". A malformed window is dropped. `tier` is not shown. The
   popover does not trigger a read. A new Muse process starts empty.
-- Codex supplies no ACP subscription surface. There is no fallback to `/status`
-  or `/usage`, nor any Codex-specific acquisition path.
+- Codex exposes no ACP subscription surface. `readCodexSubscriptionWindows`
+  reads a bounded tail of the attached conversation's rollout. The file
+  survives login changes and its records carry no account id. Only events
+  since this process bound a confirmed login can seed the account cache.
+  The `codex` bucket supplies account windows. Other buckets stay separate
+  even when they have the same durations. No `/status` or `/usage` prompt.
+- Antigravity keeps its Google quota groups filtered to the selected model.
+  Vibe sends the reported budget and its `paygEnabled` flag. Both readings
+  stay local to the reporting chat.
 
 ## Cache and delivery
 
 `src/subscription-usage.ts` normalizes fresh objects containing only
 `usedPercent`, `label`, `periodType`, optional `periodStart`/`periodEnd`, and
-`observedAt`. Never forward `config`, subscription tier, balances, on-demand
+`observedAt`, plus Vibe's flag. Never forward `config`, balances, on-demand
 amounts, unified-billing flags, or billing-period dates. In particular,
 `billingPeriodEnd` is not the reset boundary.
 
-Grok reads share a memory-only cache under an opaque digest of the credential
-context: provider, effective auth home, relevant environment overrides, and auth
-file contents. Claude observations stay process-local because OS keychain
-identity is not portably readable. Muse's credential key is the constant
-`muse:cli-owned` — the host does not read Muse's credential file — so its
-observations are process-local too. A shared cache would show one login's
-windows on the next process. Digests and credentials never cross the wire.
-Sign-out or a credential failure invalidates bindings; subsequent snapshots and
-events also check for file/environment changes and discard late responses.
-Unreadable credential files cannot yield a reusable context.
+`SubscriptionUsageBinding` shares a host-memory `SubscriptionUsageCache`
+only with a matching, confirmed credential context. The key covers provider,
+effective login file, its contents and authentication overrides. Grok requires
+a recognized xAI login. Codex requires the signed-in account and access token
+in its login file. Claude requires its file-backed OAuth login outside macOS
+or an explicit OAuth token. API overrides, absent or unreadable stores, opaque
+keychains and fixed provider identifiers such as `muse:cli-owned` cannot
+establish shared identity. The existing per-process popup readings remain
+available when the agent reports them. Only confirmed readings carry the
+optional `accountConfirmed: true` flag. Credentials and digests stay on the host.
 
-An invalidated process is not rebound: the CLI can retain the old login. A fresh
-session process binds the new context. This deliberately also clears observations
-on credential-file token rotation; distinguishing rotation from an account switch
-without a portable identity contract is left to the provider. An external switch
-held only in Claude's OS keychain requires restarting that CLI session.
+The host checks the context before and after launch, on snapshots, when an
+observation arrives and when a read completes. Login changes, sign-out and
+credential failures retire bindings and invalidate pending reads. File watchers
+also clear live snapshots on changes to the host's default login files. A CLI
+may retain its original login, so only a new process can bind again. A token
+rotation also invalidates the reading. Dated windows expire independently at
+their reset. Windows with no reset stay on the reporting chat only. A failed
+pull cannot replace an unexpired confirmed reading. A newer observation wins
+over an older result that arrives late.
 
-`refreshSubscriptionUsage` reads on a real popover open, and at session
-startup, for Grok (the billing RPC) and Codex (the rollout file). Claude and
-Muse are not read from the popover. Grok's minimum interval is 60 seconds, including
+`refreshSubscriptionUsage` publishes the cache at startup before any reply.
+Grok reads at startup and on popover open. Codex also reads after a live
+turn. Claude pulls on popover open or reconnect with no reading, at most
+every five minutes per cache. Muse supplies events only. Grok's minimum
+interval is 60 seconds, including
 failed attempts, with in-flight coalescing. There are no refresh timers: auxiliary
 ACP responses re-arm pending prompt idle timers, so polling would mask a hung
 prompt. Existing `refreshContextDetails` traffic does not refresh subscription
 usage. Incoming UI frames only redraw this section.
 
-The dedicated `subscriptionUsage { windows: [...] }` message mirrors to an
+The dedicated `subscriptionUsage` message mirrors to an
 authenticated phone under the session's project scope. It is transient and never
 enters transcript buffers, persisted history, or exports. `sessionUiSnapshot`
 and history snapshot delivery send the latest value (including an empty list),

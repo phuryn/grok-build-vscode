@@ -17,7 +17,8 @@ const body = read("test/webview-harness.ts").match(/export const BODY = `([\s\S]
 // product's tokens and use real touch emulation with the mobile viewport.
 const themeCss = read("src/desktop/electron-webview.ts").match(/export const DESKTOP_THEME_CSS = `([\s\S]*?)`;/)[1];
 // Inline CSS needs the file's BOM removed so the first :root rule still matches.
-const css = read("media/chat.css").replace(/^\uFEFF/, "");
+// The Files stylesheet also sets the live changed-file row's touch height.
+const css = ["media/chat.css", "media/file-panel.css"].map(file => read(file).replace(/^\uFEFF/, "")).join("\n");
 const js = ["webview-helpers", "settings", "syntax-highlight", "file-panel", "chat"]
   .map((name) => read(`media/${name}.js`));
 const out = mkdtempSync(join(tmpdir(), "gbv-chat-setup-screens-"));
@@ -27,10 +28,11 @@ console.log(`First-chat setup captures: ${out}`);
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
 try {
   for (const theme of ["light", "dark"]) {
-    for (const [width, surface] of [[1280, "desktop"], [300, "sidebar"], [390, "phone"], [360, "phone"], [320, "phone"]]) {
+    for (const [width, surface] of [[1280, "desktop"], [300, "sidebar"], [480, "sidebar"], [390, "phone"], [360, "phone"], [320, "phone"]]) {
       const phone = surface === "phone";
+      const height = width === 390 ? 760 : 800;
       const context = await browser.newContext({
-        viewport: { width, height: 800 }, isMobile: phone, hasTouch: phone, colorScheme: theme, offline: true,
+        viewport: { width, height }, isMobile: phone, hasTouch: phone, colorScheme: theme, offline: true,
       });
       try {
         await context.route("**/*", (route) => route.abort());
@@ -96,8 +98,14 @@ try {
             const label = textRects(recommended.parentElement.firstChild);
             const previewNodes = [...step.querySelectorAll(".chat-setup-sample *")]
               .filter((el) => el instanceof HTMLElement && el.clientWidth && getComputedStyle(el).display !== "inline");
+            const slot = step.querySelector(".chat-setup-preview");
+            const visible = [...step.querySelectorAll(".chat-setup-sample")].filter(el => getComputedStyle(el).visibility === "visible");
+            const previewBelowChoices = slot && slot.getBoundingClientRect().top >= rects.at(-1).bottom &&
+              visible[0]?.getBoundingClientRect().top === slot.getBoundingClientRect().top &&
+              getComputedStyle(slot).backgroundColor === "rgba(0, 0, 0, 0)";
             const viewport = document.getElementById("messages").getBoundingClientRect();
             const titleVisible = step.querySelector("legend").getBoundingClientRect().top >= viewport.top;
+            const allVisible = titleVisible && card.getBoundingClientRect().bottom <= viewport.bottom + 1;
             // On touch the footer follows the last choice, so a long step scrolls to it.
             if (matchMedia("(pointer: coarse)").matches) card.querySelector(".chat-setup-footer").scrollIntoView({ block: "nearest" });
             const controls = [...card.querySelectorAll(".chat-setup-footer button:not([hidden])")];
@@ -110,7 +118,12 @@ try {
               stacked: rects.every((rect, i) => Math.abs(rect.left - column.left) < 1
                 && Math.abs(rect.right - column.right) < 1 && (!i || rect.top >= rects[i - 1].bottom)),
               rows: rows.length,
-              previews: step.querySelectorAll(".chat-setup-sample").length,
+              allVisible,
+              border: getComputedStyle(card).borderWidth,
+              plain: rows.every(row => getComputedStyle(row).borderWidth === "0px"
+                && (matchMedia("(hover: hover)").matches || getComputedStyle(row).backgroundColor === "rgba(0, 0, 0, 0)")),
+              previews: visible.length,
+              previewBelowChoices,
               clippedPreview: previewNodes.find((el) => !fits(el))?.className,
               recommendationOnOneLine: recommendation.length === 1 && label.length === 1
                 && recommendation[0].top === label[0].top,
@@ -129,7 +142,11 @@ try {
           });
           assert.ok(box.fits && box.stacked, `${scene}: options overflow or do not fill a single column`);
           assert.equal(box.rows, step === 1 ? 3 : 2, `${scene}: option count`);
-          assert.equal(box.previews, step === 1 ? 0 : 2, `${scene}: preview count`);
+          assert.ok(box.plain, `${scene}: choice boxes`);
+          assert.equal(box.border, phone ? "0px" : "1px", `${scene}: setup container`);
+          assert.equal(box.previews, step === 1 ? 0 : 1, `${scene}: visible preview count`);
+          if (step === 2) assert.ok(box.previewBelowChoices, `${scene}: the sample starts below the choices in a clear slot`);
+          if (width === 390 && step === 2) assert.ok(box.allVisible, `${scene}: scrolling needed at 390 × 760`);
           assert.equal(box.clippedPreview, undefined, `${scene}: preview content overflows`);
           assert.ok(box.recommendationWeight && box.recommendationOnOneLine,
             `${scene}: Recommended must fit and match the label weight`);
@@ -171,7 +188,7 @@ try {
             return card.querySelector(".chat-setup-footer").getBoundingClientRect().top >= last.bottom;
           }), `${width} ${theme}: the footer covers a choice while the keyboard is open`);
           await page.screenshot({ path: join(out, `${width}-${theme}-keyboard.png`) });
-          await page.setViewportSize({ width, height: 800 });
+          await page.setViewportSize({ width, height });
           await page.waitForFunction(() => !document.getElementById("messages").classList.contains("is-short"));
         }
 
@@ -211,6 +228,19 @@ try {
         assert.equal(await card.locator('input[value="summary"]').isChecked(), true);
         await checkLayout(2);
         await page.screenshot({ path: join(out, `${width}-${theme}-step-2.png`) });
+        const layout = () => card.evaluate(card =>
+          [...card.querySelectorAll(".chat-setup-detail .question-option, .chat-setup-preview, .chat-setup-footer")]
+            .map(el => el.getBoundingClientRect().toJSON()));
+        const summary = await layout();
+        await activate(label("everything"));
+        assert.deepEqual(await layout(), summary, "Picking Everything moved the choices, sample or footer");
+        const diff = card.locator(".chat-setup-preview .tool-diff-region");
+        assert.ok(await diff.isVisible(), "Everything shows the edit");
+        await checkLayout(2);
+        await page.screenshot({ path: join(out, `${width}-${theme}-everything.png`) });
+        await activate(label("summary"));
+        assert.deepEqual(await layout(), summary, "Picking Summary moved the choices, sample or footer");
+        assert.ok(await diff.isHidden(), "Summary leaves the edit collapsed");
         if (phone) {
           // The phone page keeps space under the chat for its message box. A pinned
           // footer floated above that space, over the choices.

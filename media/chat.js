@@ -929,6 +929,7 @@
     turnRating: 0,
     lastTurnUsage: null, // last prompt's billing split (#53), for the donut popover
     sessionUsage: null, // session-cumulative billing — summed by the host, not grok
+    subscriptionAccountConfirmed: false,
     subscriptionWindows: [], // latest account capacity; never part of the transcript
     subscriptionUsageHideWhenEmpty: false,
     // Whether this HOST has ever sent `subscriptionUsage`. A host property, not
@@ -2912,7 +2913,44 @@
 
   // ---------- popovers ----------
 
+  // The rail drawer and composer are separate stacking contexts. Mount a
+  // touch menu and its scrim together, above both, for the life of the menu.
+  let dismissToolbarCard;
+  function showToolbarCard(menu, anchor) {
+    if (dismissToolbarCard) return;
+    const home = menu.parentElement;
+    const next = menu.nextSibling;
+    const backdrop = document.createElement("div");
+    backdrop.className = "rail-menu-backdrop";
+    backdrop.onclick = event => {
+      event.stopPropagation();
+      closePopovers();
+      anchor.focus({ preventScroll: true });
+    };
+    menu.classList.add("toolbar-menu-card", "rail-menu-card");
+    menu.style.cssText = "";
+    document.body.append(backdrop, menu);
+    const position = () => placeRailPopover(menu, anchor);
+    position();
+    // The browser adds its upload actions after the shared renderer returns.
+    const rows = new MutationObserver(position);
+    rows.observe(menu, { childList: true });
+    window.addEventListener("resize", position);
+    window.visualViewport?.addEventListener("resize", position);
+    dismissToolbarCard = () => {
+      rows.disconnect();
+      window.removeEventListener("resize", position);
+      window.visualViewport?.removeEventListener("resize", position);
+      backdrop.remove();
+      menu.classList.remove("toolbar-menu-card", "rail-menu-card");
+      menu.style.cssText = "";
+      home.insertBefore(menu, next);
+      dismissToolbarCard = undefined;
+    };
+  }
+
   function closePopovers() {
+    dismissToolbarCard?.();
     closeProjectSheet();
     closeTouchPage();
     flushPicker();
@@ -2937,7 +2975,7 @@
     repoPopover.hidden = true;
     contextPopover.hidden = true;
     reportLayerDepth();
-    if (compactComposer) donutEl.setAttribute("aria-expanded", "false");
+    donutEl.setAttribute("aria-expanded", "false");
     wherePopover.hidden = true;
     whereBtn.setAttribute("aria-expanded", "false");
     syncCompactComposer();
@@ -2949,8 +2987,7 @@
   // Context and billing are DIFFERENT quantities and are deliberately kept in
   // separate sections. `usedTokens` is how full the window is; `usage.*` is what
   // the prompts billed (one probed turn: 16,371 context vs 32,488 billed). They
-  // don't decompose into each other, so the donut arc stays context-only and the
-  // usage rows never pretend to explain it.
+  // don't decompose into each other. Account limits are separate from both.
   // Webview-local UI state (VS Code's own getState/setState) — survives reloads
   // and the view being hidden. Used for disclosure state that is UI memory, not a
   // preference: a `grok.*` setting would put a collapse triangle in the Settings
@@ -2980,7 +3017,50 @@
     renderContextPopover();
   }
 
+  // Only an all-models window can stand for the account. Labels may be shared
+  // with per-model limits and older hosts cannot attest to the account.
+  function windowRank({ periodType }) {
+    if (/^(USAGE_PERIOD_TYPE_WEEKLY|weekly|seven_day|(?:primary|secondary|window)_10080m)$/.test(periodType)) return 0;
+    if (/^(five_hour|(?:primary|secondary|window)_300m)$/.test(periodType)) return 1;
+    return 2;
+  }
+
+  function ringWindow() {
+    if (!state.subscriptionAccountConfirmed || state.activeProvider === "deepseek") return;
+    const live = (rank) => state.subscriptionWindows.find(w => windowRank(w) === rank && Date.parse(w.periodEnd) > Date.now());
+    const week = live(0);
+    const five = live(1);
+    return week && five && five.usedPercent >= 80 && five.usedPercent > week.usedPercent ? five : week;
+  }
+
+  let subscriptionResetTimer;
+  function setSubscriptionWindows(msg) {
+    clearTimeout(subscriptionResetTimer);
+    const validDate = (value) => typeof value === "string" && Number.isFinite(Date.parse(value));
+    const windows = (Array.isArray(msg?.windows) ? msg.windows : []).filter((window) =>
+      window && typeof window.usedPercent === "number" && Number.isFinite(window.usedPercent)
+      && window.usedPercent >= 0 && window.usedPercent <= 100
+      && typeof window.label === "string" && window.label.trim()
+      && typeof window.periodType === "string" && window.periodType.trim()
+      && validDate(window.observedAt)
+      && (window.periodStart === undefined || validDate(window.periodStart))
+      && (window.periodEnd === undefined || (validDate(window.periodEnd) && Date.parse(window.periodEnd) > Date.now())));
+    state.subscriptionWindows = windows.sort((a, b) => windowRank(a) - windowRank(b));
+    state.subscriptionAccountConfirmed = msg?.accountConfirmed === true;
+    const reset = Math.min(...windows.filter(w => w.periodEnd).map(w => Date.parse(w.periodEnd)));
+    if (Number.isFinite(reset)) {
+      // A linked chat may sit idle or offline through a reset. Recheck each
+      // boundary locally without requesting another provider read.
+      subscriptionResetTimer = setTimeout(() => setSubscriptionWindows(msg),
+        Math.min(2147483647, Math.max(0, reset - Date.now())));
+    }
+    paintRing();
+    if (!contextPopover.hidden) renderContextPopover();
+  }
+
   function renderContextPopover() {
+    const windows = state.subscriptionWindows;
+    const current = ringWindow();
     // A native <select> closes its open list the moment it leaves the document,
     // and this popup rebuilds on every usage frame -- including the replies to
     // the refreshes its own opening requests, which land just as a person may be
@@ -3060,7 +3140,7 @@
     const lead = document.createDocumentFragment();
     const used = state.usedTokens || 0;
     const pct = contextPercent(used, state.contextWindow);
-    info(
+    const occupancy = info(
       l10n("Context used"),
       `${tok(used)} / ${tok(state.contextWindow)} (${pct}%)`,
       lead,
@@ -3078,6 +3158,12 @@
     fill.style.setProperty("--context-fill", contextFullnessColor(pct));
     bar.appendChild(fill);
     lead.appendChild(bar);
+    if (!current) {
+      const shown = document.createElement("div");
+      shown.className = "ring-source";
+      shown.textContent = l10n("Shown in the ring.");
+      occupancy.appendChild(shown);
+    }
     const compact = state.autoCompact;
     if (compact && compact.tokens > 0 && compact.tokens < state.contextWindow) {
       const agent = providerDisplayName(state.activeProvider);
@@ -3142,22 +3228,8 @@
       });
       parent.appendChild(el);
     };
-    const validDate = (value) => typeof value === "string" && Number.isFinite(Date.parse(value));
-    const windows = state.subscriptionWindows.filter((window) =>
-      window && typeof window.usedPercent === "number" && Number.isFinite(window.usedPercent)
-      && window.usedPercent >= 0 && window.usedPercent <= 100
-      && typeof window.label === "string" && window.label.trim()
-      && typeof window.periodType === "string" && window.periodType.trim()
-      && validDate(window.observedAt)
-      && (window.periodStart === undefined || validDate(window.periodStart))
-      && (window.periodEnd === undefined || validDate(window.periodEnd)));
     if (!windows.length) {
-      // Claude has no pull: its account window rides the rate-limit event that
-      // comes back with a reply, so a session that has not spoken yet has
-      // nothing to show and "nothing reported" reads as a broken panel. The
-      // first version of this said so in two clauses and wrapped to three lines
-      // on a phone; WHY Claude has nothing is our problem, not the reader's, and
-      // what they can do about it is the whole message.
+      // When a Claude pull has no reading yet, a reply can still report one.
       note(l10n(state.activeProvider === "claude"
         ? "Fills in after the next reply."
         : "No subscription usage reported yet."));
@@ -3184,7 +3256,8 @@
       note([window.periodEnd
         ? l10n(Date.parse(window.periodEnd) > Date.now() ? "Resets {0}" : "Reported reset {0}", formatDate(window.periodEnd))
         : l10n("Reset time not reported."),
-      l10n("Observed {0}", formatDate(window.observedAt))], row);
+      l10n("Observed {0}", formatDate(window.observedAt)),
+      ...(current === window ? [l10n("Shown in the ring.")] : [])], row);
       if (state.activeProvider === "vibe" && window.paygEnabled === true && window.usedPercent >= 100) {
         note(l10n("Pay-as-you-go is on. Further use is billed."), row);
       }
@@ -3208,7 +3281,7 @@
     // time. Building a handful of detached nodes and dropping them is the
     // cheaper mistake.
     if (!state.subscriptionUsageHideWhenEmpty || windows.length) {
-      if (state.subscriptionUsageKnown && state.activeProvider !== "deepseek") contextPopover.appendChild(subscription);
+      if (state.subscriptionUsageKnown && state.activeProvider !== "deepseek") contextPopover.prepend(subscription);
     }
 
     // KNOWLEDGE WORK STOPS HERE: the numbers and the action on them, nothing
@@ -3332,7 +3405,7 @@
   function showContextPopover() {
     positionPopover(contextPopover, donutEl);
     contextPopover.hidden = false;
-    if (compactComposer) donutEl.setAttribute("aria-expanded", "true");
+    donutEl.setAttribute("aria-expanded", "true");
     reportLayerDepth();
   }
 
@@ -4382,7 +4455,7 @@
   // one closes the others, so together they are one layer. With a mouse the
   // picker and the context details go at the next click and don't take Back.
   function composerMenuOpen() {
-    return pickerSheet.open || !addPopover.hidden || (compactComposer && !contextPopover.hidden);
+    return pickerSheet.open || !!dismissToolbarCard || !addPopover.hidden || (compactComposer && !contextPopover.hidden);
   }
 
   // Page-local capability: the shell decides what to do with these layers.
@@ -4852,12 +4925,13 @@
       () => { setAppPurpose("coding"); refresh(); },
     );
 
-    section(l10n("Settings"));
+    const legacyLogout = target === gearPopover && !IS_REMOTE && !state.providersKnown;
+    if (legacyLogout) section(l10n("Settings"));
     item(`<span class="gear-lead">${ICON.gear}<span>${escapeHtml(l10n("Settings"))}</span></span>`, () => {
       replaceLayer(() => openSettingsCategory(undefined, target === addPopover ? addBtn : appSettingsButton()));
-    });
+    }).classList.add("app-settings-item");
     // Older hosts have no provider account frame; retain their existing action.
-    if (target === gearPopover && !IS_REMOTE && !state.providersKnown) {
+    if (legacyLogout) {
       item(`<span>${escapeHtml(l10n("Log out"))}</span>`, () => {
         vscode.postMessage({ type: "logout" });
         closePopovers();
@@ -5011,6 +5085,7 @@
     if (!options?.canChoose || desktopWorktreeOptions()?.sessionId !== options.sessionId
       || !worktreeWhereAvailable() || newChatControlsLocked()) return;
     projectWherePick = where;
+    if (chatSetupCard) chatSetupCard.dataset.where = where;
     worktreeOptions = { ...options, where };
     renderNewProjectSwitcher();
     vscode.postMessage({ type: "desktopWorktree", action: "where", sessionId: options.sessionId, where });
@@ -5677,9 +5752,6 @@
       const footer = document.createElement("div");
       footer.className = "model-picker-footer";
       gearPopover.appendChild(footer);
-      const sep = document.createElement("div");
-      sep.className = "popover-sep";
-      footer.appendChild(sep);
       const el = document.createElement("button");
       el.type = "button";
       el.className = "toolbar-popover-item model-manage-providers";
@@ -5906,7 +5978,8 @@
       pickerSheet.showModal();
       gearPopover.querySelector(".picker-page-back")?.focus({ preventScroll: true });
     } else {
-      positionGearPopover(fromBtn || activeGearButton());
+      if (surface === "rail" && remoteUsesTouchComposer()) showToolbarCard(gearPopover, fromBtn);
+      else positionGearPopover(fromBtn || activeGearButton());
       if (page !== "main") gearPopover.querySelector(".picker-page-back")?.focus({ preventScroll: true });
     }
     reportLayerDepth();
@@ -6990,8 +7063,9 @@
     if (!addPopover.hidden) { closePopovers(); return; }
     closePopovers();
     renderAddPopover();
-    positionPopover(addPopover, addBtn);
     addPopover.hidden = false;
+    if (remoteUsesTouchComposer()) showToolbarCard(addPopover, addBtn);
+    else positionPopover(addPopover, addBtn);
     reportLayerDepth();
   }
 
@@ -7095,6 +7169,7 @@
   }
 
   function setActiveProvider(provider, named) {
+    if (state.activeProvider !== provider && state.subscriptionWindows.length) setSubscriptionWindows();
     const changed = state.activeProvider !== provider || state.activeProviderNamed !== named;
     state.activeProvider = provider;
     state.activeProviderNamed = named;
@@ -14120,13 +14195,9 @@
   }
 
   // The card has no effect on the transcript or its expansion controls.
-  function chatSetupPreview({ thinking, tools, files }) {
-    const preview = document.createElement("div");
-    preview.className = "chat-setup-preview";
-    preview.setAttribute("aria-hidden", "true");
+  function chatSetupSample({ thinking, tools, files }) {
     const sample = document.createElement("div");
     sample.className = "chat-setup-sample";
-    preview.appendChild(sample);
     sample.innerHTML = (thinking ? `<div class="thinking-header">
       <span class="thinking-icon">${ICON.brain}</span><span class="thinking-label">${escapeHtml(l10n("Thought for {0}", "1s"))}</span>
       <span class="thinking-chevron">${ICON.chevronRight}</span></div>` : "") + `
@@ -14153,7 +14224,7 @@
       const result = computeLineDiff("retries: 1,", "retries: 3,");
       sample.querySelector(".chat-setup-preview-edit").after(buildInlineDiffRegion([{ result }]));
     }
-    return preview;
+    return sample;
   }
 
   function removeChatSetupCard() {
@@ -14170,18 +14241,22 @@
     });
   }
 
-  function finishChatSetup(reason) {
+  function finishChatSetup(reason, explicitWorktree = false) {
     if (!chatSetupCard || !chatSetupCard.isConnected) return;
     const picked = chatSetupCard.querySelector('input[name="chat-setup-purpose"]:checked')?.value;
     if (!picked && (reason === "done" || chatSetupOffer.required === true)) return;
     // Older hosts can still record an unchosen send as an unchanged answer.
     const currentPurpose = currentChatSetupChoices().purpose;
     const purpose = picked ?? currentPurpose;
+    // Both old and new hosts apply setup before starting a checkout. Mark
+    // Coding unchanged for this send so setup doesn't switch off worktrees
+    // underneath a later explicit choice in the composer.
+    const keepWorktree = explicitWorktree && picked === "coding" && chatSetupCard.dataset.where === "worktree";
     const detail = purpose === "knowledge" ? undefined
       : chatSetupCard.querySelector('input[name="chat-setup-detail"]:checked').value;
     vscode.postMessage({
       type: "completeChatSetup", reason, purpose, detail,
-      purposeChanged: !!picked && purpose !== currentPurpose,
+      purposeChanged: !!picked && !keepWorktree && purpose !== currentPurpose,
       detailChanged: !!picked && detail !== undefined && detail !== chatSetupCard.dataset.detail,
       ...(!picked ? { skipped: true } : {}),
       ...(picked && IS_REMOTE && state.hostCaps.remoteChatDetailSettings === true ? { applyHostPreferences: true } : {}),
@@ -14191,7 +14266,7 @@
     renderWelcomeTip();
     chatSetupReported.clear();
     if (reason === "done" && !IS_REMOTE) input.focus();
-    return picked;
+    return keepWorktree ? "worktrees" : picked;
   }
 
   function holdComposerForChatSetup() {
@@ -14264,6 +14339,7 @@
           ${option("detail", "everything", canSetHostDetail ? l10n("Everything") : l10n("Changed files"),
             canSetHostDetail ? l10n("Thinking, tool output, changed files.") : l10n("Show the list of changed files."), detail === "everything")}
         </div>
+        <div class="chat-setup-preview" aria-hidden="true"></div>
       </fieldset>
       <div class="chat-setup-footer">
         <span class="question-option-desc">${escapeHtml(l10n("Not sure? Don't worry, you can change this anytime in Settings."))}</span>
@@ -14272,24 +14348,32 @@
           <button class="onb-action chat-setup-action" type="button" disabled>${escapeHtml(l10n("Next"))}</button>
         </div>
       </div>`;
-    const detailOptions = card.querySelectorAll(".chat-setup-detail .question-option");
-    for (const [index, expanded] of [false, true].entries()) {
-      detailOptions[index].appendChild(chatSetupPreview({
-        thinking: canSetHostDetail ? expanded : state.showThinking,
-        tools: canSetHostDetail ? expanded : state.expandCommandOutputs,
-        files: expanded,
+    const preview = card.querySelector(".chat-setup-preview");
+    const detailOptions = card.querySelectorAll(".chat-setup-detail input");
+    for (const option of detailOptions) {
+      const everything = option.value === "everything";
+      preview.appendChild(chatSetupSample({
+        thinking: canSetHostDetail ? everything : state.showThinking,
+        tools: canSetHostDetail ? everything : state.expandCommandOutputs,
+        files: everything,
       }));
     }
+    function showSelectedSample() {
+      detailOptions.forEach((radio, i) => preview.children[i].setAttribute("aria-hidden", String(!radio.checked)));
+    }
+    showSelectedSample();
     const action = card.querySelector(".chat-setup-action");
     const back = card.querySelector(".chat-setup-back");
     const purposeGroup = card.querySelector(".chat-setup-purpose");
     const purposeTitle = purposeGroup.querySelector("legend");
     const detailGroup = card.querySelector(".chat-setup-detail");
+    detailGroup.addEventListener("change", showSelectedSample);
     const detailTitle = detailGroup.querySelector("legend");
     const pickedPurpose = () => purposeGroup.querySelector("input:checked");
     const requiredNote = card.querySelector("#chat-setup-required");
     if (requiredNote) purposeGroup.setAttribute("aria-describedby", requiredNote.id);
     purposeGroup.addEventListener("change", (event) => {
+      delete card.dataset.where;
       const knowledge = event.target.value === "knowledge";
       const heading = purposeHeading(knowledge ? 1 : 2);
       if (purposeTitle.textContent !== heading) purposeTitle.textContent = heading;
@@ -15111,7 +15195,7 @@
     document.body.classList.remove("turn-fork-supported");
     state.lastTurnUsage = null;
     state.sessionUsage = null;
-    state.subscriptionWindows = [];
+    setSubscriptionWindows();
     state.contextBreakdown = null;
     state.autoCompact = null;
     if (!contextPopover.hidden) renderContextPopover();
@@ -25312,28 +25396,31 @@ ${fullText}`
     return Math.min(100, Math.round((used / max) * 100));
   }
 
-  function syncDonutLabel(used = state.usedTokens || 0, max = state.contextWindow) {
-    donutLabel.textContent = compactComposer ? String(contextPercent(used, max)) : `${toK(used)}/${toK(max)}`;
+  function paintRing() {
+    const used = state.usedTokens || 0;
+    const max = state.contextWindow;
+    const context = contextPercent(used, max);
+    const limit = ringWindow();
+    const pct = limit ? Math.round(limit.usedPercent) : context;
+    const circumference = 2 * Math.PI * 6;
+    donutArc.setAttribute("stroke-dasharray", `${pct / 100 * circumference} ${circumference}`);
+    donutArc.setAttribute("stroke", contextFullnessColor(pct));
+    const label = !limit ? `${toK(used)}/${toK(max)}`
+      : windowRank(limit) === 0 ? l10n("Week {0}%", pct) : l10n("5 hours {0}%", pct);
+    donutLabel.textContent = compactComposer ? String(pct) : label;
+    const reading = l10n("{0} / {1} tokens ({2}%)", used.toLocaleString(), max.toLocaleString(), context);
+    const warning = !!limit && context > 90;
+    donutEl.classList.toggle("context-warning", warning);
+    donutEl.title = !limit ? l10n("Context usage — {0}", reading)
+      : warning ? l10n("{0} used. Chat context nearly full — {1}", label, reading) : l10n("{0} used", label);
+    donutLabel.title = limit ? donutEl.title : reading;
+    donutEl.setAttribute("aria-label", donutEl.title);
   }
 
   function updateDonut(used) {
-    // Remember the last usage so a later redraw (e.g. the context window changing
-    // when the model switches) keeps the same "used" and just rescales the max.
     if (used != null) state.usedTokens = used;
     used = state.usedTokens || 0;
-    const max = state.contextWindow;
-    const pct = contextPercent(used, max);
-    const circumference = 2 * Math.PI * 6; // must match the donut circles' r in getHtml
-    const arc = (pct / 100) * circumference;
-    donutArc.setAttribute("stroke-dasharray", `${arc} ${circumference}`);
-    donutArc.setAttribute("stroke", contextFullnessColor(pct));
-    syncDonutLabel(used, max);
-    // The exact token counts and percentage remain available in the tooltip
-    // and popover, including where the header displays only the percentage.
-    const reading = `${used.toLocaleString()} / ${max.toLocaleString()} tokens (${pct}%)`;
-    donutLabel.title = reading;
-    donutEl.title = `Context usage — ${reading}`;
-    if (compactComposer) donutEl.setAttribute("aria-label", donutEl.title);
+    paintRing();
     syncCompactComposer();
     // Occupancy can move without a contextUsage frame (promptComplete,
     // modelChanged). Re-paint, then re-fetch session/info while the popover
@@ -26266,8 +26353,8 @@ ${fullText}`
       return;
     }
     if (!dictated) stopVoiceForManualSend();
+    const setupPurpose = finishChatSetup("sent", startsWorktree && projectWherePick === "worktree");
     projectWherePick = undefined;
-    const setupPurpose = finishChatSetup("sent");
     if (!worktreeRecovery) clearWorktreeNotice();
     if (startsWorktree && (!setupPurpose || setupPurpose === "worktrees")) {
       if (dictated) stopVoiceForManualSend();
@@ -29640,7 +29727,7 @@ ${fullText}`
         const usageChanged = !sameConversation || state.currentModelId !== msg.currentModelId || state.activeProvider !== provider;
         if (usageChanged) {
           state.nextEffort = null;
-          state.subscriptionWindows = [];
+          setSubscriptionWindows();
         }
         if (!sameConversation) {
           dismissQueueUndo();
@@ -30786,8 +30873,7 @@ ${fullText}`
       case "subscriptionUsage":
         state.subscriptionUsageKnown = true;
         state.subscriptionUsageHideWhenEmpty = msg.hideWhenEmpty === true;
-        state.subscriptionWindows = Array.isArray(msg.windows) ? msg.windows : [];
-        if (!contextPopover.hidden) renderContextPopover();
+        setSubscriptionWindows(msg);
         break;
       case "contextUsage":
         // Host-authoritative occupancy: grok's signals.json / live envelope,
@@ -32686,6 +32772,15 @@ ${fullText}`
   // the host has said anything.
   applyTurnDiffSummaryVisibility();
   applyShowTurnDuration(state.showTurnDuration);
+  donutEl.setAttribute("role", "button");
+  donutEl.tabIndex = 0;
+  donutEl.setAttribute("aria-expanded", "false");
+  donutEl.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      donutEl.click();
+    }
+  });
   donutEl.onclick = (e) => {
     e.stopPropagation();
     if (contextPopover.hidden) openContextPopover(); else closePopovers();
@@ -32695,11 +32790,12 @@ ${fullText}`
   repoPopover.addEventListener("click", (e) => e.stopPropagation());
   addPopover.addEventListener("click", (e) => e.stopPropagation());
   document.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape" || addPopover.hidden || document.body.dataset.modalAbove) return;
+    if (e.key !== "Escape" || (addPopover.hidden && !dismissToolbarCard) || document.body.dataset.modalAbove) return;
+    const anchor = addPopover.hidden ? appSettingsButton() : addBtn;
     e.preventDefault();
-    e.stopPropagation();
+    if (anchor === addBtn) e.stopPropagation();
     closePopovers();
-    addBtn.focus();
+    anchor.focus();
   }, true);
   historyPopover.addEventListener("click", (e) => e.stopPropagation());
   document.addEventListener("click", (e) => {
@@ -33134,10 +33230,7 @@ ${fullText}`
       header.insertBefore(donutEl, header.querySelector(":scope > #session-head-actions"));
       header.appendChild(contextPopover);
       donutEl.hidden = composerClosed();
-      donutEl.setAttribute("role", "button");
-      donutEl.tabIndex = 0;
-      donutEl.setAttribute("aria-expanded", String(!contextPopover.hidden));
-      donutEl.setAttribute("aria-label", donutEl.title);
+
       if (modelFocused || (!gearPopover.hidden && state.gearSurface === "composer")) compactOpen = true;
       syncCompactComposer();
     } else {
@@ -33149,7 +33242,7 @@ ${fullText}`
       donutHome.insertBefore(donutEl, donutNext);
       contextHome.insertBefore(contextPopover, contextNext);
       donutEl.hidden = false;
-      for (const attr of ["role", "tabindex", "aria-expanded", "aria-label"]) donutEl.removeAttribute(attr);
+
       composerCard.classList.remove("composer-open");
       compactGesture = null;
       composerToolbar.style.removeProperty("--compact-gesture-columns");
@@ -33159,13 +33252,13 @@ ${fullText}`
     if (focused && document.activeElement !== input) input.focus({ preventScroll: true });
     if (modelFocused && document.activeElement !== gearBtn) gearBtn.focus({ preventScroll: true });
     autosizeInput();
-    syncDonutLabel();
+    paintRing();
     fitCompactModelChip();
     syncModelChipModeTitle();
     updateSendButton();
     if (!addPopover.hidden) {
       renderAddPopover();
-      positionPopover(addPopover, addBtn);
+      if (!dismissToolbarCard) positionPopover(addPopover, addBtn);
     }
     if (!contextPopover.hidden) {
       if (compactComposer && donutEl.hidden) closePopovers();
@@ -33177,12 +33270,6 @@ ${fullText}`
     compactChipSlot = document.createElement("div");
     compactChipSlot.className = "compact-model-slot";
     if (typeof ResizeObserver === "function") new ResizeObserver(fitCompactModelChip).observe(compactChipSlot);
-    donutEl.addEventListener("keydown", (e) => {
-      if (compactComposer && (e.key === "Enter" || e.key === " ")) {
-        e.preventDefault();
-        donutEl.click();
-      }
-    });
     document.addEventListener("keydown", (e) => {
       if (!compactComposer || e.key !== "Escape" || contextPopover.hidden || e.defaultPrevented) return;
       e.preventDefault();

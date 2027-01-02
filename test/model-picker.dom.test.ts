@@ -328,7 +328,8 @@ describe("model picker provider marks and manage-providers", () => {
     const manage = pickerItems(h.doc).find((el) => el.classList.contains("model-manage-providers"));
     expect(manage, "Manage providers footer").toBeTruthy();
     expect(manage!.textContent).toContain("Manage providers");
-    expect(manage!.previousElementSibling?.classList.contains("popover-sep")).toBe(true);
+    expect(manage!.parentElement?.classList.contains("model-picker-footer")).toBe(true);
+    expect(manage!.previousElementSibling).toBeNull();
 
     click(h.window, manage!);
     expect(h.doc.getElementById("settings-overlay")).toBeTruthy();

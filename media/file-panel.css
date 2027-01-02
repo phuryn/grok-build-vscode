@@ -896,7 +896,9 @@ body.vscode-light {
    file panel's ⋯ menu lit up differently from the project rail's on the same
    screen. Focus and danger styling follow `.rail-menu-item` for the same
    reason. */
-.gfp-menu-item:hover:not(:disabled) { background: var(--vscode-list-hoverBackground); }
+@media (hover: hover) and (pointer: fine) {
+  .gfp-menu-item:hover:not(:disabled) { background: var(--vscode-list-hoverBackground); }
+}
 .gfp-menu-item:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: -2px; }
 .gfp-menu-item:disabled { opacity: .4; cursor: default; }
 .gfp-menu-item.danger { color: var(--vscode-errorForeground); }

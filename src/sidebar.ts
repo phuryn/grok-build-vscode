@@ -303,7 +303,10 @@ import {
   type TelemetrySession,
 } from "./telemetry";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { SubscriptionUsageBinding, SubscriptionUsageCache, subscriptionCredentialContext, type SubscriptionWindow } from "./subscription-usage";
+import {
+  SubscriptionUsageBinding, SubscriptionUsageCache, confirmedSubscriptionAccount, subscriptionCredentialContext,
+  subscriptionLoginFile, type SubscriptionWindow,
+} from "./subscription-usage";
 import { execGrokCli } from "./cli-process";
 import { DEFAULT_WORKTREE_PREFIX, isManagedWorktreeId, ManagedWorktrees, validWorktreePrefix, WorktreeRemovalError, type ManagedWorktree } from "./managed-worktrees";
 import { hasWorktreeWindowHandoff, publishWorktreeWindowHandoff, takeWorktreeWindowHandoff, type ClaimedWorktreeWindowHandoff, type WorktreeWindowHandoff } from "./worktree-window-handoff";
@@ -4672,23 +4675,27 @@ export class GrokSidebar {
 
   private watchView(view: HostWebviewView): void {
     this.viewWatchers?.dispose();
-    const authWatcher = this.host.createFileSystemWatcher(
-      resolveGrokHome(process.env),
-      "auth.json",
-    );
-    const refreshVoiceConfigured = () => {
-      this.postVoiceConfigured();
-      // No request here: a running CLI may still hold the previous login.
-      // Publish cleared snapshots now; a new process binds the new account.
-      for (const session of new Set([this.focused, ...this.pool])) {
-        if (session.subscriptionUsage && !session.subscriptionUsage.current()) {
-          this.emit(session, subscriptionUsageMessage(session));
+    const authWatchers = (["grok", "codex", "claude"] as const).map(provider => {
+      const file = subscriptionLoginFile(provider, process.env);
+      const watcher = this.host.createFileSystemWatcher(path.dirname(file), path.basename(file));
+      const changed = () => {
+        if (provider === "grok") this.postVoiceConfigured();
+        // A running CLI may still hold the previous login. Clear its
+        // snapshots immediately, without requesting another reading.
+        if (this.subscriptionUsageCaches?.size) {
+          this.retirePreviousSubscriptionAccount(subscriptionCredentialContext(provider, process.env));
         }
-      }
-    };
-    authWatcher.onDidCreate(refreshVoiceConfigured);
-    authWatcher.onDidChange(refreshVoiceConfigured);
-    authWatcher.onDidDelete(refreshVoiceConfigured);
+        for (const session of this.subscriptionSessions()) {
+          if (session?.provider === provider && session.subscriptionUsage && !session.subscriptionUsage.current()) {
+            this.emit(session, subscriptionUsageMessage(session));
+          }
+        }
+      };
+      watcher.onDidCreate(changed);
+      watcher.onDidChange(changed);
+      watcher.onDidDelete(changed);
+      return watcher;
+    });
     const visibility = view.onDidChangeVisibility?.(() => {
       if (this.view !== view) return;
       if (view.visible) {
@@ -4698,7 +4705,7 @@ export class GrokSidebar {
       }
       this.postProjectsRailChatTarget();
     });
-    this.viewWatchers = disposeAll(authWatcher, ...(visibility ? [visibility] : []));
+    this.viewWatchers = disposeAll(...authWatchers, ...(visibility ? [visibility] : []));
   }
 
   noteChatPanelOpened(): void {
@@ -16401,6 +16408,9 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     });
     client.on("promptComplete", (meta) => {
       if (gen !== session.gen) return;
+      if (session.client === client && !session.replaying && session.provider === "codex") {
+        void this.refreshSubscriptionUsage(session, false, false);
+      }
       // Claude's result combines all calls, including when a replay or a
       // missing measurement leaves us without an occupancy reading.
       const gated = session.provider === "claude" ? { ...meta, totalTokens: undefined } : gateZeroTokenMeta(meta);
@@ -16709,6 +16719,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       let replayBegan = false;
     try {
       const spawnAt = clock.now();
+      const launchAccount = subscriptionCredentialContext(session.provider, env);
       if (agyMethod === "google") {
         if (agyDeskRemote && agyHistory && !await this.agyGoogleAvailable(agyHistory)) {
           throw new Error("Antigravity authentication required.");
@@ -16965,7 +16976,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           void this.refreshSubscriptionUsage(session);
         });
       } else {
-        this.bindSubscriptionUsage(session, env);
+        this.bindSubscriptionUsage(session, env, launchAccount);
         if (resumeId && session.provider === "codex") {
           this.publishSubscriptionUsage(session);
           this.afterChatOpen(() => {
@@ -29988,7 +29999,22 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
 
   private subscriptionUsageCaches?: Map<string, SubscriptionUsageCache>;
 
-  private bindSubscriptionUsage(session: Session, env: NodeJS.ProcessEnv): void {
+  private subscriptionSessions() {
+    return new Set([this.focused, ...(this.pool ?? []),
+      ...(this.remoteClients?.clients() ?? []).map((id) => this.remoteClients.active(id))]);
+  }
+
+  private retirePreviousSubscriptionAccount(key: string): void {
+    const scope = key.split(":", 2).join(":") + ":";
+    for (const [previous, cache] of this.subscriptionUsageCaches ?? []) {
+      if (previous !== key && previous.startsWith(scope)) {
+        cache.invalidate();
+        this.subscriptionUsageCaches!.delete(previous);
+      }
+    }
+  }
+
+  private bindSubscriptionUsage(session: Session, env: NodeJS.ProcessEnv, launchAccount?: string): void {
     const provider = session.provider;
     if (provider === "agy") {
       const client = session.client;
@@ -29999,17 +30025,17 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     }
     const cwd = this.sessionCwd(session);
     const key = subscriptionCredentialContext(provider, env);
+    this.retirePreviousSubscriptionAccount(key);
+    if (launchAccount && launchAccount !== key) return;
     const caches = this.subscriptionUsageCaches ??= new Map();
-    // Claude can authenticate via an opaque OS keychain. Muse's credential key
-    // never changes (`muse:cli-owned`), so a shared cache would carry one
-    // login's windows into the next process. Keep those and Vibe process-local. Grok
-    // and Codex write their login to a file the key already hashes, so a swap
-    // changes the key and the shared cache is safe for them.
-    let cache = provider === "claude" || provider === "muse" || provider === "vibe" ? new SubscriptionUsageCache() : caches.get(key);
-    if (!cache) caches.set(key, cache = new SubscriptionUsageCache());
+    // Opaque keychains and fixed provider identifiers cannot prove the same
+    // login in another process. Keep their live readings on this chat only.
+    const cache = caches.get(key) ?? new SubscriptionUsageCache();
+    if (confirmedSubscriptionAccount(key)) caches.set(key, cache);
     session.subscriptionUsage = new SubscriptionUsageBinding(cache, key, () =>
       subscriptionCredentialContext(provider, provider === "grok"
-        ? { ...process.env, ...this.readDotEnv(cwd) } : process.env));
+        ? { ...process.env, ...this.readDotEnv(cwd), ...(workspaceGrokHome() ? { GROK_HOME: workspaceGrokHome() } : {}) }
+        : process.env));
   }
 
   private invalidateSubscriptionUsage(provider: AcpProvider): void {
@@ -30021,23 +30047,28 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         this.subscriptionUsageCaches!.delete(key);
       }
     }
-    const sessions = new Set([this.focused, ...(this.pool ?? []),
-      ...(this.remoteClients?.clients() ?? []).map((id) => this.remoteClients.active(id))]);
-    for (const session of sessions) {
+    for (const session of this.subscriptionSessions()) {
       if (session?.provider !== provider || !session.subscriptionUsage) continue;
       session.subscriptionUsage.invalidate();
-      this.publishSubscriptionUsage(session);
+      this.publishSubscriptionUsage(session, false);
     }
   }
 
-  private publishSubscriptionUsage(session: Session): void {
+  private publishSubscriptionUsage(session: Session, notifyPeers = true): void {
     this.emit(session, subscriptionUsageMessage(session));
+    const binding = session.subscriptionUsage;
+    if (!notifyPeers || !binding?.accountConfirmed) return;
+    for (const peer of this.subscriptionSessions()) {
+      if (peer && peer !== session && peer.subscriptionUsage?.cache === binding.cache) {
+        this.emit(peer, subscriptionUsageMessage(peer));
+      }
+    }
   }
 
   private async refreshSubscriptionUsage(session: Session, pulled = false, publishCached = true): Promise<void> {
     const binding = session.subscriptionUsage;
     const client = session.client;
-    if (publishCached) this.publishSubscriptionUsage(session);
+    if (publishCached) this.publishSubscriptionUsage(session, false);
     if (!binding) return;
     if ((session.provider === "agy" || session.provider === "vibe") && client?.sessionId) {
       await binding.refresh(() => client.getSubscriptionUsage());
@@ -30057,11 +30088,13 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         return windows.length ? windows : binding.snapshot();
       }, CLAUDE_USAGE_MIN_INTERVAL_MS);
     } else if (session.provider === "codex") {
-      // A file read, not an RPC — Codex's adapter does not forward the account
-      // windows it receives, so the rollout is the only structured source.
+      // Prior rollouts are unlabelled by account. Only read an attached
+      // process's own observations after its credential check.
+      const sessionId = client?.sessionId;
+      if (!sessionId || !binding.accountConfirmed) return;
       await binding.refresh(async () => readCodexSubscriptionWindows({
-        codexHome: resolveCodexHome(process.env),
-      }));
+        codexHome: resolveCodexHome(process.env), sessionId, since: binding.boundAt,
+      }), 0);
     } else if (session.provider === "grok") {
       if (!client?.sessionId) return;
       await binding.refresh(() => client.getSubscriptionUsage());

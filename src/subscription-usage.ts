@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import * as path from "node:path";
 import type { AcpProvider } from "./acp-backend";
+import { extractGrokAuthKey } from "./voice";
 
 /** Account-wide capacity only. Never put the billing response itself on the wire. */
 export interface SubscriptionWindow {
@@ -159,9 +160,12 @@ export function claudeUsageWindows(usage: any, now = Date.now()): SubscriptionWi
 /** A rate-limit event names ONE window. Replace that one and keep the rest a
  *  usage read found, so a reply does not erase the per-model weekly limit. */
 export function mergeSubscriptionWindows(current: readonly SubscriptionWindow[], observed: readonly SubscriptionWindow[]): SubscriptionWindow[] {
-  const merged = current.map((window) => observed.find((next) => next.periodType === window.periodType) ?? window);
-  for (const window of observed) if (!merged.includes(window)) merged.push(window);
-  return merged;
+  const merged = new Map(current.map(window => [window.periodType, window]));
+  for (const window of observed) {
+    const previous = merged.get(window.periodType);
+    if (!previous || previous.observedAt <= window.observedAt) merged.set(window.periodType, window);
+  }
+  return [...merged.values()];
 }
 
 /** Codex publishes its account windows NOWHERE on the wire we speak: the
@@ -218,9 +222,15 @@ function codexWindow(slot: string, raw: any, observedAt: string): SubscriptionWi
 export function codexSubscriptionWindows(rateLimits: any, observedAt: string): SubscriptionWindow[] {
   if (!isoDate(observedAt)) return [];
   const at = isoDate(observedAt)!;
-  return ["primary", "secondary"]
+  const windows = ["primary", "secondary"]
     .map((slot) => codexWindow(slot, rateLimits?.[slot], at))
     .filter((window): window is SubscriptionWindow => window !== undefined);
+  // Only the general Codex bucket is account-wide. Other buckets can have
+  // exactly the same durations, including a weekly model-specific limit.
+  if (rateLimits?.limit_id === "codex") return windows;
+  const label = typeof rateLimits?.limit_name === "string" ? rateLimits.limit_name.trim() : "";
+  return windows.map(window => ({ ...window, periodType: "scoped_" + window.periodType,
+    ...(label ? { label: window.label + " · " + label } : {}) }));
 }
 
 /** `resetsAtMs` is epoch milliseconds. Claude's `resetsAt` and Codex's
@@ -263,6 +273,24 @@ export class SubscriptionUsageCache {
   private attemptedAt = -Infinity;
   private pending?: Promise<void>;
   private revision = 0;
+  get generation(): number { return this.revision; }
+
+  snapshot(): SubscriptionWindow[] {
+    const now = Date.now();
+    this.windows = this.windows.filter(window => window.periodEnd === undefined || Date.parse(window.periodEnd) > now);
+    return this.windows;
+  }
+
+  replace(windows: SubscriptionWindow[]): void {
+    const current = this.snapshot();
+    // A slow pull cannot replace a more recent reply. Scoped buckets also
+    // arrive independently of the general Codex account windows.
+    const retained = current.filter(previous => windows.length > 0 && (
+      previous.observedAt > windows[0].observedAt
+      || previous.periodType.startsWith("scoped_") !== windows[0].periodType.startsWith("scoped_")
+    ));
+    this.windows = mergeSubscriptionWindows(retained, windows);
+  }
 
   invalidate(): void {
     this.revision++;
@@ -271,7 +299,8 @@ export class SubscriptionUsageCache {
     this.pending = undefined;
   }
 
-  async refresh(read: () => Promise<SubscriptionWindow[]>, now = Date.now(), minIntervalMs = SUBSCRIPTION_USAGE_MIN_INTERVAL_MS): Promise<void> {
+  async refresh(read: () => Promise<SubscriptionWindow[]>, now = Date.now(),
+    minIntervalMs = SUBSCRIPTION_USAGE_MIN_INTERVAL_MS, keepLast = true): Promise<void> {
     if (this.pending) return this.pending;
     if (now - this.attemptedAt < minIntervalMs) return;
     this.attemptedAt = now;
@@ -279,7 +308,9 @@ export class SubscriptionUsageCache {
     const pending = (async () => {
       let windows: SubscriptionWindow[] = [];
       try { windows = await read(); } catch { /* Optional read: absence is not zero. */ }
-      if (revision === this.revision) this.windows = windows;
+      if (revision !== this.revision) return;
+      if (windows.length || !keepLast) this.replace(windows);
+      else this.snapshot();
     })();
     this.pending = pending;
     await pending;
@@ -289,31 +320,50 @@ export class SubscriptionUsageCache {
 
 /** A running CLI may retain its old login. Never rebind it to a new account. */
 export class SubscriptionUsageBinding {
-  private retired = false;
+  readonly boundAt = Date.now();
+  private readonly generation: number;
+  private readonly local = new WeakSet<SubscriptionWindow>();
   constructor(
     readonly cache: SubscriptionUsageCache,
     private readonly context: string,
     private readonly currentContext: () => string,
-  ) {}
-  invalidate(): void { this.retired = true; this.cache.invalidate(); }
-  current(): boolean {
-    if (!this.retired && this.context !== this.currentContext()) this.invalidate();
-    return !this.retired;
+  ) { this.generation = cache.generation; }
+  get accountConfirmed(): boolean { return confirmedSubscriptionAccount(this.context); }
+  invalidate(): void {
+    if (this.cache.generation === this.generation) this.cache.invalidate();
   }
-  snapshot(): SubscriptionWindow[] { return this.current() ? this.cache.windows : []; }
-  observe(windows: SubscriptionWindow[]): void { if (this.current()) this.cache.windows = windows; }
-  merge(windows: SubscriptionWindow[]): void { if (this.current()) this.cache.windows = mergeSubscriptionWindows(this.cache.windows, windows); }
+  current(): boolean {
+    if (this.cache.generation !== this.generation) return false;
+    if (this.context === this.currentContext()) return true;
+    this.invalidate();
+    return false;
+  }
+  snapshot(): SubscriptionWindow[] {
+    if (!this.current()) return [];
+    // A window with no reset is useful on its own chat, but has no safe
+    // cross-chat lifetime. Keep the existing missing-reset note there.
+    return this.cache.snapshot().filter(window => window.periodEnd || this.local.has(window));
+  }
+  observe(windows: SubscriptionWindow[]): void {
+    if (!this.current()) return;
+    for (const window of windows) this.local.add(window);
+    this.cache.replace(windows);
+  }
+  merge(windows: SubscriptionWindow[]): void {
+    if (!this.current()) return;
+    for (const window of windows) this.local.add(window);
+    this.cache.windows = mergeSubscriptionWindows(this.cache.snapshot(), windows);
+  }
   async refresh(read: () => Promise<SubscriptionWindow[]>, minIntervalMs?: number): Promise<void> {
     if (this.current()) await this.cache.refresh(async () => {
       const windows = await read();
+      for (const window of windows) this.local.add(window);
       return this.current() ? windows : [];
-    }, Date.now(), minIntervalMs);
+    }, Date.now(), minIntervalMs, this.accountConfirmed);
   }
 }
 
-/** Opaque, memory-only key. Neither credentials nor their digest leave the host.
- * File contents also detect an external login; unreadable stores fail closed.
- * Keychain-only Claude logins are bounded by process lifetime and host sign-out. */
+/** File contents also detect an external login. Unreadable stores fail closed. */
 const CREDENTIAL_ENV_KEYS: Partial<Record<AcpProvider, string[]>> = {
   grok: ["GROK_CODE_XAI_API_KEY", "XAI_API_KEY", "GROK_CODE_BASE_URL"],
   claude: ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL",
@@ -321,12 +371,32 @@ const CREDENTIAL_ENV_KEYS: Partial<Record<AcpProvider, string[]>> = {
   codex: ["OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL"],
 };
 
-/** The file each CLI writes its login to, relative to that CLI's home. */
-const CREDENTIAL_FILES: Partial<Record<AcpProvider, string>> = {
-  grok: "auth.json",
-  claude: ".credentials.json",
-  codex: "auth.json",
-};
+type FileAccount = "grok" | "claude" | "codex";
+
+export function subscriptionLoginFile(provider: FileAccount, env: NodeJS.ProcessEnv): string {
+  const home = (process.platform === "win32" ? env.USERPROFILE : env.HOME) || homedir();
+  if (provider === "grok") return path.join(env.GROK_HOME || path.join(home, ".grok"), "auth.json");
+  if (provider === "codex") return path.join(env.CODEX_HOME || path.join(home, ".codex"), "auth.json");
+  return path.join(env.CLAUDE_CONFIG_DIR || path.join(home, ".claude"), ".credentials.json");
+}
+
+function subscriptionLogin(provider: FileAccount, file: string): boolean {
+  if (provider === "grok") return !!extractGrokAuthKey(file);
+  const text = (value: unknown) => typeof value === "string" && !!value.trim();
+  try {
+    const data = JSON.parse(file);
+    if (provider === "claude") {
+      const login = data?.claudeAiOauth;
+      return process.platform !== "darwin" && text(login?.accessToken)
+        && (login.expiresAt === undefined || login.expiresAt > Date.now());
+    }
+    return !data?.OPENAI_API_KEY && text(data?.tokens?.account_id) && text(data?.tokens?.access_token);
+  } catch { return false; }
+}
+
+export function confirmedSubscriptionAccount(key: string): boolean {
+  return /^(grok|claude|codex):[a-f0-9]+:confirmed:/.test(key);
+}
 
 export function subscriptionCredentialContext(provider: AcpProvider, env: NodeJS.ProcessEnv): string {
   if (provider === "muse") return "muse:cli-owned";
@@ -334,17 +404,22 @@ export function subscriptionCredentialContext(provider: AcpProvider, env: NodeJS
   if (provider === "vibe") return "vibe:server-owned";
   // Its backend binds the meter to the effective Google sign-in.
   if (provider === "agy") return "agy:server-owned";
-  const home = env.HOME || env.USERPROFILE || homedir();
-  const root = provider === "grok" ? env.GROK_HOME || path.join(home, ".grok")
-    : provider === "codex" ? env.CODEX_HOME || path.join(home, ".codex")
-      : env.CLAUDE_CONFIG_DIR || path.join(home, ".claude");
+  const file = subscriptionLoginFile(provider, env);
+  const scope = provider + ":" + createHash("sha256").update(file).digest("hex");
   const keys = CREDENTIAL_ENV_KEYS[provider] ?? [];
   const effectiveEnv: NodeJS.ProcessEnv = { ...env, GROK_CODE_XAI_API_KEY: env.GROK_CODE_XAI_API_KEY || env.XAI_API_KEY };
-  const hash = createHash("sha256").update(JSON.stringify([provider, root, keys.map((key) => effectiveEnv[key] ?? null)]));
-  try { hash.update(readFileSync(path.join(root, CREDENTIAL_FILES[provider]!))); }
+  const hash = createHash("sha256").update(JSON.stringify(keys.map((key) => effectiveEnv[key] ?? null)));
+  const oauth = provider === "claude" && !!env.CLAUDE_CODE_OAUTH_TOKEN?.trim();
+  const overridden = keys.some(key => key !== "CLAUDE_CODE_OAUTH_TOKEN" && effectiveEnv[key]);
+  let confirmed = oauth && !overridden;
+  try {
+    const contents = readFileSync(file, "utf8");
+    hash.update(contents);
+    confirmed ||= !overridden && subscriptionLogin(provider, contents);
+  }
   catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") return `${provider}:unreadable:${randomUUID()}`;
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") return `${scope}:unreadable:${randomUUID()}`;
     hash.update("absent");
   }
-  return `${provider}:${hash.digest("hex")}`;
+  return `${scope}:${confirmed ? "confirmed" : "local"}:${hash.digest("hex")}`;
 }

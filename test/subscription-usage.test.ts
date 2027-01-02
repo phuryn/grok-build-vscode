@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import {
@@ -9,7 +9,7 @@ import {
 } from "../src/subscription-usage";
 import { ClaudeBackend } from "../src/claude-backend";
 import { GrokSidebar } from "../src/sidebar";
-import { Session, sessionUiSnapshot } from "../src/session";
+import { Session, sessionUiSnapshot, subscriptionUsageMessage } from "../src/session";
 import { RemoteClientState } from "../src/remote-client-state";
 import { OUTBOUND_DISPOSITION, OUTBOUND_PROJECT_AUTH, transformHostMsgForRemote, mayDeliverRemoteHostMsg } from "../src/remote-policy";
 
@@ -24,6 +24,22 @@ const billing = (percent: unknown = 3) => ({ config: {
 }, subscription_tier: "SuperGrok Heavy" });
 const windows = () => grokSubscriptionWindows(billing(), now);
 const rateUpdate = (rate: object) => ({ sessionUpdate: "usage_update", _meta: { "_claude/rateLimit": rate } });
+
+let profile: string;
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now });
+  profile = mkdtempSync(path.join(tmpdir(), "usage-fixture-"));
+  for (const key of ["GROK_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR"]) vi.stubEnv(key, profile);
+  for (const key of ["GROK_CODE_XAI_API_KEY", "XAI_API_KEY", "GROK_CODE_BASE_URL",
+    "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL",
+    "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
+    "OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL"]) vi.stubEnv(key, "");
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  rmSync(profile, { recursive: true, force: true });
+});
 
 describe("subscription usage normalization and wire", () => {
   it("mirrors only the minimized account window within project authorization", async () => {
@@ -138,9 +154,8 @@ describe("subscription usage normalization and wire", () => {
 });
 
 describe("subscription cache and credential boundaries", () => {
-  afterEach(() => vi.useRealTimers());
   it("coalesces opens, rate-limits failures too, and never refreshes on a timer", async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ now });
     const cache = new SubscriptionUsageCache();
     const read = vi.fn().mockResolvedValue(windows());
     await Promise.all([cache.refresh(read), cache.refresh(read)]);
@@ -150,7 +165,7 @@ describe("subscription cache and credential boundaries", () => {
     expect(read).toHaveBeenCalledOnce();
     read.mockRejectedValueOnce(new Error("unavailable"));
     await cache.refresh(read);
-    expect(cache.windows).toEqual([]);
+    expect(cache.windows).toEqual(windows()); // A failed read is not a newer measurement.
     await cache.refresh(read);
     expect(read).toHaveBeenCalledTimes(2);
   });
@@ -172,7 +187,7 @@ describe("subscription cache and credential boundaries", () => {
     binding.observe(windows());
     expect(binding.snapshot()).toEqual([]);
     const replacement = new SubscriptionUsageBinding(new SubscriptionUsageCache(), context, () => context);
-    await replacement.refresh(async () => grokSubscriptionWindows(billing(17)));
+    await replacement.refresh(async () => grokSubscriptionWindows(billing(17), now));
     expect(replacement.snapshot()[0].usedPercent).toBe(17);
   });
 
@@ -221,6 +236,193 @@ function hostHarness(provider: Session["provider"] = "grok") {
 }
 
 describe("host subscription lifecycle", () => {
+  function signIn(provider: "grok" | "codex" | "claude", account: string) {
+    if (provider === "claude" && process.platform === "darwin") vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", account);
+    const data = provider === "claude" ? { claudeAiOauth: { accessToken: account } }
+      : provider === "codex" ? { tokens: { account_id: account, access_token: account } }
+      : { ["https://accounts.x.ai::" + account]: { key: account } };
+    writeFileSync(path.join(profile, provider === "claude" ? ".credentials.json" : "auth.json"), JSON.stringify(data));
+  }
+
+  it.each(["grok", "codex", "claude"] as const)("replays the confirmed %s account before the first reply and clears a changed login", async provider => {
+    const { sidebar, session } = hostHarness(provider);
+    sidebar.readDotEnv = () => ({});
+    signIn(provider, "account-a");
+    sidebar.bindSubscriptionUsage(session, process.env);
+    session.subscriptionUsage!.observe(windows());
+    const next = Object.assign(new Session(), { provider, cwd: session.cwd });
+    sidebar.bindSubscriptionUsage(next, process.env);
+    const frame = { type: "subscriptionUsage", windows: windows(), accountConfirmed: true };
+    expect(subscriptionUsageMessage(next)).toEqual(frame);
+    expect(sessionUiSnapshot(next, "agent")).toContainEqual(frame);
+    expect(await transformHostMsgForRemote(subscriptionUsageMessage(next), {} as any)).toEqual(frame);
+    expect(next.buffer).toEqual([]);
+    const updated = grokSubscriptionWindows(billing(0), now + 1);
+    vi.setSystemTime(now + 1);
+    next.subscriptionUsage!.observe(updated);
+    expect(subscriptionUsageMessage(session)).toEqual({ ...frame, windows: updated });
+    signIn(provider, "account-b");
+    const changed = Object.assign(new Session(), { provider, cwd: session.cwd });
+    sidebar.bindSubscriptionUsage(changed, process.env);
+    expect(subscriptionUsageMessage(changed).windows).toEqual([]);
+    signIn(provider, "account-a");
+    session.subscriptionUsage!.observe(windows());
+    expect(subscriptionUsageMessage(next).windows).toEqual([]);
+    sidebar.bindSubscriptionUsage(changed, process.env);
+    expect(subscriptionUsageMessage(changed).windows).toEqual([]);
+  });
+
+  it.each(["grok", "claude", "codex", "muse", "vibe", "deepseek"] as const)("never promotes or shares an unknown %s login", provider => {
+    const { sidebar, session } = hostHarness(provider);
+    sidebar.readDotEnv = () => ({});
+    sidebar.bindSubscriptionUsage(session, process.env);
+    session.subscriptionUsage!.observe(windows());
+    expect(subscriptionUsageMessage(session)).not.toHaveProperty("accountConfirmed");
+    const next = Object.assign(new Session(), { provider, cwd: session.cwd });
+    sidebar.bindSubscriptionUsage(next, process.env);
+    expect(subscriptionUsageMessage(next).windows).toEqual([]);
+  });
+
+  it.each([["grok", "XAI_API_KEY"], ["codex", "OPENAI_API_KEY"], ["claude", "ANTHROPIC_API_KEY"]] as const)(
+    "an API override keeps %s separate from the signed-in account", (provider, key) => {
+      const { sidebar, session } = hostHarness(provider);
+      sidebar.readDotEnv = () => ({});
+      signIn(provider, "account-a");
+      sidebar.bindSubscriptionUsage(session, process.env);
+      session.subscriptionUsage!.observe(windows());
+      expect(subscriptionUsageMessage(session)).toHaveProperty("accountConfirmed", true);
+      vi.stubEnv(key, "fixture");
+      expect(subscriptionUsageMessage(session).windows).toEqual([]);
+      sidebar.bindSubscriptionUsage(session, process.env);
+      session.subscriptionUsage!.observe(windows());
+      expect(subscriptionUsageMessage(session)).not.toHaveProperty("accountConfirmed");
+    });
+
+  it("fails closed on absent, malformed or unreadable account records", () => {
+    const { sidebar, session } = hostHarness("codex");
+    signIn("codex", "account-a");
+    sidebar.bindSubscriptionUsage(session, process.env);
+    session.subscriptionUsage!.observe(windows());
+    expect(subscriptionUsageMessage(session)).toHaveProperty("accountConfirmed", true);
+    const file = path.join(profile, "auth.json");
+    writeFileSync(file, "{");
+    expect(subscriptionUsageMessage(session).windows).toEqual([]);
+    sidebar.bindSubscriptionUsage(session, process.env);
+    session.subscriptionUsage!.observe(windows());
+    expect(subscriptionUsageMessage(session)).not.toHaveProperty("accountConfirmed");
+    rmSync(file);
+    mkdirSync(file);
+    sidebar.bindSubscriptionUsage(session, process.env);
+    session.subscriptionUsage!.observe(windows());
+    expect(subscriptionUsageMessage(session).windows).toEqual([]);
+  });
+
+  it("a named Codex bucket cannot erase the general window", () => {
+    const { session } = hostHarness("codex");
+    const scoped = { ...windows()[0], periodType: "scoped_primary_10080m", label: "Weekly · Spark" };
+    session.subscriptionUsage!.observe(windows());
+    session.subscriptionUsage!.observe([scoped]);
+    expect(subscriptionUsageMessage(session).windows).toEqual([...windows(), scoped]);
+  });
+
+  it("expires each window independently and never replays undated observations in a different chat", () => {
+    const { sidebar, session } = hostHarness("claude");
+    signIn("claude", "account-a");
+    sidebar.bindSubscriptionUsage(session, process.env);
+    const next = Object.assign(new Session(), { provider: session.provider, cwd: session.cwd });
+    const five = { ...windows()[0], periodType: "five_hour", periodEnd: new Date(now + 1000).toISOString() };
+    const undated = { ...windows()[0], periodType: "seven_day_opus", periodEnd: undefined };
+    session.subscriptionUsage!.observe([...windows(), five, undated]);
+    sidebar.bindSubscriptionUsage(next, process.env);
+    expect(subscriptionUsageMessage(session).windows).toHaveLength(3);
+    expect(subscriptionUsageMessage(next).windows).toEqual([...windows(), five]);
+    vi.setSystemTime(now + 1000);
+    expect(subscriptionUsageMessage(next).windows).toEqual(windows());
+    expect(subscriptionUsageMessage(session).windows).toEqual([...windows(), undated]);
+    vi.setSystemTime(Date.parse(end));
+    expect(subscriptionUsageMessage(next).windows).toEqual([]);
+    vi.setSystemTime(now);
+    expect(subscriptionUsageMessage(next).windows).toEqual([]);
+  });
+
+  it("keeps a newer reply when a pending pull resolves late, and retains independent windows", async () => {
+    const { session } = hostHarness("claude");
+    const binding = session.subscriptionUsage!;
+    let resolve!: (value: ReturnType<typeof windows>) => void;
+    const pending = binding.refresh(() => new Promise(done => { resolve = done; }));
+    vi.setSystemTime(now + 500);
+    const latest = grokSubscriptionWindows(billing(41), now + 500);
+    binding.merge(latest);
+    const five = { ...windows()[0], periodType: "five_hour" };
+    resolve([...windows(), five]);
+    await pending;
+    expect(binding.snapshot()).toEqual([...latest, five]);
+    binding.merge(windows());
+    expect(binding.snapshot()).toEqual([...latest, five]);
+  });
+
+  it("refuses a credential change during startup before publishing any account snapshot", () => {
+    const { sidebar, session } = hostHarness("claude");
+    signIn("claude", "account-a");
+    const launch = subscriptionCredentialContext("claude", process.env);
+    signIn("claude", "account-b");
+    session.subscriptionUsage = undefined;
+    sidebar.bindSubscriptionUsage(session, process.env, launch);
+    expect(session.subscriptionUsage).toBeUndefined();
+  });
+
+  it("delivers the newest reading to another chat and clears both on an external login change", () => {
+    const { sidebar, session } = hostHarness("claude");
+    const watchers: Array<() => void> = [];
+    sidebar.host = { createFileSystemWatcher: () => ({
+      onDidChange: (listener: () => void) => watchers.push(listener), onDidCreate() {}, onDidDelete() {}, dispose() {},
+    }) };
+    sidebar.postVoiceConfigured = vi.fn();
+    sidebar.watchView({});
+    signIn("claude", "account-a");
+    const peer = Object.assign(new Session(), { provider: session.provider, cwd: session.cwd });
+    sidebar.pool.add(peer);
+    for (const chat of [session, peer]) sidebar.bindSubscriptionUsage(chat, process.env);
+    session.subscriptionUsage!.merge(windows());
+    sidebar.publishSubscriptionUsage(session);
+    expect(sidebar.sendRemoteSession).toHaveBeenCalledWith(peer, {
+      type: "subscriptionUsage", windows: windows(), accountConfirmed: true,
+    });
+    signIn("claude", "account-b");
+    for (const changed of watchers) changed();
+    for (const chat of [session, peer]) {
+      expect(sidebar.sendRemoteSession).toHaveBeenCalledWith(chat, { type: "subscriptionUsage", windows: [] });
+    }
+    sidebar.viewWatchers.dispose();
+  });
+
+  it("a Codex resume cannot seed the account cache with a previous login's rollout", async () => {
+    const { sidebar, session } = hostHarness("codex");
+    signIn("codex", "account-a");
+    const id = "01a09ce9-c008-7270-a08c-d644e8564bbe";
+    Object.assign(session.client!, { sessionId: id });
+    const folder = path.join(profile, "sessions", "2026", "09", "13");
+    mkdirSync(folder, { recursive: true });
+    const file = path.join(folder, "rollout-fixture-" + id + ".jsonl");
+    const report = (at: number) => writeFileSync(file, "\n" + JSON.stringify({
+      timestamp: new Date(at).toISOString(),
+      payload: { type: "token_count", rate_limits: { limit_id: "codex",
+        primary: { used_percent: 55, window_minutes: 10080, resets_at: Date.parse(end) / 1000 } } },
+    }));
+    report(now - 1000);
+    sidebar.bindSubscriptionUsage(session, process.env);
+    await sidebar.refreshSubscriptionUsage(session);
+    expect(subscriptionUsageMessage(session).windows).toEqual([]);
+    vi.setSystemTime(now + 1000);
+    report(now + 500);
+    await sidebar.refreshSubscriptionUsage(session);
+    expect(subscriptionUsageMessage(session)).toMatchObject({ accountConfirmed: true, windows: [{ usedPercent: 55 }] });
+    signIn("codex", "account-b");
+    sidebar.bindSubscriptionUsage(session, process.env);
+    await sidebar.refreshSubscriptionUsage(session);
+    expect(subscriptionUsageMessage(session).windows).toEqual([]);
+  });
+
   it("requests a current reading on remote connect when a live Antigravity session has none", async () => {
     const { sidebar, session, read } = hostHarness("agy");
     sidebar.authorizedSessionCwds = () => ["/proj"];
@@ -262,10 +464,11 @@ describe("host subscription lifecycle", () => {
     expect(keyChat.subscriptionUsage).toBeUndefined();
   });
 
-  it("shares Grok reads across the same credential context but starts each Claude process empty", async () => {
+  it("shares Grok reads across a verified credential context but starts each keychain Claude process empty", async () => {
     const { sidebar, session, read } = hostHarness();
     const dir = mkdtempSync(path.join(tmpdir(), "subscription-sharing-"));
     try {
+      writeFileSync(path.join(dir, "auth.json"), '{"https://accounts.x.ai::fixture":{"key":"example"}}');
       sidebar.readDotEnv = () => ({ GROK_HOME: dir });
       const env = { ...process.env, GROK_HOME: dir };
       sidebar.bindSubscriptionUsage(session, env);

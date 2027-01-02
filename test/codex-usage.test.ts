@@ -34,6 +34,7 @@ const tokenCount = (overrides: Record<string, unknown> = {}, timestamp = "2026-0
 
 describe("codexSubscriptionWindows", () => {
   const limits = (over: Record<string, unknown> = {}) => ({
+    limit_id: "codex",
     primary: { used_percent: 50, window_minutes: 10080, resets_at: 1789818344 },
     secondary: null,
     ...over,
@@ -166,10 +167,32 @@ function fakeFs(tree: Record<string, string>): CodexUsageFs & { tails: string[] 
   };
 }
 
-const rollout = (day: string, stamp: string) =>
-  `/home/.codex/sessions/${day}/rollout-${stamp}-01a09ce9-c008-7270-a08c-d644e8564bbe.jsonl`;
+const bound = { sessionId: "01a09ce9-c008-7270-a08c-d644e8564bbe", since: 0 };
+const rollout = (day: string, stamp: string, id = bound.sessionId) =>
+  `/home/.codex/sessions/${day}/rollout-${stamp}-${id}.jsonl`;
 
 describe("readCodexSubscriptionWindows", () => {
+  it("uses only the attached chat's post-bind events, never another account's prior rollouts", () => {
+    const id = "01a09ce9-c008-7270-a08c-d644e8564bbe";
+    const file = rollout("2026/09/13", "2026-09-13T23-58-16");
+    const other = file.replace(id, "01a09ce9-c008-7270-a08c-d644e8564bbf");
+    const fs = fakeFs({
+      [file]: "x\n" + tokenCount(),
+      [other]: "x\n" + tokenCount({}, "2026-09-14T01:00:00.000Z"),
+    });
+    const deps = { codexHome: "/home/.codex", fs, sessionId: id };
+    expect(readCodexSubscriptionWindows({ ...deps, since: Date.parse("2026-09-14T00:00:00.000Z") })).toEqual([]);
+    expect(readCodexSubscriptionWindows({ ...deps, since: Date.parse("2026-09-13T20:00:00.000Z") })[0]?.observedAt)
+      .toBe("2026-09-13T23:29:01.659Z");
+    expect(fs.tails).toEqual([file, file]);
+  });
+
+  it("does not mistake model-only reports for the all-model Codex allowance", () => {
+    const rows = rateLimitsFromRolloutTail("x\n" + tokenCount({ limit_id: "codex_spark", limit_name: "Spark" }));
+    expect(rows[0]?.periodType).not.toBe("primary_10080m");
+    expect(rows[0]?.label).toContain("Spark");
+  });
+
   it("takes the newest rollout that carries a snapshot", () => {
     const fs = fakeFs({
       [rollout("2026/09/13", "2026-09-13T21-15-59")]:
@@ -179,7 +202,7 @@ describe("readCodexSubscriptionWindows", () => {
         `x\n${tokenCount({ primary: { used_percent: 44, window_minutes: 10080, resets_at: 1789818344 } },
           "2026-09-14T01:02:03.000Z")}`,
     });
-    const [window] = readCodexSubscriptionWindows({ codexHome: path.join("/home", ".codex"), fs });
+    const [window] = readCodexSubscriptionWindows({ ...bound, codexHome: path.join("/home", ".codex"), fs });
     expect(window.usedPercent).toBe(44);
   });
 
@@ -199,7 +222,7 @@ describe("readCodexSubscriptionWindows", () => {
         `x\n${tokenCount({ primary: { used_percent: 55, window_minutes: 10080, resets_at: 1789818344 } },
           "2026-09-14T00:51:12.297Z")}`,
     });
-    const [window] = readCodexSubscriptionWindows({ codexHome: "/home/.codex", fs });
+    const [window] = readCodexSubscriptionWindows({ ...bound, codexHome: "/home/.codex", fs });
     expect(window.usedPercent).toBe(55);
     expect(window.observedAt).toBe("2026-09-14T00:51:12.297Z");
     // Which costs reading both, since the second one's freshness is only
@@ -218,7 +241,7 @@ describe("readCodexSubscriptionWindows", () => {
         `x\n${tokenCount({ primary: { used_percent: 55, window_minutes: 10080, resets_at: 1789818344 } },
           "2026-09-14T10:00:00.000Z")}`,
     });
-    expect(readCodexSubscriptionWindows({ codexHome: "/home/.codex", fs })[0].usedPercent).toBe(55);
+    expect(readCodexSubscriptionWindows({ ...bound, codexHome: "/home/.codex", fs })[0].usedPercent).toBe(55);
   });
 
   // The session the user is sitting in has written nothing yet — which is
@@ -228,26 +251,26 @@ describe("readCodexSubscriptionWindows", () => {
       [rollout("2026/09/14", "2026-09-14T09-00-00")]: "x\n{\"timestamp\":\"2026-09-14T09:00:00.000Z\"}",
       [rollout("2026/09/14", "2026-09-14T00-35-59")]: `x\n${tokenCount()}`,
     });
-    expect(readCodexSubscriptionWindows({ codexHome: "/home/.codex", fs })[0].usedPercent).toBe(50);
+    expect(readCodexSubscriptionWindows({ ...bound, codexHome: "/home/.codex", fs })[0].usedPercent).toBe(50);
     expect(fs.tails).toHaveLength(2);
   });
 
   it("crosses a month and a year boundary in the right direction", () => {
     const fs = fakeFs({
-      [rollout("2025/12/31", "2025-12-31T23-59-00")]:
+      [rollout("2025/12/31", "2025-12-31T23-59-00", "legacy-chat")]:
         `x\n${tokenCount({ primary: { used_percent: 99, window_minutes: 10080, resets_at: 1789818344 } },
           "2025-12-31T23:59:30.000Z")}`,
-      [rollout("2026/01/01", "2026-01-01T00-01-00")]:
+      [rollout("2026/01/01", "2026-01-01T00-01-00", "legacy-chat")]:
         `x\n${tokenCount({ primary: { used_percent: 1, window_minutes: 10080, resets_at: 1789818344 } },
           "2026-01-01T00:01:30.000Z")}`,
     });
-    expect(readCodexSubscriptionWindows({ codexHome: "/home/.codex", fs })[0].usedPercent).toBe(1);
+    expect(readCodexSubscriptionWindows({ ...bound, sessionId: "legacy-chat", codexHome: "/home/.codex", fs })[0].usedPercent).toBe(1);
   });
 
   // Every failure is the same answer, because "we could not read this" and
   // "there is nothing yet" look identical to the person reading the panel.
   it("answers nothing rather than throwing when the tree is absent", () => {
-    expect(readCodexSubscriptionWindows({ codexHome: "/nope", fs: fakeFs({}) })).toEqual([]);
+    expect(readCodexSubscriptionWindows({ ...bound, codexHome: "/nope", fs: fakeFs({}) })).toEqual([]);
   });
 
   it("stops after a bounded number of files", () => {
@@ -256,7 +279,7 @@ describe("readCodexSubscriptionWindows", () => {
       tree[rollout("2026/09/14", `2026-09-14T00-${String(i).padStart(2, "0")}-00`)] = "x\n{}";
     }
     const fs = fakeFs(tree);
-    expect(readCodexSubscriptionWindows({ codexHome: "/home/.codex", fs })).toEqual([]);
+    expect(readCodexSubscriptionWindows({ ...bound, codexHome: "/home/.codex", fs })).toEqual([]);
     expect(fs.tails.length).toBeLessThanOrEqual(8);
   });
 
@@ -264,7 +287,7 @@ describe("readCodexSubscriptionWindows", () => {
     let asked = -1;
     const fs = fakeFs({ [rollout("2026/09/14", "2026-09-14T00-35-59")]: `x\n${tokenCount()}` });
     const spy: CodexUsageFs = { ...fs, readTail: (file, bytes) => { asked = bytes; return fs.readTail(file, bytes); } };
-    readCodexSubscriptionWindows({ codexHome: "/home/.codex", fs: spy });
+    readCodexSubscriptionWindows({ ...bound, codexHome: "/home/.codex", fs: spy });
     expect(asked).toBe(CODEX_ROLLOUT_TAIL_BYTES);
   });
 });

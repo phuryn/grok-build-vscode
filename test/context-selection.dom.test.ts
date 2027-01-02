@@ -71,10 +71,10 @@ describe("context-window controls", () => {
     sizeSelect(h);
     const children = [...h.doc.getElementById("context-popover")!.children];
     const at = (selector: string) => children.findIndex((el) => el.matches(selector));
-    expect(children[0].textContent).toContain("Context used");
+    expect(children[1].textContent).toContain("Context used");
     expect(at(".context-compact-note")).toBe(at(".context-compact") + 1);
     expect(at(".context-window-control")).toBe(at(".context-compact-note") + 1);
-    expect(at(".subscription-usage")).toBeGreaterThan(at(".context-window-control"));
+    expect(at(".subscription-usage")).toBe(0);
     if (purpose === "coding") expect(children.findIndex((el) => el.textContent === "In this window")).toBeGreaterThan(at(".context-window-control"));
   });
   it("keeps showing the requested size while the host confirms it, then the confirmed one", () => {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { chatSetupChanges, type ChatSetupAnswer } from "../src/chat-setup";
 import { bootWebview, click, dispatch, type Harness, type Posted } from "./webview-harness";
 
 const offer = { worktreesEnabled: false, worktreesAvailable: true };
@@ -29,6 +30,17 @@ function connected(h: Harness, seed: Partial<Posted> = {}) {
   dispatch(h.window, { type: "setBusy", value: false });
 }
 
+function chooseWhere(h: Harness, name: string) {
+  const where = h.doc.querySelector<HTMLButtonElement>("#where-btn")!;
+  expect(where.hidden).toBe(false);
+  click(h.window, where);
+  const choice = [...h.doc.querySelectorAll("#where-popover button")].find(el =>
+    el.querySelector(".where-item-label")?.textContent === name);
+  expect(choice).toBeTruthy();
+  click(h.window, choice!);
+  expect(where.textContent).toBe(name);
+}
+
 describe("first-chat setup", () => {
   it("waits for a connected agent, replaces the tip, keeps the version line and brings back the tip on Done", () => {
     const h = bootWebview({ vscode: true, ready: false });
@@ -52,7 +64,7 @@ describe("first-chat setup", () => {
     expect(action(h).textContent).toBe("Done");
     expect(reassuranceLine(h).textContent).toBe(reassurance);
     expect(reassuranceLine(h).closest("[hidden]")).toBeNull();
-    expect(card(h)!.querySelectorAll(".chat-setup-preview")).toHaveLength(2);
+    expect(card(h)!.querySelectorAll(".chat-setup-preview")).toHaveLength(1);
     expect(card(h)!.querySelectorAll(".chat-setup-preview .tool-diff-region")).toHaveLength(1);
     expect(h.doc.getElementById("welcome-tip")).toBeNull();
     expect(h.doc.getElementById("welcome-version")!.textContent).toBe("Connected · v1.0.5");
@@ -63,6 +75,90 @@ describe("first-chat setup", () => {
     expect(card(h)).toBeNull();
     expect(h.doc.getElementById("welcome-tip")).toBeTruthy();
     expect(h.doc.activeElement).toBe(h.doc.getElementById("input"));
+  });
+
+  it.each([false, true])("shows the chosen detail example below both radios, including after Back (remote: %s)", (remote) => {
+    const h = bootWebview({ remote });
+    connected(h, { ...remotePrefs, chatSetup: requiredOffer });
+    radio(h, "coding").click();
+    submit(h);
+    const preview = detail(h).querySelector(".question-options + .chat-setup-preview");
+    expect(preview).toBeTruthy();
+    expect(detail(h).querySelector(".question-option .chat-setup-preview")).toBeNull();
+    const example = () => preview!.querySelectorAll(".chat-setup-sample:not([aria-hidden=true])");
+    expect(example()).toHaveLength(1);
+    expect(example()[0].querySelector(".turn-diff-summary.expanded")).toBeNull();
+    radio(h, "everything").click();
+    expect(example()).toHaveLength(1);
+    expect(example()[0].querySelector(".turn-diff-summary.expanded")).toBeTruthy();
+    expect(example()[0].querySelector(".tool-diff-region")).toBeTruthy();
+    back(h);
+    submit(h);
+    expect(example()[0].querySelector(".turn-diff-summary.expanded")).toBeTruthy();
+    radio(h, "summary").click();
+    expect(example()[0].querySelector(".tool-diff-region")).toBeNull();
+  });
+
+  it.each(["desktop", "remote", "vscode", "legacy"])("respects a later explicit Where on first send (%s)", (surface) => {
+    const remote = surface === "remote" || surface === "legacy";
+    const h = bootWebview({ remote, vscode: surface === "vscode", beforeScripts(window) {
+      (window as any).grokDesktopShell = surface === "desktop";
+    } });
+    connected(h, {
+      ...(surface === "legacy" ? {} : { ...remotePrefs, worktreesEnabled: true }),
+      chatSetup: { ...requiredOffer, worktreesEnabled: true },
+    });
+    dispatch(h.window, { type: "sessionName", sessionId: "empty", name: "New session", cwd: "/project" });
+    dispatch(h.window, { type: "desktopWorktreeState", state: "options", sessionId: "empty", remoteOptions: remote,
+      canChoose: true, canContinue: false, where: "project", managed: false });
+    radio(h, "coding").click();
+    submit(h);
+    radio(h, "everything").click();
+    chooseWhere(h, "New worktree");
+    if (surface === "desktop") dispatch(h.window, { type: "voiceSubmit", text: "Write a test." });
+    else {
+      h.doc.querySelector<HTMLTextAreaElement>("#input")!.value = "Write a test.";
+      click(h.window, h.doc.getElementById("send-btn")!);
+    }
+    expect(prompts(h)).toEqual([
+      expect.objectContaining({ type: "desktopWorktree", action: "where", where: "worktree" }),
+      expect.objectContaining({ type: "completeChatSetup", purpose: "coding", detail: "everything", detailChanged: true }),
+      expect.objectContaining({ type: "desktopWorktree", action: "send", text: "Write a test.", sessionId: "empty" }),
+    ]);
+    // Both old and new hosts wait for setup, then refuse a worktree send if disabled.
+    const changes = chatSetupChanges(answer(h) as unknown as ChatSetupAnswer, {
+      appPurpose: "coding", worktreesEnabled: true, showThinking: false, expandCommandOutputs: false, expandDiffCard: false,
+    }, { worktrees: true, local: !remote });
+    expect(changes.some(msg => msg.type === "setManagedWorktrees")).toBe(false);
+    if (surface !== "legacy") expect(changes).toContainEqual({ type: "setShowThinking", value: true });
+  });
+
+  it.each([true, false])("Coding supersedes an earlier worktree location (explicit: %s)", (explicit) => {
+    const h = bootWebview();
+    connected(h, { ...remotePrefs, worktreesEnabled: true, chatSetup: { ...requiredOffer, worktreesEnabled: true } });
+    dispatch(h.window, { type: "sessionName", sessionId: "empty", name: "New session", cwd: "/project" });
+    dispatch(h.window, { type: "desktopWorktreeState", state: "options", sessionId: "empty",
+      canChoose: true, canContinue: false, where: explicit ? "project" : "worktree", managed: false });
+    if (explicit) chooseWhere(h, "New worktree");
+    radio(h, "coding").click();
+    h.doc.querySelector<HTMLTextAreaElement>("#input")!.value = "Write a test.";
+    click(h.window, h.doc.getElementById("send-btn")!);
+    expect(answer(h)).toMatchObject({ purpose: "coding", purposeChanged: true });
+    expect(prompts(h).at(-1)).toMatchObject({ type: "send", text: "Write a test." });
+  });
+
+  it("uses a later Project folder pick when setup keeps worktrees enabled", () => {
+    const h = bootWebview();
+    connected(h, { ...remotePrefs, worktreesEnabled: true, chatSetup: { ...requiredOffer, worktreesEnabled: true } });
+    dispatch(h.window, { type: "sessionName", sessionId: "empty", name: "New session", cwd: "/project" });
+    dispatch(h.window, { type: "desktopWorktreeState", state: "options", sessionId: "empty",
+      canChoose: true, canContinue: false, where: "worktree", managed: false });
+    radio(h, "worktrees").click();
+    chooseWhere(h, "Project folder");
+    h.doc.querySelector<HTMLTextAreaElement>("#input")!.value = "Write a test.";
+    click(h.window, h.doc.getElementById("send-btn")!);
+    expect(answer(h)).toMatchObject({ purpose: "worktrees", purposeChanged: false });
+    expect(prompts(h).at(-1)).toMatchObject({ type: "send", text: "Write a test." });
   });
 
   it("starts unselected for a Knowledge work user and hides detail when they choose Knowledge work", () => {

@@ -1032,7 +1032,7 @@ export type HostMsg =
     ))
   | { type: "questionResolved"; requestId: number | string; outcome: "accepted" | "stale" | "closed";
       answers?: Record<string, string>; skipped?: true }
-  | { type: "subscriptionUsage"; windows: SubscriptionWindow[] }
+  | { type: "subscriptionUsage"; windows: SubscriptionWindow[]; accountConfirmed?: true; hideWhenEmpty?: true }
   // The host spreads the plan-review snapshot (planPath/planName) into the bare
   // ExitPlanRequest before posting, so the wire shape is wider than acp's type.
   | { type: "exitPlanRequest"; req: ExitPlanRequest & { planPath?: string; planName?: string } }

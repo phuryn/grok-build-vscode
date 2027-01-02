@@ -134,10 +134,10 @@ try {
     for (const button of [addProject, newSession]) {
       assert.deepEqual(await shape(button), {
         height: 28, radius: "8px", size: "12px", weight: "400", padding: "12px",
-        fill: theme === "dark" ? "rgb(61, 61, 61)" : "rgb(229, 229, 229)",
+        fill: theme === "dark" ? "rgb(61, 61, 61)" : "rgb(237, 237, 237)",
       });
       await button.hover();
-      assert.equal((await shape(button)).fill, theme === "dark" ? "rgb(69, 73, 78)" : "rgb(204, 204, 204)");
+      assert.equal((await shape(button)).fill, theme === "dark" ? "rgb(73, 73, 73)" : "rgb(224, 224, 224)");
     }
     const edges = (el) => el.evaluate((el) => {
       const { left, right } = el.getBoundingClientRect();
@@ -178,6 +178,9 @@ try {
         primaryVisible: button.bottom <= (card.closest("dialog") ? innerHeight : column.bottom),
         radius: getComputedStyle(primary).borderRadius,
         pathsMono: getComputedStyle(card.querySelector("code")).fontFamily.includes("monospace"),
+        plain: [...card.querySelectorAll(".question-option:not([hidden])")].every(row =>
+          getComputedStyle(row).borderWidth === "0px" && (row.matches(":hover") ||
+            getComputedStyle(row).backgroundColor === "rgba(0, 0, 0, 0)")),
       };
     });
     assert.ok(geometry.fits, "The review fits inside the main column");
@@ -186,6 +189,7 @@ try {
     assert.ok(geometry.primaryVisible, "The primary action fits in the visible area");
     assert.equal(geometry.radius, "8px");
     assert.ok(geometry.pathsMono);
+    assert.ok(geometry.plain, "Import choices are plain checkbox rows");
     assert.equal(await page.locator(".project-import-dialog[open]").count(), overlay ? 1 : 0);
   };
 
@@ -261,7 +265,9 @@ try {
       ] });
       await recentTab.click();
       const scroll = rail.locator("#rail-scroll");
-      assert.deepEqual(await scroll.locator(".rail-head-title").allTextContents(), ["Pinned", "Today", "Yesterday", "Older"]);
+      assert.deepEqual(await scroll.locator(".rail-head-title").allTextContents(), ["Pinned", "Recent sessions"]);
+      assert.deepEqual(await scroll.locator(".rail-recent [data-session-id]").evaluateAll(rows => rows.map(row => row.dataset.sessionId)),
+        ["fixture-empty", "today", "yesterday", ...Array.from({ length: 20 }, (_, i) => `older-${i}`)]);
       assert.equal(await scroll.locator(".rail-pinned").evaluate((el) => getComputedStyle(el).borderBottomWidth), "0px");
       assert.equal(await scroll.locator('.rail-recent [data-session-id="fixture-empty"]').getAttribute("aria-current"), "true");
       const beforeScroll = await row.boundingBox();

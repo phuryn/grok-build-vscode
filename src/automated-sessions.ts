@@ -65,7 +65,13 @@ export function codexRolloutPaths(
   return step.value;
 }
 
-function* rolloutDays(home: string, now: number, days: number | "all", io: MarkerFs) {
+/** Codex UUIDv7 thread IDs encode the creation time. */
+export function codexSessionCreatedAt(id: string): number | undefined {
+  const stamp = /^([\da-f]{8})-([\da-f]{4})-7[\da-f]{3}-[\da-f]{4}-[\da-f]{12}$/i.exec(id);
+  return stamp ? parseInt(stamp[1] + stamp[2], 16) : undefined;
+}
+
+export function* rolloutDays(home: string, now: number, days: number | "all", io: Pick<MarkerFs, "readdirSync">) {
   const root = path.join(home, "sessions");
   if (days === "all") {
     const folders = (dir: string, pattern: RegExp) => {

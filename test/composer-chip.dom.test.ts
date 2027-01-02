@@ -431,7 +431,7 @@ describe("VS Code + app sections", () => {
     open(h, "add-btn");
     expect(sequence(h)).toEqual([
       "heading: Attach", "row: Upload from computer", "heading: Use this app for", "row: Knowledge work", "row: Coding✓",
-      "heading: Settings", "row: Settings",
+      "row: Settings",
     ]);
     expect(h.doc.querySelectorAll("#add-popover .popover-sep")).toHaveLength(0); // Rules are on headings themselves.
     const upload = h.doc.querySelector('[data-upload-row="photo"]')!;

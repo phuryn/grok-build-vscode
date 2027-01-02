@@ -1,14 +1,14 @@
 import { open } from "node:fs/promises";
-import { codexRolloutPaths } from "./automated-sessions";
+import { codexRolloutPaths, codexSessionCreatedAt } from "./automated-sessions";
 import { resolveCodexHome } from "./codex-cli-locator";
 import { HIDDEN_EFFORTS } from "./mode-prefs";
 
 // Codex thread IDs are UUIDv7. The creation day (with the locator's timezone
 // slack) works on a cold launch even for chats outside Recent's time horizon.
 function rolloutFor(id: string): string | undefined {
-  const stamp = /^([\da-f]{8})-([\da-f]{4})-7[\da-f]{3}-[\da-f]{4}-[\da-f]{12}$/i.exec(id);
-  if (!stamp) return;
-  return codexRolloutPaths(resolveCodexHome(), new Set([id]), parseInt(stamp[1] + stamp[2], 16), 0).get(id);
+  const time = codexSessionCreatedAt(id);
+  if (time === undefined) return;
+  return codexRolloutPaths(resolveCodexHome(), new Set([id]), time, 0).get(id);
 }
 
 // A resume can append thread_settings_applied with the config defaults.

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { bootWebview, click, dispatch } from "./webview-harness";
 
 // Relative to now, deliberately. The note says "Resets" for a period still
@@ -229,8 +229,8 @@ describe("subscription usage in the context popover", () => {
     dispatch(h.window, { type: "session", provider: "claude", models: [], currentModelId: "model" } as any);
     const pop = open(h);
     dispatch(h.window, { type: "subscriptionUsage", windows: [
-      { usedPercent: 89, label: "Weekly", periodType: "seven_day", periodEnd: "2026-11-25T05:00:00.000Z", observedAt: windowUsage.observedAt },
-      { usedPercent: 18, label: "Weekly · Fable", periodType: "seven_day_model_fable", periodEnd: "2026-11-25T05:00:00.000Z", observedAt: windowUsage.observedAt },
+      { usedPercent: 89, label: "Weekly", periodType: "seven_day", periodEnd: windowUsage.periodEnd, observedAt: windowUsage.observedAt },
+      { usedPercent: 18, label: "Weekly · Fable", periodType: "seven_day_model_fable", periodEnd: windowUsage.periodEnd, observedAt: windowUsage.observedAt },
     ] });
     expect([...pop.querySelectorAll(".subscription-fullness")].map((m) => m.getAttribute("aria-label")))
       .toEqual(["Weekly subscription used", "Weekly · Fable subscription used"]);
@@ -253,5 +253,148 @@ describe("subscription usage in the context popover", () => {
     open(h);
     expect(requests()).toHaveLength(2);
     expect(h.posted.some((m: any) => m.type === "send")).toBe(false);
+  });
+});
+
+describe("account limit ring", () => {
+  function meter(phone = false) {
+    const h = bootWebview({ remote: phone, beforeScripts(w) {
+      if (!phone) return;
+      w.happyDOM.settings.navigator.maxTouchPoints = 1;
+      w.happyDOM.setViewport({ width: 390, height: 760 });
+      w.document.documentElement.setAttribute("data-compact-composer", "");
+    } });
+    started(h, "claude");
+    dispatch(h.window, { type: "contextUsage", used: 74000, window: 1000000 });
+    const ring = h.doc.getElementById("donut")!;
+    const label = () => h.doc.getElementById("donut-label")!.textContent;
+    const show = (windows: typeof windowUsage[], accountConfirmed: boolean | undefined = true) =>
+      dispatch(h.window, { type: "subscriptionUsage", windows, accountConfirmed } as any);
+    return { h, ring, label, show };
+  }
+  const week = { ...windowUsage, periodType: "seven_day", usedPercent: 42 };
+  const five = { ...windowUsage, periodType: "five_hour", label: "5-hour", usedPercent: 80 };
+  const other = { ...week, label: "Weekly · Sonnet", periodType: "seven_day_sonnet", usedPercent: 99 };
+
+  it.each([
+    [42, 79.9, "Week 42%"], [42, 80, "5 hours 80%"], [80, 80, "Week 80%"],
+    [90, 81, "Week 90%"], [0, 0, "Week 0%"], [81, 81.1, "5 hours 81%"],
+  ] as const)("week %s and five hours %s use raw thresholds", (weekly, short, expected) => {
+    const { h, show, ring, label } = meter();
+    show([other, { ...five, usedPercent: short }, { ...week, usedPercent: weekly }]);
+    expect(label()).toBe(expected);
+    expect(ring.title).toContain(expected);
+    expect(ring.getAttribute("aria-label")).toBe(ring.title);
+    const popup = open(h);
+    expect(popup.firstElementChild?.className).toBe("subscription-usage");
+    const rows = [...popup.querySelectorAll(".subscription-window")];
+    expect(rows.map(r => r.querySelector(".popover-info span")!.textContent)).toEqual(["Weekly", "5-hour", "Weekly · Sonnet"]);
+    expect(rows.filter(r => r.textContent.includes("Shown in the ring."))).toEqual([rows[expected.startsWith("Week") ? 0 : 1]]);
+    expect(popup.textContent).toContain("74K / 1M (7%)");
+    expect(popup.querySelector(".context-compact")).toBeTruthy();
+    h.window.close();
+  });
+
+  it.each(["USAGE_PERIOD_TYPE_WEEKLY", "weekly", "secondary_10080m", "primary_10080m", "window_10080m"])("recognizes %s on a phone", periodType => {
+    const { h, show, ring, label } = meter(true);
+    show([{ ...week, periodType }]);
+    expect(label()).toBe("42");
+    expect(ring.getAttribute("aria-label")).toContain("Week 42%");
+    expect(parseFloat(h.doc.getElementById("donut-arc")!.getAttribute("stroke-dasharray")!)).toBeCloseTo(0.42 * Math.PI * 12);
+    dispatch(h.window, { type: "contextUsage", used: 90, window: 100 });
+    expect(ring.classList.contains("context-warning")).toBe(false);
+    dispatch(h.window, { type: "contextUsage", used: 91, window: 100 });
+    expect(ring.classList.contains("context-warning")).toBe(true);
+    expect(ring.title).toContain("91%");
+    show([]);
+    expect(label()).toBe("91");
+    expect(ring.classList.contains("context-warning")).toBe(false);
+    h.window.close();
+  });
+
+  it("falls back on legacy, unconfirmed, model-only, incomplete or expired readings and on account loss", () => {
+    const { h, show, ring, label } = meter();
+    const context = () => {
+      expect(label()).toBe("74K/1M");
+      expect(ring.getAttribute("aria-label")).toContain("Context usage");
+    };
+    dispatch(h.window, { type: "subscriptionUsage", windows: [week] });
+    context();
+    const pop = open(h);
+    expect(pop.textContent).toContain("Shown in the ring.");
+    for (const invalid of [other, { ...week, usedPercent: 101 }, { ...week, periodEnd: "" },
+      { ...week, periodEnd: week.observedAt }, { ...week, observedAt: "bad" }]) {
+      show([invalid]);
+      context();
+    }
+    show([week]);
+    expect(label()).toBe("Week 42%");
+    show([week], false);
+    context();
+    show([week]);
+    dispatch(h.window, { type: "clearMessages" });
+    expect(label()).not.toContain("Week");
+    h.window.close();
+  });
+
+  it.each([
+    ["no reset", { ...week, periodEnd: undefined }],
+    ["only five hours", five],
+    ["a scoped Codex weekly window", { ...week, periodType: "scoped_primary_10080m" }],
+    ["a model-specific weekly window", other],
+  ] as const)("switches back to context with %s but keeps the live detail", (_reason, reading) => {
+    const { h, show, ring, label } = meter();
+    show([week]);
+    expect(label()).toBe("Week 42%");
+    dispatch(h.window, { type: "subscriptionUsage", accountConfirmed: true, windows: [reading] });
+    expect(label()).toBe("74K/1M");
+    expect(ring.title).toContain("Context usage");
+    const popup = open(h);
+    expect(popup.querySelector(".subscription-window")?.textContent).toContain(reading.label);
+    expect(popup.querySelector(".ring-source")?.textContent).toBe("Shown in the ring.");
+    h.window.close();
+  });
+
+  it("clears the previous provider on a switch and never promotes a limit for DeepSeek", () => {
+    const { h, show, ring, label } = meter();
+    show([week]);
+    expect(label()).toBe("Week 42%");
+    dispatch(h.window, { type: "providerState", providers: [{ id: "deepseek", connected: true }] } as any);
+    dispatch(h.window, { type: "session", provider: "deepseek", models: [], currentModelId: "deepseek" } as any);
+    expect(open(h).querySelector(".subscription-window")).toBeNull();
+    show([week]);
+    expect(ring.title).toContain("Context usage");
+    h.window.close();
+  });
+
+  it("opens the highlighted window from the phone ring with the keyboard", () => {
+    const { h, show, ring, label } = meter(true);
+    show([week, five]);
+    expect(label()).toBe("80");
+    expect(ring.getAttribute("role")).toBe("button");
+    expect(ring.getAttribute("aria-label")).toContain("5 hours 80%");
+    for (const key of ["Enter", " "]) {
+      ring.dispatchEvent(new h.window.KeyboardEvent("keydown", { key, bubbles: true }));
+      expect(ring.getAttribute("aria-expanded")).toBe(key === "Enter" ? "true" : "false");
+    }
+    h.window.close();
+  });
+
+  it("expires an open popup and ring at each reset without another host frame", async () => {
+    const { h, show, label } = meter();
+    try {
+      vi.useFakeTimers();
+      Object.assign(h.window, { Date, setTimeout, clearTimeout });
+      show([{ ...week, periodEnd: new Date(Date.now() + 2000).toISOString() },
+        { ...five, periodEnd: new Date(Date.now() + 1000).toISOString() }]);
+      const pop = open(h);
+      expect(label()).toBe("5 hours 80%");
+      await vi.advanceTimersByTimeAsync(1001);
+      expect(label()).toBe("Week 42%");
+      expect(pop.querySelectorAll(".subscription-window")).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(label()).toBe("74K/1M");
+      expect(pop.querySelectorAll(".subscription-window")).toHaveLength(0);
+    } finally { vi.useRealTimers(); h.window.close(); }
   });
 });

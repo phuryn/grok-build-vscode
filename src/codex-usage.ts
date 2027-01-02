@@ -1,6 +1,7 @@
 import { closeSync, openSync, readSync, readdirSync, statSync } from "node:fs";
 import * as path from "node:path";
 import { codexSubscriptionWindows, type SubscriptionWindow } from "./subscription-usage";
+import { codexSessionCreatedAt, rolloutDays } from "./automated-sessions";
 
 /**
  * Read Codex's account rate-limit windows out of its own session rollouts.
@@ -13,12 +14,9 @@ import { codexSubscriptionWindows, type SubscriptionWindow } from "./subscriptio
  * session and write markdown into the user's transcript to fill in a popover.
  * So the rollout is not a shortcut around a wire API; it is the only source.
  *
- * WHY NOT THIS SESSION'S ROLLOUT. The number is account-wide, not per session,
- * and the popover's whole point is to answer "how much have I got left" BEFORE
- * spending any of it — the moment when this session has written nothing. So the
- * freshest observation of the account wins, whichever session made it, and
- * "Observed <time>" in the panel is what makes an older one honest rather than
- * misleading.
+ * The rollout has no account id. Restrict reads to the active chat after
+ * its process bound a confirmed login. Earlier chats can contribute only
+ * through the credential-scoped cache, which knows which login observed them.
  *
  * WHY THE NEWEST FILE IS NOT THE NEWEST OBSERVATION. A rollout is NAMED when its
  * session starts and appended to until that session ends, so sessions overlap
@@ -136,7 +134,7 @@ export function rateLimitsFromRolloutTail(chunk: string): SubscriptionWindow[] {
 }
 
 /**
- * The freshest snapshot in the newest-named files Codex has, by the events' own
+ * The freshest snapshot from this conversation, by the events' own
  * timestamps rather than by filename — see WHY THE NEWEST FILE IS NOT THE NEWEST
  * OBSERVATION above. That means every file in the bounded set is read rather
  * than stopping at the first hit; measured at 18 ms for all eight on a real
@@ -150,19 +148,26 @@ export function readCodexSubscriptionWindows(deps: {
   codexHome: string;
   fs?: CodexUsageFs;
   tailBytes?: number;
+  sessionId: string;
+  since: number;
 }): SubscriptionWindow[] {
   const fs = deps.fs ?? defaultCodexUsageFs;
   const tailBytes = deps.tailBytes ?? CODEX_ROLLOUT_TAIL_BYTES;
+  if (!deps.sessionId || !Number.isFinite(deps.since)) return [];
   const sessionsRoot = path.join(deps.codexHome, "sessions");
+  const created = codexSessionCreatedAt(deps.sessionId);
+  const days = created === undefined ? dayDirectories(fs, sessionsRoot) : rolloutDays(deps.codexHome, created, 0, fs);
   let scanned = 0;
   let freshest: SubscriptionWindow[] = [];
-  for (const day of dayDirectories(fs, sessionsRoot)) {
+  for (const day of days) {
     for (const file of rolloutsIn(fs, day)) {
+      if (!file.endsWith("-" + deps.sessionId + ".jsonl")) continue;
       if (scanned++ >= MAX_FILES_SCANNED) return freshest;
       const windows = rateLimitsFromRolloutTail(fs.readTail(file, tailBytes));
       // Both windows of one snapshot share the event's timestamp, and every
       // observedAt is a normalized ISO instant, so this compares as text.
-      if (windows.length && (!freshest.length || windows[0].observedAt > freshest[0].observedAt)) {
+      if (windows.length && Date.parse(windows[0].observedAt) >= deps.since
+        && (!freshest.length || windows[0].observedAt > freshest[0].observedAt)) {
         freshest = windows;
       }
     }
