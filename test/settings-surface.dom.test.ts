@@ -2306,6 +2306,24 @@ describe("settings overlay keyboard containment", () => {
     expect(h.doc.querySelector("header")?.hasAttribute("inert")).toBe(false);
   });
 
+  it("opens on a phone with the shared arrow and its title, and no second heading", () => {
+    const h = bootWebview();
+    const real = h.window.matchMedia.bind(h.window);
+    (h.window as unknown as { matchMedia: unknown }).matchMedia = (query: string) =>
+      /520px/.test(query) ? { matches: true, addEventListener() { /* */ }, removeEventListener() { /* */ } } : real(query);
+    seedChat(h);
+    openSettings(h);
+    const overlay = h.doc.getElementById("settings-overlay")!;
+    const back = overlay.querySelector(".settings-phone-header .settings-back") as HTMLElement;
+    expect(back.textContent).toBe("");
+    expect(back.getAttribute("aria-label")).toBe("Back to app");
+    expect(back.querySelector("svg")).toBeTruthy();
+    expect(overlay.querySelector(".settings-phone-header h2")?.textContent).toBe("Settings");
+    expect((overlay.querySelector(".settings-crumb") as HTMLElement).hidden).toBe(true);
+    click(h.window, back);
+    expect(h.doc.getElementById("settings-overlay")).toBeNull();
+  });
+
   it("includes Back to app in the overlay focus trap", () => {
     const h = bootWebview();
     seedChat(h);

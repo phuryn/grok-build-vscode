@@ -4439,6 +4439,8 @@
       crumb.className = "settings-crumb";
       const pageTitle = searching ? l10n("Search") : page ? page.title : l10n("General");
       crumb.innerHTML = `<span>${escapeHtml(l10n("Settings"))}</span><span class="settings-crumb-sep">/</span><span>${escapeHtml(pageTitle)}</span>`;
+      // The phone header and the category list already say both halves.
+      crumb.hidden = phoneNav && !!(modal && onClose) && !searching;
       head.appendChild(crumb);
       const headActions = document.createElement("div");
       headActions.className = "settings-head-actions";

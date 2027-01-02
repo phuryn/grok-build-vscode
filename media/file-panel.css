@@ -976,12 +976,12 @@ body.vscode-light {
   outline-offset: -2px;
 }
 .gfp-seg-on {
-  background: var(--vscode-list-activeSelectionBackground, rgba(0, 122, 204, 0.28));
-  color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground, #fff));
+  background: var(--vscode-list-inactiveSelectionBackground, var(--vscode-list-hoverBackground));
+  color: var(--vscode-foreground, inherit);
 }
 .gfp-seg-on:hover:not(:disabled) {
-  background: var(--vscode-list-activeSelectionBackground, rgba(0, 122, 204, 0.28));
-  color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground, #fff));
+  background: var(--vscode-list-inactiveSelectionBackground, var(--vscode-list-hoverBackground));
+  color: var(--vscode-foreground, inherit);
 }
 
 .gfp-viewer .gfp-action.gfp-icon-only {

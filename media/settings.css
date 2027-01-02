@@ -88,10 +88,11 @@ body.settings-page .settings-surface {
 
 /* A phone page opens like every other one: a round arrow, then its title. */
 .settings-phone-header {
-  display: grid;
-  grid-template-columns: 44px 1fr 44px;
+  flex: 1 1 100%;
+  display: flex;
   align-items: center;
-  margin: 0 4px 12px;
+  gap: 8px;
+  margin: -8px 4px 8px;
 }
 .settings-phone-header .settings-back {
   display: grid;
@@ -105,7 +106,7 @@ body.settings-page .settings-surface {
   color: var(--vscode-foreground);
 }
 .settings-phone-header .settings-back svg { width: 22px; height: 22px; }
-.settings-phone-header h2 { margin: 0; font-size: 17px; font-weight: 600; text-align: center; }
+.settings-phone-header h2 { margin: 0; font-size: 1.5em; font-weight: 600; }
 
 .settings-search-wrap {
   margin: 0 4px 12px;
@@ -972,6 +973,7 @@ body.settings-page .settings-surface {
   .settings-nav-select.settings-select {
     display: block;
     min-width: 0;
+    margin-inline: 4px;
   }
 }
 

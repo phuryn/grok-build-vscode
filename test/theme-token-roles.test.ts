@@ -71,8 +71,6 @@ describe("VS Code colour tokens are used in the role they were defined for (#139
       // through to the neutral fallback. So the same card looked right on a
       // phone and wrong in the IDE, which is how it survived.
       //
-      // `list.activeSelectionBackground` is deliberately NOT covered: a
-      // selected list row is a selection, and painting it is the role.
       const offenders = declarations(css)
         .filter((d) => /var\(\s*--vscode-editor-[a-zA-Z]*[Ss]electionBackground/.test(d.value))
         // ::selection IS the role. `.gfp-editor::selection` paints the
@@ -80,6 +78,17 @@ describe("VS Code colour tokens are used in the role they were defined for (#139
         // have used, which is the whole point of the token.
         .filter((d) => !/::selection/.test(d.block))
         .map((d) => `${d.block.slice(0, d.block.indexOf("{")).trim()} { ${d.prop} }`);
+      expect(offenders).toEqual([]);
+    });
+
+    it(`${name}: the focused-list blue marks a cursor, never what is chosen`, () => {
+      // VS Code paints it blue, the desktop app and the web client the same grey
+      // as the inactive one, so a chosen row using it looks right everywhere else.
+      const cursor = /\.(slash-item|mention-item|rail-session)\b/;
+      const offenders = declarations(css)
+        .filter((d) => d.prop.startsWith("background") && /--vscode-list-activeSelectionBackground/.test(d.value))
+        .map((d) => d.block.slice(0, d.block.indexOf("{")).trim())
+        .filter((selector) => !cursor.test(selector));
       expect(offenders).toEqual([]);
     });
   }
