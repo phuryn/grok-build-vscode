@@ -331,16 +331,23 @@ describe("add completion through desktop and linked-host message handlers", () =
     expect(h.sidebar.selectedRepoCwd).toBe(h.first);
   });
 
-  it("registers a linked clone without opening it after the same tab starts another chat", async () => {
+  it.each(["newSession", "selectRepo"] as const)("keeps the first prompt in the tab's explicit New via %s after a clone", async type => {
     const h = bootHost();
     const completeClone = pauseClone();
     const adding = h.remote(clone);
-    h.sidebar.handleRemoteMessage("phone", { type: "newSession" });
+    h.sidebar.handleRemoteMessage("phone", type === "newSession" ? { type } : { type, cwd: h.first, newSession: true });
     await h.sidebar.remoteClients.runAfterSessionTransition("phone", async () => {});
+    const opened = h.sidebar.remoteClients.active("phone");
+    expect(opened?.cwd).toBe(h.first);
+    expect(opened).not.toBe(h.previous);
     completeClone();
     await adding;
     expect(h.folders).toContain(path.join(h.root, "fresh"));
+    h.sidebar.handleSend = vi.fn();
+    h.sidebar.handleRemoteMessage("phone", { type: "send", text: "For A", firstPrompt: true });
+    await vi.waitFor(() => expect(h.sidebar.handleSend).toHaveBeenCalledOnce());
+    expect(h.sidebar.handleSend.mock.calls[0][2]).toBe(opened);
     expect(h.sidebar.startSession).toHaveBeenCalledOnce();
-    expect(h.sidebar.remoteClients.active("phone")?.cwd).toBe(h.first);
+    expect(h.sidebar.remoteClients.active("phone")).toBe(opened);
   });
 });

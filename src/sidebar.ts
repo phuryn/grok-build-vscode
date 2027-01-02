@@ -28938,6 +28938,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     // refresh current mode, repository, and history chrome independently.
     if (this.uplink && !localOnly) {
       const clear = this.replayClear(session);
+      if (!clear.preview && identity?.type === "session") clear.resumeId = identity.sessionId;
       const replay: HostMsg[] = [
         clear,
         ...(identity ? [identity] : []),
@@ -31646,8 +31647,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       }
       const requester = this.captureRemoteRequester(clientId);
       // Reconnecting tabs restore the same selection and resume without a claim.
-      if (this.projectAdds && (m.type === "newSession" || (m.type === "resumeSession" && m.claim === true)
-        || (m.type === "selectRepo" && !pathsEqual(m.cwd, this.remoteClients.cwdIfPresent(clientId) ?? "")))) {
+      if (this.projectAdds && (
+        m.type === "newSession" || (m.type === "resumeSession" && m.claim === true) ||
+        (m.type === "selectRepo" && (m.newSession === true || !pathsEqual(m.cwd, this.remoteClients.cwdIfPresent(clientId) ?? "")))
+      )) {
         this.projectAdds.delete(this.remoteProjectAddKey(clientId));
       }
       const transition = async (currentClientId: string) => {

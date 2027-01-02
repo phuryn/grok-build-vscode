@@ -552,6 +552,7 @@ describe("live state after replay without a buffered handshake", () => {
     sidebar.focusSession(session);
     checkReplay(local, ["sessionName"]);
     checkReplay(remote, ["sessionName"]);
+    expect(remote).toContainEqual({ type: "clearMessages", resumeId: session.activeSessionId });
   });
 
   it("keeps local-only focus from signaling remote readiness", () => {

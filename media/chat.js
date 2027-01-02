@@ -10748,6 +10748,7 @@
 
   if (IS_REMOTE && window.grokPhoneNavigation) window.grokChatList = {
     show: showChatList, layout: layoutChatList, hasChat: () => !!state.activeSessionId,
+    cancelStartAction: () => finishChatStart(true),
     projects(show) {
       if (show) listScroll = $("rail-scroll").scrollTop;
       layoutChatList();
@@ -11391,9 +11392,18 @@
 
   function openConversationProject() {
     if (!state.hostCaps?.newSessionInProject || !state.activeSessionId || state.railIdentityUnknown) return;
-    const named = state.sessionName?.sessionId === state.activeSessionId ? state.sessionName : null;
-    const cwd = named?.repoCwd || named?.cwd || railConfirmedTarget()?.repoCwd;
+    const cwd = conversationProjectCwd();
     return state.repos.find(repo => repo.available && sameCwd(repo.cwd, cwd));
+  }
+
+  function conversationProjectCwd() {
+    const named = activeSessionName();
+    if (named?.repoCwd) return named.repoCwd;
+    if (named?.cwd && state.repos.some(repo => sameCwd(repo.cwd, named.cwd))) return named.cwd;
+    // A snapshot can name only the checkout. Its catalog groups the chat under the parent.
+    const row = state.recentSessions?.find(s => s.id === state.activeSessionId) || activeSessionRecord();
+    const parent = row?.projectCwd || railConfirmedTarget()?.repoCwd;
+    return state.repos.find(repo => sameCwd(repo.cwd, parent))?.cwd;
   }
 
   function renderNewProjectSwitcher() {
@@ -12364,8 +12374,7 @@
     const canTarget = state.hostCaps?.newSessionInProject;
     const phone = phonePage() && canTarget;
     const select = phone || options.fromProjectSheet || (repoCwd && !sameCwd(repoCwd, state.selectedRepoCwd));
-    const named = phone && activeSessionName();
-    repoCwd ||= named?.repoCwd || named?.cwd || state.selectedRepoCwd || state.activeRepoCwd || (phone && state.cwd) || "";
+    repoCwd ||= (phone && conversationProjectCwd()) || state.selectedRepoCwd || state.activeRepoCwd || (phone && state.cwd) || "";
     if (phone && !repoCwd) return openNewSessionPicker(newBtn);
     const legacyNew = select && !canTarget;
     startRailTransition({
@@ -31632,7 +31641,8 @@ ${fullText}`
         addSessionContextBanner();
         break;
       case "clearMessages":
-        stopVoiceOnChatChange(null);
+        const resumeId = msg.preview?.sessionId || msg.resumeId;
+        stopVoiceOnChatChange(resumeId);
         if ((state.railTransition || pendingNewOpen)?.fromProjectSheet) {
           (state.railTransition || pendingNewOpen).clearReceived = true;
         }
@@ -31654,7 +31664,6 @@ ${fullText}`
         resetForNewSession();
         // A named clear commits the destination even if startup fails before
         // sessionName. Keep renderedSessionId for the agent's real handshake.
-        const resumeId = msg.preview?.sessionId || msg.resumeId;
         const opening = state.railTransition || pendingNewOpen;
         state.namedResumeId = resumeId;
         // The person may have clicked another chat since. Its header and draft
@@ -33708,7 +33717,11 @@ ${fullText}`
   window.addEventListener("blur", disengageComposerField);
 
   function composerAttachmentTarget() {
-    if (state.railTransition || pendingNewOpen || composerExpectedSessionId || composerSessionId !== state.activeSessionId ||
+    // The catalog can lag behind a fully bound phone New.
+    const t = state.railTransition;
+    if (t && !(t.phoneNew && t.boundSessionId === composerSessionId && composerSessionId === renderedSessionId &&
+        composerSessionId === state.sessionName?.sessionId)) return false;
+    if (pendingNewOpen || composerExpectedSessionId || composerSessionId !== state.activeSessionId ||
         pendingComposerDrafts.has(composerSessionId) ||
         (editorChat && editorChatBinding === undefined)) return false;
     return composerSessionId;
