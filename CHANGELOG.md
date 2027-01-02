@@ -1,10 +1,25 @@
 # Changelog
 
-## Unreleased
+## 5.7.0 — 2027-01-02
+
+**Update AFK Pilot on your own server from your phone, and a calmer phone.**
+
+### Added
+
+- When AFK Pilot runs on your own Ubuntu server, update it from your phone: tap **Update now** above the message box or in **Settings → About**. It waits for running work to finish, then restarts and reconnects.
 
 ### Changed
 
 - Your first chat opens before other agents refresh their models and history. After an AFK upgrade, Antigravity updates in the background on all platforms, as does Grok on Linux and macOS.
+- On a phone, New session shows the new chat at once and keeps the previous one hidden. The message box opens at its final height.
+- A question you skip in a Grok chat shows as skipped, not as text meant for the agent.
+
+### Fixed
+
+- Your computer or server notices when its connection for remote control has silently died, and reconnects.
+- Text you type while a new chat opens survives a reload, and it can't reach the chat you were leaving.
+- Connecting an agent for the first time no longer says that your sign-in expired. After a cancelled or failed sign-in you can try again.
+- On a phone, the setup questions' **Back** and **Done** no longer cover the choices.
 
 ## 5.6.9 — 2027-01-01
 
