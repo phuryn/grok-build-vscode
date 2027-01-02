@@ -11294,7 +11294,10 @@
       const mark = project ? '<span class="rail-twisty" aria-hidden="true">' + repoMarkHTML(project) + '</span>' : "";
       const label = project ? escapeHtml(project.label || cwdLeaf(project.cwd)) : "";
       button.innerHTML = (project ? '<span>' + mark + label + '</span>' : "") +
-        '<span>' + escapeHtml(l10n("Start a new chat")) + '</span>';
+        // Drawn like the resting message box. The whole box is one button, so these are pictures.
+        '<span class="chat-start-field"><span class="icon-btn" aria-hidden="true">' + ICON.plus + '</span><span>' +
+        escapeHtml(l10n("Start a new chat")) + '</span><span class="icon-btn mic-btn" aria-hidden="true">' + ICON.mic +
+        '</span><span class="send quiet" aria-hidden="true">' + ICON.arrowUp + '</span></span>';
       if (project && repoColorOf(project)) button.querySelector(".rail-twisty").dataset.repoColor = repoColorOf(project);
     } else {
       button.className = "rail-add-project-wide rail-new-session";

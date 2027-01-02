@@ -8038,17 +8038,17 @@ body.vscode-light :is(.preview-overlay, .code-block.has-language) {
   #session-head-actions, #vscode-session-actions, .top-bar { gap: 6px; }
   .top-bar .session-name-edit { opacity: 1; }
 
-  #add-btn, #mic-btn, .composer-toolbar .send {
+  #add-btn, #mic-btn, .composer-toolbar .send, .chat-start :is(.icon-btn, .send) {
     width: var(--touch-target); height: var(--touch-target);
     min-width: var(--touch-target); min-height: var(--touch-target);
     border-radius: 50%;
   }
-  #add-btn, #mic-btn:not(.listening) { background: color-mix(in srgb, var(--vscode-foreground) 9%, transparent); }
-  #add-btn, #mic-btn:not(.listening):not(.transcribing):not(.connecting):not(.busy-elsewhere) {
+  #add-btn, #mic-btn:not(.listening), .chat-start .icon-btn { background: color-mix(in srgb, var(--vscode-foreground) 9%, transparent); }
+  #add-btn, #mic-btn:not(.listening):not(.transcribing):not(.connecting):not(.busy-elsewhere), .chat-start .icon-btn {
     color: var(--vscode-foreground); opacity: 1;
   }
-  #add-btn svg { width: 24px; height: 24px; }
-  #mic-btn svg, .composer-toolbar .send svg { width: 22px; height: 22px; }
+  #add-btn svg, .chat-start .icon-btn:not(.mic-btn) svg { width: 24px; height: 24px; }
+  #mic-btn svg, .chat-start .mic-btn svg, .composer-toolbar .send svg, .chat-start .send svg { width: 22px; height: 22px; }
   textarea#input::placeholder { color: var(--vscode-descriptionForeground); opacity: 1; }
   #gear-btn.model-chip, #donut { height: var(--touch-target); min-width: var(--touch-target); }
   #gear-btn.model-chip { font-size: 15px; }
