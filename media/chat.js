@@ -9832,6 +9832,16 @@
     return name.newChat ? (name.draftKey ? "new:edit:" + name.draftKey : name.cwd ? "new:" + cwdKey(name.cwd) : null) : null;
   }
 
+  // The phone may already be editing this project's draft by the time New binds.
+  function appendProjectDraft(from, key, text) {
+    const current = composerNewDraftKey === key;
+    chatSecrets?.moveDraft(from, current ? composerSessionId : key);
+    const previous = current ? composerWireText() : composerDrafts.get(key)?.text;
+    const combined = [previous, text].filter(Boolean).join("\n\n");
+    if (current) { restoreMentionDraft(combined); renderInputHighlight(); }
+    else composerDrafts.set(key, { text: combined, chips: [] });
+  }
+
   function adoptNewComposerDraft(name) {
     if (editorChat || !name?.sessionId || composerSessionId !== name.sessionId) return;
     const key = newComposerDraftKey(name);
@@ -9843,10 +9853,8 @@
     // edit cannot be reopened. Return its text to ordinary New on arrival.
     for (const [id, draft] of composerDrafts) {
       if (id === key || !draft.projectKey) continue;
-      const text = [composerDrafts.get(draft.projectKey)?.text, draft.text].filter(Boolean).join("\n\n");
-      chatSecrets?.moveDraft(id, draft.projectKey);
-      composerDrafts.set(draft.projectKey, { text, chips: [] });
       composerDrafts.delete(id);
+      appendProjectDraft(id, draft.projectKey, draft.text);
       saveComposerDrafts();
     }
     restoreProjectComposerDraft(key, name.newChat && name.draftKey && name.cwd ? "new:" + cwdKey(name.cwd) : null);
@@ -9935,11 +9943,7 @@
         setComposerRestoredChips([...draft.chips, ...composerRestoredChips]);
         renderInputHighlight();
       } else if (projectKey && draft.text) {
-        const current = composerNewDraftKey === projectKey;
-        chatSecrets?.moveDraft(sessionId, current ? composerSessionId : projectKey);
-        const text = [current ? input.value : composerDrafts.get(projectKey)?.text, draft.text].filter(Boolean).join("\n\n");
-        if (current) { restoreMentionDraft(text); renderInputHighlight(); }
-        else composerDrafts.set(projectKey, { text, chips: [] });
+        appendProjectDraft(sessionId, projectKey, draft.text);
         if (draft.chips.length) composerDrafts.set(sessionId, { text: "", chips: draft.chips });
       } else composerDrafts.set(sessionId, draft);
     }
@@ -10081,13 +10085,13 @@
       composerExpectedSessionId = null;
       if (compactComposer) engageCompactComposer();
       // A phone can raise the keyboard only in the gesture that requested New.
-      if (phonePage() && !fields.fromProjectSheet) {
+      if (phonePage()) {
         state.railTransition.phoneNew = true;
         // Own the text from the tap. Ordinary draft switching parks it for a
         // retry even if a different chat (or no chat) is active on refusal.
         if (!fields.carryDraft && recoveryKey) restoreProjectComposerDraft(recoveryKey);
         if (state.sessionContinuedIn) renderSessionSupersededBanner();
-        if (!fields.afterOpen) input.focus({ preventScroll: true });
+        if (!fields.carryDraft && !fields.afterOpen) input.focus({ preventScroll: true });
       }
     } else {
       composerExpectedSessionId = fields.sessionId;
@@ -10131,18 +10135,6 @@
       sessionCwd: sessionCwd || repoCwd,
       repoCwd,
       displayName: displayName || "",
-    });
-  }
-
-  function startRailNewTransition(repoCwd, phase, previousSessionId, options) {
-    startRailTransition({
-      kind: "new",
-      repoCwd,
-      previousSessionId: previousSessionId || null,
-      resolvedSessionId: null,
-      phase: phase || "creating",
-      legacyNew: phase === "switching-repo",
-      ...options,
     });
   }
 
@@ -11484,7 +11476,7 @@
   function projectEntryContext() {
     // The opening gesture already chose the project. Its location and
     // actions need the new host identity before they can be used.
-    if (pendingNewOpen?.phoneNew && phonePage()) {
+    if (pendingNewOpen?.phoneNew && !pendingNewOpen.fromProjectSheet && phonePage()) {
       const repo = state.repos.find(r => sameCwd(r.cwd, pendingNewOpen.repoCwd));
       return repo ? { repo, canSwitch: state.hostCaps?.newSessionInProject && state.repos.some(
         other => other.available && !sameCwd(other.cwd, repo.cwd)), where: null } : null;
@@ -12339,7 +12331,7 @@
     };
   }
 
-  function beginNewSession(options = {}) {
+  function beginNewSession(repoCwd, options = {}) {
     // Empty open set: New would reset the welcome to Starting and then the
     // host would refuse to spawn. Leave the empty-state card up.
     if (state.onboardingMode === "no-project") return;
@@ -12347,9 +12339,24 @@
       vscode.postMessage({ type: "newSession" });
       return;
     }
-    const previousSessionId = state.activeSessionId;
-    const repoCwd = state.selectedRepoCwd || state.activeRepoCwd || "";
-    startRailNewTransition(repoCwd, "creating", previousSessionId, options);
+    // A timed-out resume can still change the host's project after this tap.
+    const canTarget = state.hostCaps?.newSessionInProject;
+    const phone = phonePage() && canTarget;
+    const select = phone || options.fromProjectSheet || (repoCwd && !sameCwd(repoCwd, state.selectedRepoCwd));
+    const named = phone && activeSessionName();
+    repoCwd ||= named?.repoCwd || named?.cwd || state.selectedRepoCwd || state.activeRepoCwd || (phone && state.cwd) || "";
+    if (phone && !repoCwd) return openNewSessionPicker(newBtn);
+    const legacyNew = select && !canTarget;
+    startRailTransition({
+      kind: "new", repoCwd, previousSessionId: state.activeSessionId || null, resolvedSessionId: null,
+      phase: legacyNew ? "switching-repo" : "creating", legacyNew, projectSelect: select && canTarget, ...options,
+    });
+    if (select) {
+      window.__grokRailNewIntent = legacyNew ? repoCwd : null;
+      selectRailRepo(repoCwd, legacyNew ? undefined : { newSession: true, draftId: composerSessionId,
+        ...(options.carryDraft && projectWherePick ? { where: projectWherePick } : {}) });
+      return;
+    }
     forgetRememberedSessionByChoice();
     // Linked navigation can fail before the host's clearMessages arrives.
     if (!IS_REMOTE) resetForNewSession();
@@ -12767,14 +12774,8 @@
     // Clicks inside the action cluster must not bubble to the head toggle.
     actions.addEventListener("click", (e) => e.stopPropagation());
 
-    // New session in ANY project, selected or not. The host only ever creates in
-    // the repo it currently has selected, so for another one this is really
-    // "switch there, then start fresh" — a two-step intent the page has to own,
-    // because the browser client arms its own "open this repo's newest session"
-    // bridge on every outbound `selectRepo` and would otherwise land the tab on
-    // an existing conversation. `__grokRailNewIntent` tells that bridge which
-    // intent this particular switch carries. The title says so out loud: this
-    // button moves the whole tab, and that should never be a surprise.
+    // On older hosts __grokRailNewIntent tells the browser to follow a project
+    // switch with New instead of opening the project's most recent chat.
     const add = document.createElement("button");
     add.type = "button";
     add.className = "rail-action-btn";
@@ -13486,31 +13487,14 @@
   }
 
   function startRailSessionInProject(repo, closeDrawer = false, options = {}) {
-    const { carryDraft, fromProjectSheet } = options;
     const current = state.repos.find((entry) => sameCwd(entry.cwd, repo.cwd));
-    if (!current?.available || (carryDraft && state.railIdentityUnknown)) return;
+    if (!current?.available || (options.carryDraft && state.railIdentityUnknown)) return;
     reportRailInteraction("new");
     if (closeDrawer) closeProjectsDrawer();
-    // The phone's selected catalog can still predate the resume just left.
-    const explicitProject = fromProjectSheet || (phonePage() && state.hostCaps?.newSessionInProject);
-    if (!explicitProject && sameCwd(current.cwd, state.selectedRepoCwd)) {
-      beginNewSession(options);
-      return;
-    }
-    if (state.hostCaps?.newSessionInProject) {
-      window.__grokRailNewIntent = null;
-      startRailNewTransition(current.cwd, "creating", state.activeSessionId, { ...options, projectSelect: true });
-      selectRailRepo(current, { newSession: true, draftId: composerSessionId,
-        ...(carryDraft && projectWherePick ? { where: projectWherePick } : {}) });
-      return;
-    }
-    // Both New controls use the existing selectRepo → newSession handshake.
-    startRailNewTransition(current.cwd, "switching-repo", state.activeSessionId, options);
-    window.__grokRailNewIntent = current.cwd;
-    selectRailRepo(current);
+    beginNewSession(current.cwd, options);
   }
 
-  function selectRailRepo(repo, intent) {
+  function selectRailRepo(cwd, intent) {
     state.repoSwitchPending = true;
     syncRecentRailSearch(true);
     if (recentRailSearch) renderRail();
@@ -13521,16 +13505,10 @@
     // lock stuck: every "+" in the rail stayed disabled, in every project, until
     // something unrelated started a session. The catalog echo below is the
     // completion signal that actually belongs to a selection.
-    state.repoSwitchTarget = repo.cwd;
-    // A superseded switch drops its intent with it — otherwise clicking "+" on
-    // one project and then a plain row on another would start a conversation
-    // nobody asked for.
-    if (window.__grokRailNewIntent && !sameCwd(window.__grokRailNewIntent, repo.cwd)) {
-      window.__grokRailNewIntent = null;
-    }
+    state.repoSwitchTarget = cwd;
     renderRepoChip();
     forgetRememberedSessionByChoice();
-    vscode.postMessage({ type: "selectRepo", cwd: repo.cwd, ...intent });
+    vscode.postMessage({ type: "selectRepo", cwd, ...intent });
   }
 
   // ---------- messages ----------

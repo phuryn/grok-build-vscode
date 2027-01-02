@@ -1625,8 +1625,9 @@ orders the rest by their newest chat in the selected list or project previews.
 Projects without available history data retain alphabetical order. The filter
 matches project names and paths, and Enter from the field starts in the first
 available match. Desk clients focus the field on open. Touch clients let the
-person tap it to open the keyboard. Starting in another project or from Chats sends one
-`selectRepo` with the New intent, even if the phone still shows the chosen project as selected.
+person tap it to open the keyboard. On capable hosts, every phone New and every
+New in another project sends one `selectRepo` with the New intent. The phone
+header uses the open chat's project even if the host finishes a late resume elsewhere.
 Older hosts use `newSession` after any necessary `selectRepo`. During a rail New, model, effort, mode, and placeholder
 stay visible until the new conversation is ready or the transition ends.
 On linked views, `pendingNewOpen` hides the transcript, its controls, the
