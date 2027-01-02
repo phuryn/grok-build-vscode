@@ -4564,6 +4564,7 @@
     const depth = window.afkpilotLayers.historyDepth;
     if (depth === lastLayerDepth) return;
     lastLayerDepth = depth;
+    if (depth && pendingNewOpen?.afterOpen) finishChatStart(true);
     window.dispatchEvent(new CustomEvent("afkpilot-layers"));
   }
 
@@ -9868,6 +9869,7 @@
 
   function confirmComposerSession(sessionId) {
     if (sessionId !== state.contextSelectionSessionId) dismissQueueUndo();
+    stopVoiceOnChatChange(sessionId);
     if (!sessionId) return; // A loading host can temporarily have no active id.
     // A project list in a separate webview can move the host before this view
     // hears about it. A preview from the departed chat must never commit here.
@@ -9918,8 +9920,6 @@
         if (name?.sessionId !== sessionId || name.hasHistory || name.newChat === false ||
             !sameCwd(name.cwd, pendingNewOpen.repoCwd)) return;
       }
-      pendingNewOpen = null;
-      if (!state.railTransition && !newComposerHold && !localOpening) clearRailTransitionTimer();
     }
     pendingComposerDrafts.delete(draftId);
     chatSecrets?.moveDraft(draftId, sessionId);
@@ -9946,12 +9946,39 @@
     composerDrafts.delete(draftId);
     if (IS_REMOTE) writeSavedComposerDrafts();
     else if (projectKey) saveComposerDrafts();
-    if (settlesNew) {
-      renderSessionHead();
-      updateScrollBtn();
-      updateSendButton();
-    }
+    if (settlesNew && !pendingNewOpen.afterOpen) releaseNewOpen();
     syncFocusedRemoteHandoff();
+  }
+
+  function releaseNewOpen() {
+    pendingNewOpen = null;
+    if (!state.railTransition && !newComposerHold && !localOpening) clearRailTransitionTimer();
+    renderSessionHead();
+    updateScrollBtn();
+    updateSendButton();
+  }
+
+  // Binding can precede both the name and the rendered session. Wait for
+  // all three before clicking a control that acts on the current chat.
+  function finishChatStart(cancel = false) {
+    const t = pendingNewOpen;
+    if (!t?.afterOpen) return;
+    const id = t.boundSessionId;
+    const button = t.afterOpen === "mic" ? micBtn : addBtn;
+    if (!id || pendingComposerDrafts.has(t.draftId)) {
+      if (cancel) t.afterOpen = null;
+      return;
+    }
+    if (id !== boundComposerSessionId()) cancel = true;
+    const name = state.sessionName;
+    if (!cancel && (id !== state.activeSessionId || id !== renderedSessionId ||
+        id !== name?.sessionId || name.hasHistory || name.newChat === false ||
+        !sameCwd(name.cwd, t.repoCwd) || state.busyLocked || state.replaying)) return;
+    t.afterOpen = null;
+    releaseNewOpen();
+    if (cancel || composerClosed() || document.body.classList.contains("rail-open") ||
+        !button.getClientRects().length || getComputedStyle(button).pointerEvents === "none") return;
+    button.click();
   }
 
   function postNewSession() {
@@ -9976,7 +10003,7 @@
 
   function startRailTransition(fields) {
     firstPhonePage = false;
-    if (phonePage() && fields.kind === "new") stopVoiceForManualSend();
+    if (phonePage()) leavePhoneVoice();
     if (phonePage() && document.body.classList.contains("rail-open")) window.grokPhoneNavigation.chat();
     if (editorChat) return; // The host binding commits editor navigation.
     setOpeningChat(fields.kind === "resume" ? fields.sessionId : null);
@@ -10060,7 +10087,7 @@
         // retry even if a different chat (or no chat) is active on refusal.
         if (!fields.carryDraft && recoveryKey) restoreProjectComposerDraft(recoveryKey);
         if (state.sessionContinuedIn) renderSessionSupersededBanner();
-        input.focus({ preventScroll: true });
+        if (!fields.afterOpen) input.focus({ preventScroll: true });
       }
     } else {
       composerExpectedSessionId = fields.sessionId;
@@ -10107,7 +10134,7 @@
     });
   }
 
-  function startRailNewTransition(repoCwd, phase, previousSessionId, carryDraft = false, projectSelect = false, fromProjectSheet = false) {
+  function startRailNewTransition(repoCwd, phase, previousSessionId, options) {
     startRailTransition({
       kind: "new",
       repoCwd,
@@ -10115,9 +10142,7 @@
       resolvedSessionId: null,
       phase: phase || "creating",
       legacyNew: phase === "switching-repo",
-      carryDraft,
-      projectSelect,
-      fromProjectSheet,
+      ...options,
     });
   }
 
@@ -10709,9 +10734,18 @@
     $("chat-list-notice").textContent = message;
   }
 
+  function leavePhoneVoice() {
+    // A passive tab cannot stop another tab's microphone.
+    if (state.mic === "listening" && !remoteMic && !remoteMicStart) return;
+    stopVoiceForManualSend();
+  }
+
   function showChatList(open) {
     firstPhonePage = false;
-    if (open) stopVoiceForManualSend();
+    if (open) {
+      finishChatStart(true);
+      leavePhoneVoice();
+    }
     if (!open) listScroll = $("rail-scroll").scrollTop;
     layoutChatList();
     if (open) {
@@ -10733,28 +10767,6 @@
   const phonePage = () => !!window.grokPhoneNavigation && touchRailLayout();
   const chatList = () => phonePage() && !document.body.classList.contains("phone-projects");
   const effectiveRailView = () => phonePage() ? (chatList() ? "recent" : "projects") : railView;
-  const holdTipKey = "grok.chatHoldUsed";
-  let holdUsed = false;
-  try { holdUsed = localStorage.getItem(holdTipKey) === "1"; } catch (_) {}
-
-  function dismissHoldTip() {
-    holdUsed = true;
-    document.querySelector(".chat-hold-tip")?.remove();
-    try { localStorage.setItem(holdTipKey, "1"); } catch (_) {}
-  }
-
-  function renderHoldTip(root) {
-    if (!chatList() || holdUsed || !root.querySelector(".chat-row-actions")) return;
-    const tip = document.createElement("div");
-    tip.className = "chat-hold-tip";
-    const dismiss = document.createElement("button");
-    dismiss.className = "rail-icon-btn";
-    dismiss.setAttribute("aria-label", l10n("Close"));
-    dismiss.innerHTML = ICON.x;
-    dismiss.onclick = dismissHoldTip;
-    tip.append(l10n("Press and hold a chat to rename, pin or delete it"), dismiss);
-    root.prepend(tip);
-  }
 
   function wireChatHold(row, items, menuKey) {
     // Sibling controls so assistive technology doesn't flatten the action
@@ -10775,7 +10787,6 @@
     row.appendChild(action);
     function show() {
       if (!row.isConnected || railMenuEl) return;
-      dismissHoldTip();
       openRailMenu(action, items(), menuKey);
     }
     action.onclick = e => { e.stopPropagation(); show(); };
@@ -11126,7 +11137,6 @@
   }
 
   function finishRailRender(root, openMenuKey) {
-    renderHoldTip(root);
     // Re-anchor AFTER renderSessionHead: the top-right ⋯ lives in
     // #session-head-actions (key "session-head"), which fillSessionHeadActions
     // rebuilds. Searching only `root` here used to miss that button and slam
@@ -11288,12 +11298,30 @@
   function paintRailNewSession(root, inPanel, hasRecent) {
     if (!IS_REMOTE && !IS_DESKTOP_CLIENT) return;
     const anchor = inPanel ? root.firstElementChild : hasRecent ? root.previousElementSibling : root;
-    const home = chatList();
+    const project = newSessionProject();
+    const hasMenu = !project && (state.repos.some(repo => repo.available) || canAddProjectFolder());
     let button = document.querySelector(".rail-new-session");
+    if (chatList()) {
+      if (!button?.classList.contains("chat-start")) {
+        button?.remove();
+        button = document.createElement("div");
+        button.className = "rail-new-session chat-start";
+        composerCard.after(button);
+      }
+      paintChatStart(button, project, hasMenu);
+      return;
+    }
+    if (button?.classList.contains("chat-start")) {
+      button.remove();
+      button = null;
+    }
     if (!button) {
       button = document.createElement("button");
       button.type = "button";
       button.dataset.railMenuKey = "new-session";
+      button.className = "rail-add-project-wide rail-new-session";
+      button.innerHTML = `<span class="rail-new-session-icon" aria-hidden="true">${ICON.squarePen}</span>`;
+      button.appendChild(document.createTextNode(l10n("New session")));
       button.onclick = event => {
         if (touchRailLayout()) event.stopPropagation();
         const project = newSessionProject();
@@ -11301,28 +11329,8 @@
         else openNewSessionPicker(button);
       };
     }
-    const project = newSessionProject();
-    if (home) {
-      button.className = "rail-new-session chat-start";
-      if (button.parentElement !== composerCard.parentElement) composerCard.after(button);
-      const mark = project ? '<span class="rail-twisty" aria-hidden="true">' + repoMarkHTML(project) + '</span>' : "";
-      const label = project ? escapeHtml(project.label || cwdLeaf(project.cwd)) : "";
-      button.innerHTML = (project ? '<span>' + mark + label + '</span>' : "") +
-        // Drawn like the resting message box. The whole box is one button, so these are pictures.
-        '<span class="chat-start-field"><span class="icon-btn" aria-hidden="true">' + ICON.plus + '</span><span>' +
-        escapeHtml(l10n("Start a new chat")) + '</span><span class="icon-btn mic-btn" aria-hidden="true">' + ICON.mic +
-        '</span><span class="send quiet" aria-hidden="true">' + ICON.arrowUp + '</span></span>';
-      if (project && repoColorOf(project)) button.querySelector(".rail-twisty").dataset.repoColor = repoColorOf(project);
-    } else {
-      button.className = "rail-add-project-wide rail-new-session";
-      if (!button.querySelector(".rail-new-session-icon")) {
-        button.innerHTML = `<span class="rail-new-session-icon" aria-hidden="true">${ICON.squarePen}</span>`;
-        button.appendChild(document.createTextNode(l10n("New session")));
-      }
-      if (anchor && anchor.previousElementSibling !== button) anchor.before(button);
-      else if (!anchor && root.firstElementChild !== button) root.prepend(button);
-    }
-    const hasMenu = !project && (state.repos.some(repo => repo.available) || canAddProjectFolder());
+    if (anchor && anchor.previousElementSibling !== button) anchor.before(button);
+    else if (!anchor && root.firstElementChild !== button) root.prepend(button);
     button.disabled = !project && !hasMenu;
     if (hasMenu) {
       button.setAttribute("aria-haspopup", "dialog");
@@ -11332,6 +11340,53 @@
       button.removeAttribute("aria-haspopup");
       button.removeAttribute("aria-expanded");
     }
+  }
+
+  function paintChatStart(box, project, hasMenu) {
+    const choice = project && (canAddProjectFolder() || state.repos.some(r => r.available && !sameCwd(r.cwd, project.cwd)));
+    if (!box.firstChild) {
+      box.innerHTML = `<div class="chat-start-field">
+        <button type="button" class="icon-btn" data-action="add" aria-label="${escapeHtml(l10n("Add context"))}">${ICON.plus}</button>
+        <button type="button" class="chat-start-text">${escapeHtml(l10n("Start a new chat"))}</button>
+        <button type="button" class="icon-btn mic-btn" data-action="mic" aria-label="${escapeHtml(l10n("Voice control"))}">${ICON.mic}</button>
+        <button type="button" class="send quiet" aria-label="${escapeHtml(l10n("Start a new chat"))}">${ICON.arrowUp}</button>
+      </div>`;
+    }
+    let row = box.querySelector(".chat-start-project");
+    if (!project) row?.remove();
+    else {
+      const tag = choice ? "button" : "span";
+      if (row?.localName !== tag) {
+        row?.remove();
+        row = document.createElement(tag);
+        row.className = "chat-start-project";
+        box.prepend(row);
+      }
+      const label = project.label || cwdLeaf(project.cwd);
+      row.innerHTML = `<span class="rail-twisty" aria-hidden="true">${repoMarkHTML(project)}</span>${escapeHtml(label)}${choice ? ICON.chevronDown : ""}`;
+      if (repoColorOf(project)) row.firstElementChild.dataset.repoColor = repoColorOf(project);
+      if (choice) {
+        row.type = "button";
+        row.setAttribute("aria-label", l10n("Choose project") + ", " + label);
+      }
+    }
+    for (const button of box.querySelectorAll("button")) {
+      button.disabled = !project && !hasMenu;
+      if (hasMenu || button === row) {
+        button.setAttribute("aria-haspopup", "dialog");
+        button.setAttribute("aria-expanded", String(touchPage?.anchor === button));
+      } else {
+        button.removeAttribute("aria-haspopup");
+        button.removeAttribute("aria-expanded");
+      }
+    }
+    box.onclick = event => {
+      event.stopPropagation();
+      const button = event.target.closest("button") || box.querySelector(".chat-start-text");
+      if (button.disabled) return;
+      if (!project || button === row) openNewSessionPicker(button, button.dataset.action);
+      else startRailSessionInProject(project, true, { afterOpen: button.dataset.action });
+    };
   }
 
   function newSessionProject() {
@@ -11410,7 +11465,7 @@
         icon: repoMarkHTML(other),
         ...(where ? { checked: sameCwd(other.cwd, repo.cwd) } : {}),
         // A worktree first prompt is still on its way in this project.
-        onSelect: () => { if (!sameCwd(other.cwd, repo.cwd) && !button.hidden && !newChatControlsLocked()) startRailSessionInProject(other, false, true); },
+        onSelect: () => { if (!sameCwd(other.cwd, repo.cwd) && !button.hidden && !newChatControlsLocked()) startRailSessionInProject(other, false, { carryDraft: true }); },
       }));
       const items = where ? [
         { heading: l10n("Where") },
@@ -11615,7 +11670,7 @@
     function pickProject(other) {
       if (!liveContext()?.canSwitch) return;
       closeProjectSheet();
-      if (!sameCwd(other.cwd, sheet.dataset.cwd)) startRailSessionInProject(other, false, true, true);
+      if (!sameCwd(other.cwd, sheet.dataset.cwd)) startRailSessionInProject(other, false, { carryDraft: true, fromProjectSheet: true });
     }
 
     function show(title, content, onBack, focus) {
@@ -11726,7 +11781,7 @@
     repos.sort((a, b) => activity.get(b) - activity.get(a));
   }
 
-  function openNewSessionPicker(anchor) {
+  function openNewSessionPicker(anchor, afterOpen) {
     const repos = railRepos();
     const preferred = [railConfirmedTarget()?.repoCwd || state.activeRepoCwd, state.selectedRepoCwd]
       .map((cwd) => repos.find((repo) => repo.available && sameCwd(repo.cwd, cwd)))
@@ -11743,7 +11798,7 @@
         label: repo.label || cwdLeaf(repo.cwd),
         icon: repoMarkHTML(repo),
         disabled: !repo.available,
-        onSelect: () => startRailSessionInProject(repo, true),
+        onSelect: () => startRailSessionInProject(repo, true, { afterOpen }),
       });
     }
     const add = railAddProjectItems(true);
@@ -12284,7 +12339,7 @@
     };
   }
 
-  function beginNewSession(carryDraft = false) {
+  function beginNewSession(options = {}) {
     // Empty open set: New would reset the welcome to Starting and then the
     // host would refuse to spawn. Leave the empty-state card up.
     if (state.onboardingMode === "no-project") return;
@@ -12294,7 +12349,7 @@
     }
     const previousSessionId = state.activeSessionId;
     const repoCwd = state.selectedRepoCwd || state.activeRepoCwd || "";
-    startRailNewTransition(repoCwd, "creating", previousSessionId, carryDraft === true);
+    startRailNewTransition(repoCwd, "creating", previousSessionId, options);
     forgetRememberedSessionByChoice();
     // Linked navigation can fail before the host's clearMessages arrives.
     if (!IS_REMOTE) resetForNewSession();
@@ -13430,7 +13485,8 @@
     } else window.__grokCloseCompactProjects?.();
   }
 
-  function startRailSessionInProject(repo, closeDrawer = false, carryDraft = false, fromProjectSheet = false) {
+  function startRailSessionInProject(repo, closeDrawer = false, options = {}) {
+    const { carryDraft, fromProjectSheet } = options;
     const current = state.repos.find((entry) => sameCwd(entry.cwd, repo.cwd));
     if (!current?.available || (carryDraft && state.railIdentityUnknown)) return;
     reportRailInteraction("new");
@@ -13438,18 +13494,18 @@
     // The phone's selected catalog can still predate the resume just left.
     const explicitProject = fromProjectSheet || (phonePage() && state.hostCaps?.newSessionInProject);
     if (!explicitProject && sameCwd(current.cwd, state.selectedRepoCwd)) {
-      beginNewSession(carryDraft);
+      beginNewSession(options);
       return;
     }
     if (state.hostCaps?.newSessionInProject) {
       window.__grokRailNewIntent = null;
-      startRailNewTransition(current.cwd, "creating", state.activeSessionId, carryDraft, true, fromProjectSheet);
+      startRailNewTransition(current.cwd, "creating", state.activeSessionId, { ...options, projectSelect: true });
       selectRailRepo(current, { newSession: true, draftId: composerSessionId,
         ...(carryDraft && projectWherePick ? { where: projectWherePick } : {}) });
       return;
     }
     // Both New controls use the existing selectRepo → newSession handshake.
-    startRailNewTransition(current.cwd, "switching-repo", state.activeSessionId);
+    startRailNewTransition(current.cwd, "switching-repo", state.activeSessionId, options);
     window.__grokRailNewIntent = current.cwd;
     selectRailRepo(current);
   }
@@ -14813,8 +14869,9 @@
     // the user is typing in the editor, and focusing then would yank keyboard
     // focus across panels. The same argument keeps a resync from focusing —
     // that path never reaches here because the chrome reset is held.
-    // On a phone this opens the keyboard, and someone opening a chat came to read.
-    if ((phonePage() && document.body.classList.contains("rail-open")) || (openingChat && remoteUsesTouchComposer())) return;
+    // Phone typing starts in the tap. A later host clear or name can arrive
+    // after Back, a refusal, or a request to dictate without a keyboard.
+    if (phonePage() || (openingChat && remoteUsesTouchComposer())) return;
     if (!projectSheet && !(state.railTransition || pendingNewOpen)?.fromProjectSheet &&
         (typeof document.hasFocus !== "function" || document.hasFocus())) input.focus({ preventScroll: true });
   }
@@ -27204,6 +27261,10 @@ ${fullText}`
     }
   }
 
+  function stopVoiceOnChatChange(sessionId) {
+    if (IS_REMOTE && (remoteMicStart || remoteMic) && (!sessionId || sessionId !== composerSessionId)) stopVoiceForManualSend();
+  }
+
   // Cancel and manual Send/Queue discard capture and block any in-flight
   // result from changing the draft. The mic button's Stop finalizes capture.
   function stopVoiceForManualSend() {
@@ -27257,6 +27318,8 @@ ${fullText}`
   }
 
   function teardownBrowserMic() {
+    finishChatStart(true);
+    if (remoteMicStart) remoteMicStart.cancelled = true;
     if (!IS_REMOTE || (!remoteMic && !(state.mic === "transcribing" && state.voiceRecordingBackend === "muse"))) return;
     if (remoteMic) remoteMic.stopping = true;
     cleanupRemoteMic();
@@ -29988,6 +30051,7 @@ ${fullText}`
         break;
       }
       case "session": {
+        stopVoiceOnChatChange(msg.sessionId);
         if (newComposerHold) newComposerHold.candidateId = msg.sessionId;
         renderedSessionId = msg.sessionId;
         // The question was about the conversation that was on screen.
@@ -31569,6 +31633,7 @@ ${fullText}`
         addSessionContextBanner();
         break;
       case "clearMessages":
+        stopVoiceOnChatChange(null);
         if ((state.railTransition || pendingNewOpen)?.fromProjectSheet) {
           (state.railTransition || pendingNewOpen).clearReceived = true;
         }
@@ -32147,6 +32212,9 @@ ${fullText}`
             : "[grok] unknown host message type (contract drift): " + msg.type,
         );
         break;
+    }
+    if (pendingNewOpen?.afterOpen) {
+      finishChatStart(!phonePage() || ["agentError", "exit", "onboarding"].includes(msg.type));
     }
     if (localOpening && !state.replaying) {
       if (["agentError", "exit", "onboarding"].includes(msg.type)) { localOpening = null; updateSendButton(); }
