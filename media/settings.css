@@ -379,10 +379,6 @@ body.settings-page .settings-surface {
   opacity: 0.55;
 }
 
-@media (pointer: coarse) {
-  .settings-row[data-id="helperApprovals"] .settings-action { min-height: 44px; }
-}
-
 .settings-row-title {
   font-weight: 600;
   line-height: 1.3;
@@ -937,14 +933,18 @@ body.settings-page .settings-surface {
 }
 
 @media (pointer: coarse) {
+  .settings-back,
+  .settings-search,
+  .settings-select,
+  .settings-action,
+  .settings-restore,
+  .settings-restore-confirm-go,
+  .settings-restore-confirm-cancel,
   .settings-row[data-kind="toggle"] {
-    min-height: 44px;
+    min-height: var(--rail-control-size, 44px);
     box-sizing: border-box;
   }
   .settings-row[data-kind="toggle"]:not(.is-disabled) { cursor: pointer; }
-  .settings-row[data-id^="managedWorktree-"] .settings-action {
-    min-height: 44px;
-  }
 }
 
 @media (max-width: 520px) {

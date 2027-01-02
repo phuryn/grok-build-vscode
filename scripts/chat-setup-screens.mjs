@@ -308,6 +308,30 @@ try {
         });
         await page.locator("#donut").click();
         await checkHeadings("#context-popover", "Subscription usage · account");
+        if (surface === "sidebar" && width === 300) {
+          await page.locator("#donut").click();
+          await page.locator("#context-popover").waitFor({ state: "hidden", timeout: 5000 });
+          await page.setViewportSize({ width: 320, height });
+          await page.evaluate(() => {
+            const projects = ["Atlas Notebook", "Maple Studio", "Paper Bridge", "Lantern Garden", "Cedar Workshop"]
+              .map((name, i) => ({ id: "p" + i, name, path: "/work/" + name, chats: 5 - i, days: 2, last: Date.now(), byProvider: { grok: 5 - i } }));
+            for (const data of [
+              { type: "clearMessages" }, { type: "setBusy", value: false }, { type: "chatSetupComplete" },
+              { type: "projectImportOffer", offer: { id: "inline", mode: "first", reviewing: true, projects } },
+            ]) window.dispatchEvent(new MessageEvent("message", { data }));
+          });
+          const review = page.locator("#project-import");
+          await review.waitFor({ timeout: 5000 });
+          assert.ok(await review.evaluate(card => {
+            const choices = card.querySelectorAll(".question-option");
+            const footer = card.querySelector(".chat-setup-footer").getBoundingClientRect();
+            const path = card.querySelector(".project-import-path");
+            return choices.length === 5 && choices[4].getBoundingClientRect().bottom <= footer.top &&
+              getComputedStyle(path).color === getComputedStyle(choices[0]).color;
+          }), "Inline import leaves every path readable above the actions");
+          await review.locator(".project-import-add").scrollIntoViewIfNeeded();
+          await review.locator(".project-import-add").click({ trial: true, timeout: 5000 });
+        }
         console.log(`${width} ${theme}: setup layout and send passed`);
       } finally {
         await context.close();

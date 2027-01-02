@@ -191,7 +191,8 @@ body {
   --rail-agent-size: 18px;
   --rail-project-mark-size: 12px;
   --rail-control-size: 28px;
-  --menu-card-row: 48px;
+  --touch-target: max(44px, var(--rail-control-size));
+  --menu-card-row: max(48px, var(--rail-control-size));
   --menu-card-font: 16px;
   --menu-card-glyph: 20px;
   --menu-card-radius: 16px;
@@ -1112,6 +1113,7 @@ body.desk:not(.desk-with-ft) .rail-action-btn { width: 24px; height: 24px; }
   opacity: 1;
 }
 .rail-note { padding: 4px 7px 4px 16px; color: var(--vscode-descriptionForeground); font-size: 12px; font-style: italic; }
+.phone-home .rail-note { font-size: var(--rail-meta-font-size); font-style: normal; }
 .rail-note-retry { padding: 0; border: 0; background: none; color: var(--vscode-textLink-foreground); font: inherit; font-style: normal; cursor: pointer; }
 .rail-note-retry:hover { color: var(--vscode-textLink-activeForeground); text-decoration: underline; }
 
@@ -1238,15 +1240,14 @@ body.desk:not(.desk-with-ft) .rail-action-btn { width: 24px; height: 24px; }
 .rail-touch-page .rail-color-picker { flex-direction: column; gap: 2px; border-radius: var(--menu-card-radius); }
 .rail-touch-page .rail-color-choice.rail-color-swatch {
   display: flex; align-items: center; gap: 12px; width: 100%; min-height: var(--rail-session-height); height: auto; flex: none;
-  padding: 8px 16px; border: 0; border-radius: 0; background: var(--picker-row-background); color: var(--vscode-foreground); font: inherit;
+  padding: 8px 16px; border: 0; border-radius: var(--chat-radius-code); background: transparent; color: var(--vscode-foreground); font: inherit;
 }
-.rail-touch-page .rail-color-choice.is-selected { color: var(--vscode-textLink-foreground); outline: none; }
-.rail-touch-page .rail-color-choice:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: -2px; }
+.rail-touch-page button.rail-color-choice:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: -2px; }
 .rail-color-choice-mark { flex: 0 0 var(--menu-card-glyph); height: var(--menu-card-glyph); border-radius: 50%; background: var(--swatch); }
 .rail-color-choice.is-none .rail-color-choice-mark { border: 1px solid var(--vscode-descriptionForeground); }
 .rail-color-choice .popover-check { margin-inline-start: auto; font-size: 20px; }
 .rail-touch-page .repo-icon-search { min-height: var(--rail-control-size); font-size: var(--menu-card-font); border-radius: 8px; }
-.rail-touch-page .repo-icon-tab { min-height: var(--rail-control-size); font-size: var(--rail-meta-font-size); }
+.rail-touch-page .repo-icon-tab { min-width: var(--rail-control-size); min-height: var(--rail-control-size); font-size: var(--rail-meta-font-size); }
 .rail-touch-page .repo-icon-grid { grid-template-columns: repeat(6, minmax(var(--rail-control-size), 1fr)); max-height: none; gap: 4px; overflow: visible; }
 @media (max-width: 319px) {
   .rail-touch-page .repo-icon-grid { grid-template-columns: repeat(auto-fill, minmax(var(--rail-control-size), 1fr)); }
@@ -1257,7 +1258,7 @@ body.desk:not(.desk-with-ft) .rail-action-btn { width: 24px; height: 24px; }
 .combined-project #new-project-btn, .combined-project #where-btn { display: none; }
 #new-chat-top-row.combined-project { padding-bottom: 8px; }
 #new-chat-top-row #project-entry {
-  min-height: 44px; max-width: 100%; gap: 8px; padding: 0 12px 0 0;
+  min-height: var(--touch-target); max-width: 100%; gap: 8px; padding: 0 12px 0 0;
   font-size: 16px; font-weight: 400; background: transparent; border-color: transparent; border-radius: 22px;
 }
 #project-entry .project-entry-copy { min-width: 0; display: flex; align-items: center; gap: 12px; overflow: hidden; white-space: nowrap; }
@@ -1267,13 +1268,11 @@ body.desk:not(.desk-with-ft) .rail-action-btn { width: 24px; height: 24px; }
 #project-entry .project-entry-location svg { flex: none; color: var(--vscode-descriptionForeground); }
 /* The mark centers over the + below it, so the label starts where the message does. */
 /* A width, not a flex-basis: the button sizes itself from it, or its text is cut. */
-#project-entry .new-project-mark { display: inline-flex; flex: none; width: 44px; justify-content: center; }
+#project-entry .new-project-mark { display: inline-flex; flex: none; width: var(--touch-target); justify-content: center; }
 #new-chat-top-row #project-entry.project-entry-static { opacity: 1; cursor: default; background: transparent; border-color: transparent; }
 .project-sheet-surface {
-  background: var(--vscode-editorWidget-background); border-radius: 24px 24px 0 0; display: flex; flex-direction: column;
-  box-sizing: border-box; border: 1px solid var(--vscode-editorWidget-border); max-height: min(680px, calc(var(--visual-viewport-height, 100dvh) - 16px));
-  padding: 6px 12px max(16px, env(safe-area-inset-bottom)); font-size: 16px;
-  --picker-group-gap: 12px;
+  background: var(--vscode-editorWidget-background); border: 1px solid var(--vscode-editorWidget-border);
+  display: flex; flex-direction: column;
 }
 .project-sheet-surface > :not(.picker-page-header) { min-height: 0; overflow-y: auto; }
 .project-choice-page { display: flex; flex-direction: column; gap: 12px; }
@@ -1373,7 +1372,9 @@ body.desk:not(.desk-with-ft) .rail-action-btn { width: 24px; height: 24px; }
     ),
     var(--vscode-menu-background, var(--vscode-editorWidget-background));
 }
-.rail-color-swatch:hover { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+@media (hover: hover) and (pointer: fine) {
+  .rail-color-swatch:hover { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+}
 .rail-color-swatch:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 1px; }
 .rail-color-swatch.is-selected {
   outline: 2px solid var(--vscode-focusBorder);
@@ -1769,7 +1770,11 @@ a.pr-open:hover {
 .subscription-usage { margin-bottom: var(--menu-card-gap); }
 .ring-source { flex-basis: 100%; color: var(--vscode-descriptionForeground); font-size: max(12px, .875em); font-weight: normal; }
 .subscription-window + .subscription-window { margin-top: 10px; }
-.subscription-fullness { height: 5px; border-radius: 3px; overflow: hidden; margin: 2px 10px 8px; background: var(--vscode-editorWidget-border, #6666); }
+.subscription-fullness, .context-fullness {
+  height: 6px; border-radius: 3px; overflow: hidden;
+  margin: 2px var(--menu-card-gap) var(--menu-card-gap);
+}
+.subscription-fullness { background: var(--vscode-editorWidget-border, #6666); }
 .subscription-fullness > i { display: block; height: 100%; background: var(--vscode-textLink-foreground); }
 .subscription-usage .popover-fineprint { margin-top: 4px; }
 @media (hover: none), (pointer: coarse) {
@@ -1780,6 +1785,9 @@ a.pr-open:hover {
 /* .history-popover sets display:flex, which would otherwise beat the UA
    [hidden]{display:none} rule (author styles win), so it could never hide. */
 .toolbar-popover[hidden] { display: none; }
+:where(.toolbar-popover:not(.model-picker, #where-popover) button.toolbar-popover-item, .popover-section-toggle) {
+  box-sizing: border-box; width: 100%; background: transparent; border: 0; text-align: left; font: inherit;
+}
 .toolbar-popover-item {
   display: flex;
   align-items: center;
@@ -2183,8 +2191,7 @@ body:has(.chat-setup) .scroll-bottom-btn { visibility: hidden; }
     background: transparent;
     padding: 0;
   }
-  .welcome > .chat-setup > .chat-setup-footer { background: transparent; }
-  .welcome > .project-import > .chat-setup-footer { background: var(--vscode-sideBar-background); }
+  .welcome > :is(.chat-setup, .project-import) > .chat-setup-footer { background: transparent; }
   .chat-setup-sample { background: var(--vscode-list-hoverBackground); }
 }
 .welcome:has(> .project-import:not([hidden])) { padding-block-start: calc(var(--pad) * 4); }
@@ -2220,6 +2227,7 @@ body:has(.chat-setup) .scroll-bottom-btn { visibility: hidden; }
 .project-import button { border-radius: var(--chat-radius-code); }
 .project-import-more { align-self: flex-start; }
 .project-import .chat-setup-footer {
+  position: static;
   justify-content: flex-end;
 }
 .project-import .chat-setup-actions {
@@ -2264,11 +2272,10 @@ body:has(.project-import-dialog[open]) #chat-setup { visibility: hidden; }
 .welcome-tip {
   margin: 18px auto 0;
   padding: 10px 12px;
-  font-size: 11px;
+  font-size: var(--rail-meta-font-size);
   line-height: 1.6;
   max-width: 30ch;
   text-align: left;
-  opacity: 0.9;
   border-radius: 6px;
   background: color-mix(in srgb, currentColor 6%, transparent);
 }
@@ -2428,8 +2435,8 @@ body:has(.project-import-dialog[open]) #chat-setup { visibility: hidden; }
     margin: 0 -12px;
   }
   .welcome-tip-dismiss {
-    width: 36px;
-    height: 36px;
+    width: var(--rail-control-size);
+    height: var(--rail-control-size);
     margin: -9px -10px 0 0;
     display: inline-flex;
     align-items: center;
@@ -5012,7 +5019,7 @@ body.host-wait-visible #startup-strip { display: none; }
 /* One unified card owns the border, fill, and focus ring for the whole input
    area ÔÇö attachments row, textarea, and the bottom toolbar live INSIDE it, so
    they read as one control instead of three stacked strips. */
-.composer-card {
+.composer-card, .chat-start {
   display: flex;
   flex-direction: column;
   background: var(--vscode-input-background);
@@ -5485,6 +5492,7 @@ textarea#input {
 #gear-btn.model-chip.model-chip-loading:hover { background: transparent; }
 .model-chip-name { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .model-chip-effort { flex: none; color: var(--vscode-descriptionForeground); font-weight: 400; }
+.compact-composer .model-chip-effort { color: inherit; }
 .model-chip-name:not(:empty) + .model-chip-effort::before { content: "· "; }
 #chips:empty { display: none; }
 /* The donut's numbers are the LAST rung, not the first.
@@ -5500,6 +5508,8 @@ textarea#input {
   .model-chip-name { max-width: 66px; }
 }
 @container composer-card (max-width: 272px) {
+  #project-entry .project-entry-copy { flex-direction: column; align-items: flex-start; gap: 0; white-space: normal; }
+  #project-entry .project-entry-location { max-width: 100%; overflow-wrap: anywhere; }
   .model-chip-name { max-width: 44px; }
   #gear-btn.model-chip { padding-inline: 2px; gap: 2px; }
 }
@@ -5544,7 +5554,7 @@ textarea#input {
   scrollbar-gutter: stable;
 }
 .model-filter, .model-picker-footer { overflow: hidden; }
-.model-picker-footer { padding-block: 4px; }
+.model-picker-footer { flex: none; padding-block: 4px; }
 #gear-popover.model-picker { --picker-inset: 8px; }
 #gear-popover.model-picker .toolbar-popover-item {
   width: calc(100% - 2 * var(--picker-inset)); margin-inline: var(--picker-inset);
@@ -5615,12 +5625,13 @@ textarea#input {
   color: var(--vscode-disabledForeground, var(--vscode-descriptionForeground));
 }
 
-.model-picker button:focus-visible, .context-compact:focus-visible {
+.toolbar-popover button:focus-visible {
   outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px;
 }
 .model-picker-option.active,
 .model-picker button.effort-picker-row[aria-checked="true"],
-.model-picker button.mode-popover-item.active {
+.model-picker button.mode-popover-item.active,
+.rail-touch-page .rail-color-choice.is-selected {
   background: var(--vscode-list-inactiveSelectionBackground, var(--vscode-list-hoverBackground));
   color: var(--vscode-foreground);
   outline: 1px solid var(--vscode-contrastActiveBorder, var(--vscode-contrastBorder, transparent));
@@ -5668,7 +5679,7 @@ textarea#input {
   .effort-bars .filled, .effort-picker-row:where(:enabled):hover .effort-bars .filled { background: CanvasText; }
   .effort-picker-row .effort-bars .filled { background: Highlight; }
   .model-picker button.effort-picker-row[aria-checked="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
-  .project-choice-row[aria-pressed="true"], .model-picker button.mode-popover-item.active,
+  .rail-touch-page .rail-color-choice.is-selected, .project-choice-row[aria-pressed="true"], .model-picker button.mode-popover-item.active,
   .model-picker-option.active { outline: 1px solid CanvasText; }
   .model-picker button:is(.model-picker-row, .model-picker-pin, .effort-picker-row):focus-visible { outline: 2px dashed Highlight; outline-offset: -2px; }
 }
@@ -5690,7 +5701,7 @@ textarea#input {
 .compact-mode-warning { font-size: 13px; }
 .compact-mode-warning.yolo-active svg { color: var(--vscode-charts-yellow); }
 .compact-mode-warning:disabled { opacity: .6; cursor: default; }
-@media (hover: none), (pointer: coarse) { .compact-mode-warning { min-height: 44px; } }
+@media (hover: none), (pointer: coarse) { .compact-mode-warning { min-height: var(--touch-target); } }
 
 /* The opted-in narrow layout uses the same picker in a native modal sheet. */
 .model-sheet {
@@ -5700,17 +5711,30 @@ textarea#input {
   zoom: calc(1 / var(--chat-zoom, 1));
 }
 .model-sheet::backdrop { background: rgba(0, 0, 0, .5); }
+.model-sheet :is(.project-sheet-surface, #gear-popover.model-picker) {
+  --picker-group-gap: 12px;
+  max-height: min(680px, calc(var(--dialog-height, 100dvh) - 16px));
+  box-sizing: border-box; border-radius: 24px 24px 0 0;
+  padding: 6px 12px max(16px, env(safe-area-inset-bottom)); font-size: 16px;
+}
 .model-sheet #gear-popover.model-picker {
   --picker-row-height: 54px;
-  --picker-group-gap: 12px;
   --picker-inset: 0px;
   /* Keep the accent readable on the tinted rows in both palettes. */
   --picker-accent: color-mix(in srgb, var(--vscode-textLink-foreground) 80%, var(--vscode-foreground));
-  position: static; box-sizing: border-box; width: 100%; max-width: none;
-  max-height: min(680px, calc(var(--visual-viewport-height, 100dvh) - 16px));
-  border-radius: 24px 24px 0 0; padding: 6px 12px max(16px, env(safe-area-inset-bottom));
-  font-size: 16px; line-height: 1.35;
+  position: static; width: 100%; max-width: none; line-height: 1.35;
 }
+.model-picker-results { display: contents; }
+/* Make room for a full result under the filter even in landscape. The
+   provider action stays outside the radio group but scrolls with the list. */
+:root[data-short-sheet] .model-sheet .model-picker-results {
+  display: block; flex: 0 1 auto; min-height: 0; overflow-y: auto; scrollbar-gutter: stable;
+}
+:root[data-short-sheet] .model-picker-results :is(.model-picker-list, .model-picker-footer) {
+  overflow: visible; scrollbar-gutter: auto;
+}
+:root[data-short-sheet] .model-sheet .picker-page-header { min-height: 44px; }
+:root[data-short-sheet] .model-sheet .model-filter { padding: 0; }
 .model-sheet .picker-page-header { position: relative; min-height: 56px; padding: 0; border: 0; }
 .model-sheet .picker-page-header h2 { position: absolute; inset-inline: 44px; text-align: center; font-size: 17px; pointer-events: none; }
 .model-sheet .picker-page-back { width: 44px; height: 44px; }
@@ -5735,10 +5759,7 @@ textarea#input {
 .model-sheet [data-page="main"] .model-picker-description { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
 
-.context-fullness {
-  height: 6px; border-radius: 3px; background: var(--vscode-panel-border);
-  margin: 2px 8px 8px; overflow: hidden;
-}
+.context-fullness { background: var(--vscode-panel-border); }
 .context-fullness > i { display: block; height: 100%; background: var(--context-fill); }
 .context-fullness.has-compact-tick { position: relative; overflow: visible; }
 .context-fullness.has-compact-tick > i { border-radius: inherit; }
@@ -5754,8 +5775,8 @@ textarea#input {
   :where(:root:not([data-browser-pane])) #context-popover .context-compact-guide { display: none; }
 }
 .context-compact {
-  display: block; width: calc(100% - 16px); margin: 2px 8px 8px;
-  text-align: center; padding: 0 10px; height: 28px; border: 0; border-radius: 4px;
+  display: block; width: calc(100% - 2 * var(--menu-card-gap)); margin: 2px var(--menu-card-gap) var(--menu-card-gap);
+  text-align: center; padding: 0 10px; height: 28px; border: 0; border-radius: var(--chat-radius-code);
   /* The theme's PRIMARY button, like the composer's send. The secondary
      colours are the popup's own colour in some themes, which left this reading
      as plain text. */
@@ -5766,7 +5787,9 @@ textarea#input {
 .context-compact:hover { background: var(--vscode-button-hoverBackground, #1177bb); }
 .context-compact:disabled { opacity: .5; cursor: default; }
 .context-compact:disabled:hover { background: var(--vscode-button-background, #0e639c); }
-@media (hover: none), (pointer: coarse) { #context-popover .context-compact { min-height: 44px; } }
+@media (hover: none), (pointer: coarse) {
+  #context-popover :is(.context-compact, .popover-section-toggle, .context-window-select) { min-height: var(--rail-control-size); }
+}
 
 /* ---- mode / section popover extras ---- */
 
@@ -5959,8 +5982,8 @@ body .popover-section, .rail-menu-heading {
 .attachment-warning button:hover { background: var(--vscode-toolbar-hoverBackground); }
 @media (pointer: coarse) {
   .attachment-warning button, .attachment-preview, .attachment-remove {
-    min-height: 36px;
-    min-width: 36px;
+    min-height: var(--rail-control-size);
+    min-width: var(--rail-control-size);
   }
 }
 .attachment {
@@ -8016,7 +8039,8 @@ body.vscode-light :is(.preview-overlay, .code-block.has-language) {
   .top-bar .session-name-edit { opacity: 1; }
 
   #add-btn, #mic-btn, .composer-toolbar .send {
-    width: 44px; height: 44px; min-width: 44px; min-height: 44px;
+    width: var(--touch-target); height: var(--touch-target);
+    min-width: var(--touch-target); min-height: var(--touch-target);
     border-radius: 50%;
   }
   #add-btn, #mic-btn:not(.listening) { background: color-mix(in srgb, var(--vscode-foreground) 9%, transparent); }
@@ -8026,7 +8050,7 @@ body.vscode-light :is(.preview-overlay, .code-block.has-language) {
   #add-btn svg { width: 24px; height: 24px; }
   #mic-btn svg, .composer-toolbar .send svg { width: 22px; height: 22px; }
   textarea#input::placeholder { color: var(--vscode-descriptionForeground); opacity: 1; }
-  #gear-btn.model-chip, #donut { height: 44px; min-width: 44px; }
+  #gear-btn.model-chip, #donut { height: var(--touch-target); min-width: var(--touch-target); }
   #gear-btn.model-chip { font-size: 15px; }
   .context-donut { justify-content: center; }
   .context-donut svg { width: 22px; height: 22px; }
@@ -8071,8 +8095,10 @@ body.vscode-light :is(.preview-overlay, .code-block.has-language) {
   color: var(--vscode-descriptionForeground, currentColor);
   font-size: 11px;
   line-height: 1.35;
-  opacity: 0.85;
 }
+/* Selection adds a tint. Use the same contrast as checked setup descriptions. */
+:is(.toolbar-popover-item.active, .rail-menu-item[aria-pressed="true"], .project-choice-row[aria-pressed="true"])
+  :is(.mode-item-desc, .rail-menu-desc, .model-picker-description) { color: inherit; }
 
 /* Modal, not inline: the rail underneath rebuilds on every catalog frame, and a
    form living inside it would be recreated out from under the caret — the bug
@@ -8522,7 +8548,9 @@ body.host-wait-visible .gfp-panel.gfp-overlay { bottom: var(--host-wait-height, 
   font-size: 11px;
   line-height: 1.6;
 }
-.repo-icon-tab:hover { color: var(--vscode-foreground); background: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground)); }
+@media (hover: hover) and (pointer: fine) {
+  .repo-icon-tab:hover { color: var(--vscode-foreground); background: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground)); }
+}
 .repo-icon-tab.is-active {
   color: var(--vscode-foreground);
   background: color-mix(in oklab, var(--vscode-foreground) 12%, transparent);
@@ -8558,7 +8586,9 @@ body.host-wait-visible .gfp-panel.gfp-overlay { bottom: var(--host-wait-height, 
    line; the picker's cells were the ones that missed it. */
 .repo-icon-cell[hidden] { display: none; }
 .repo-icon-cell svg { width: 18px; height: 18px; }
-.repo-icon-cell:hover { color: var(--vscode-foreground); background: var(--vscode-list-hoverBackground); }
+@media (hover: hover) and (pointer: fine) {
+  .repo-icon-cell:hover { color: var(--vscode-foreground); background: var(--vscode-list-hoverBackground); }
+}
 .repo-icon-cell:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
 .repo-icon-cell.is-selected {
   color: var(--vscode-foreground);
@@ -8647,7 +8677,6 @@ body.host-wait-visible .gfp-panel.gfp-overlay { bottom: var(--host-wait-height, 
    above it grows to one too. Id weight, because settings.css loads after this. */
 #context-popover .context-window-select { min-width: 0; padding: 2px 6px; }
 #context-popover .context-window-select:disabled { opacity: .6; cursor: default; }
-@media (hover: none), (pointer: coarse) { #context-popover .context-window-select { min-height: 44px; } }
 
 .run-progress-btn.delegated-stop:disabled { opacity: 0.6; cursor: default; }
 .background-command-row > :is(.tool-item-label, .tool-label) {
@@ -8690,6 +8719,13 @@ body.host-wait-visible .gfp-panel.gfp-overlay { bottom: var(--host-wait-height, 
     --rail-control-glyph: calc(22px / var(--chat-zoom, 1));
     --rail-mark-size: 20px;
     --rail-repo-font-size: 16px;
+  }
+  @media (max-width: 899px) {
+    #projects-rail {
+      --rail-session-height: max(54px, var(--rail-control-size));
+      --rail-project-session-height: var(--touch-target);
+      --rail-repo-min-height: var(--rail-session-height);
+    }
   }
   .rail-view-tabs {
     gap: 3px;

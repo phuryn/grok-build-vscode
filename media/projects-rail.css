@@ -936,7 +936,6 @@ html, body {
   color: var(--vscode-descriptionForeground, currentColor);
   font-size: 11px;
   line-height: 1.35;
-  opacity: 0.85;
 }
 
 /* Modal, not inline: the rail underneath rebuilds on every catalog frame, and a

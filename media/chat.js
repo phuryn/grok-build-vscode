@@ -352,12 +352,6 @@
     remoteTabToken = replacement;
     if (remoteDraftStorageKey) {
       try { sessionStorage.removeItem(remoteDraftStorageKey); } catch (_) {}
-      if (listStorageKey) {
-        try { sessionStorage.removeItem(listStorageKey); } catch (_) {}
-        cancelListSend();
-        loadListDraft(replacement);
-        if (parkedChat) parkedChat.text = "";
-      }
       remoteDraftStorageKey = "grok.remote.composerDrafts:" + replacement + ":" + REMOTE_STORAGE_SUFFIX;
       composerDrafts.clear();
       composerNewDraftKey = null;
@@ -600,7 +594,6 @@
 
   const $ = (id) => document.getElementById(id);
   const messagesEl = $("messages");
-  let parkedChat = null, listSend = null, listStorageKey, listLoaded = false;
   const input = $("input");
   let launchSend = IS_DESKTOP_CLIENT && !IS_REMOTE ? input.launchSend : null;
   if (launchSend) input.onkeydown = null;
@@ -2932,16 +2925,25 @@
     backdrop.onclick = event => {
       event.stopPropagation();
       closePopovers();
-      anchor.focus({ preventScroll: true });
     };
+    anchor.setAttribute("aria-expanded", "true");
     menu.classList.add("toolbar-menu-card", "rail-menu-card");
     menu.style.cssText = "";
     document.body.append(backdrop, menu);
     const position = () => placeRailPopover(menu, anchor);
     position();
     // The browser adds its upload actions after the shared renderer returns.
-    const rows = new MutationObserver(position);
+    // Wait for the upload rows, and keep the keyboard inside the card if
+    // a capability or purpose change replaces the focused action.
+    const focusFirst = () => {
+      if (menu.classList.contains("toolbar-menu-card") && !menu.contains(document.activeElement)) {
+        menu.querySelector("button:not(:disabled, [hidden])")?.focus({ preventScroll: true });
+      }
+    };
+    const rows = new MutationObserver(() => { position(); focusFirst(); });
     rows.observe(menu, { childList: true });
+    queueMicrotask(focusFirst);
+    menu.addEventListener("keydown", moveMenuFocus);
     window.addEventListener("resize", position);
     window.visualViewport?.addEventListener("resize", position);
     dismissToolbarCard = () => {
@@ -2951,8 +2953,11 @@
       backdrop.remove();
       menu.classList.remove("toolbar-menu-card", "rail-menu-card");
       menu.style.cssText = "";
+      menu.removeEventListener("keydown", moveMenuFocus);
       home.insertBefore(menu, next);
       dismissToolbarCard = undefined;
+      anchor.setAttribute("aria-expanded", "false");
+      anchor.focus({ preventScroll: true });
     };
   }
 
@@ -3066,6 +3071,7 @@
   }
 
   function renderContextPopover() {
+    const focusedFold = document.activeElement?.dataset?.fold;
     const windows = state.subscriptionWindows;
     const current = ringWindow();
     // A native <select> closes its open list the moment it leaves the document,
@@ -3107,7 +3113,9 @@
      *  the moment there were two of them — CSS and tests address it by name. */
     const foldSection = (title, fold, stateKey) => {
       const open = !!uiState()[stateKey];
-      const hdr = document.createElement("div");
+      const hdr = document.createElement("button");
+      hdr.type = "button";
+      hdr.setAttribute("aria-expanded", String(open));
       hdr.className = "popover-section popover-section-toggle" + (open ? " expanded" : "");
       hdr.dataset.fold = fold;
       const label = document.createElement("span");
@@ -3117,6 +3125,7 @@
       twisty.innerHTML = open ? ICON.chevronDown : ICON.chevronRight;
       hdr.append(label, twisty);
       contextPopover.appendChild(hdr);
+      if (focusedFold === fold) hdr.focus({ preventScroll: true });
       const body = document.createElement("div");
       body.hidden = !open;
       contextPopover.appendChild(body);
@@ -3125,6 +3134,7 @@
         const next = body.hidden;
         body.hidden = !next;
         hdr.classList.toggle("expanded", next);
+        hdr.setAttribute("aria-expanded", String(next));
         twisty.innerHTML = next ? ICON.chevronDown : ICON.chevronRight;
         setUiState({ [stateKey]: next }); // remembered across opens + reloads
       };
@@ -3562,7 +3572,8 @@
   }
 
   function addGearItem(labelHtml, onclick, target = gearPopover) {
-    const el = document.createElement("div");
+    const el = document.createElement("button");
+    el.type = "button";
     el.className = "toolbar-popover-item";
     el.innerHTML = labelHtml;
     el.onclick = (e) => { e.stopPropagation(); onclick(); };
@@ -5059,7 +5070,6 @@
   }
 
   function newChatControlsLocked() {
-    if (parkedChat) return false;
     return !!(state.busy || state.startupStatus || worktreeRequest || state.railTransition || identityRestoring());
   }
 
@@ -5595,7 +5605,7 @@
   function renderModelPicker() {
     const oldList = gearPopover.querySelector(".model-picker-list");
     const samePage = gearPopover.dataset.page === pickerPage;
-    const scroll = !samePage || gearPopover.hidden ? 0 : oldList?.scrollTop || 0;
+    const scroll = !samePage || gearPopover.hidden ? 0 : oldList?.scrollTop || oldList?.parentElement?.scrollTop || 0;
     const focused = samePage && gearPopover.contains(document.activeElement) ? document.activeElement : null;
     const focusedOption = focused?.closest(".model-picker-option");
     const focusedKey = focusedOption?.dataset.modelKey;
@@ -5650,7 +5660,7 @@
     let models = state.availableModels.length
       ? state.availableModels
       : [{ modelId: state.currentModelId || "grok-build", name: state.currentModelId || "grok-build", defaultImplied: true }];
-    const hasConversation = !parkedChat && (visibleUserBubbleCount() > 0 || !!state.sessionName?.hasHistory);
+    const hasConversation = visibleUserBubbleCount() > 0 || !!state.sessionName?.hasHistory;
     const canContinue = hasConversation && state.providerContinuation && (state.activeProvider !== "vibe" || state.vibeContinuation);
     if (hasConversation && !state.vibeContinuation && state.activeProvider !== "vibe") models = models.filter(model => model.provider !== "vibe");
     if (hasConversation && !canContinue) {
@@ -5760,7 +5770,7 @@
       renderGearConversation();
       const footer = document.createElement("div");
       footer.className = "model-picker-footer";
-      gearPopover.appendChild(footer);
+      results.appendChild(footer);
       const el = document.createElement("button");
       el.type = "button";
       el.className = "toolbar-popover-item model-manage-providers";
@@ -5829,6 +5839,13 @@
     filter.value = oldFilter?.value || "";
     field.appendChild(filter);
     scroller.before(field);
+    // In a short sheet the footer scrolls with the results, outside the radio group.
+    const results = compactComposer ? document.createElement("div") : gearPopover;
+    if (compactComposer) {
+      results.className = "model-picker-results";
+      scroller.before(results);
+      results.appendChild(scroller);
+    }
 
     // Keep one button pair per model through filtering, pin moves and host corrections.
     const options = models.map(m => {
@@ -5881,11 +5898,11 @@
     };
     filter.oninput = () => {
       refreshPickerPins();
-      list.scrollTop = 0;
+      list.scrollTop = results.scrollTop = 0;
     };
     refreshPickerPins();
     addManageProvidersRow();
-    scroller.scrollTop = scroll;
+    scroller.scrollTop = results.scrollTop = scroll;
     if (oldFilter && focused === oldFilter) {
       filter.focus({ preventScroll: true });
       filter.setSelectionRange(oldFilter.selectionStart, oldFilter.selectionEnd);
@@ -6627,7 +6644,6 @@
   }
 
   function modelSelectionLocked() {
-    if (parkedChat) return !currentModel() && !state.onlyOtherAgents;
     if (newComposerHold || composerSelectionLocked()) return true;
     if (state.activeProvider === "grok" && (state.busy || state.contextWindowSelection?.changing)) return true;
     return state.busy || (!currentModel() && !state.onlyOtherAgents) || (state.providersKnown
@@ -6635,7 +6651,7 @@
   }
 
   function effortSelectionLocked() {
-    if (parkedChat || !state.busy) return modelSelectionLocked();
+    if (!state.busy) return modelSelectionLocked();
     const model = currentModel();
     // An older host would run a live setter or even restart on this message.
     return !state.hostCaps?.nextTurnEffort || composerSelectionLocked() || state.startingPhase || state.startupStatus
@@ -6793,11 +6809,6 @@
       message = { type: "setEffort", level };
     }
     if (!message || !commit) return false;
-    if (parkedChat) {
-      listDraft.picks = pickerValues();
-      storeListDraft();
-      return true;
-    }
     // activeSessionId can still name the chat being left.
     if (localOpening) {
       localOpening.send = null;
@@ -6906,7 +6917,7 @@
     const locked = effortSelectionLocked();
     const preview = (level) => {
       if (effortSelectionLocked()) return;
-      if (!parkedChat && state.busy) {
+      if (state.busy) {
         if (!level || !model.reasoningEfforts.includes(level) || level === effectiveEffort()) return;
         effortBaseline = effortPending = null;
         state.nextEffort = level;
@@ -7018,7 +7029,7 @@
       const planRecheckable = planUnavailable && state.planModeRecheckable;
       const hostReason = Object.hasOwn(state.disabledModes, id) ? state.disabledModes[id] : "";
       const disabled = !!hostReason || !!meta.disabled || (planUnavailable && !planRecheckable) ||
-        (modeSelectionLocked() || (id === "autoReview" && !parkedChat && (!state.activeSessionId || state.busy ||
+        (modeSelectionLocked() || (id === "autoReview" && (!state.activeSessionId || state.busy ||
           visibleUserBubbleCount() > 0)));
       const disabledNote = hostReason || (planUnavailable ? state.planModeUnavailableReason : meta.disabledNote);
       const currentOnly = active && id === "autoReview" && disabled;
@@ -7042,14 +7053,6 @@
       el.onclick = (e) => {
         e.stopPropagation();
         if (disabled || modeSelectionLocked() || modelPending || effortPending !== null || (active && !planRecheckable)) return;
-        if (parkedChat) {
-          state.currentModeId = id;
-          listDraft.picks = pickerValues();
-          storeListDraft();
-          updateModeControls(id);
-          refreshPickerState();
-          return;
-        }
         if (id === "autoReview") {
           if (!state.activeSessionId || state.busy || state.busyLocked || state.startingPhase || visibleUserBubbleCount() > 0) return;
           let draftId;
@@ -7096,7 +7099,8 @@
     addPopover.innerHTML = "";
     const ownsApp = !railGearLive() && !IS_REMOTE;
     if (ownsApp) addSection(l10n("Attach"), addPopover);
-    const item = document.createElement("div");
+    const item = document.createElement("button");
+    item.type = "button";
     item.className = "toolbar-popover-item";
     // Relay upload adapters insert their document row immediately after this
     // marker, never after the first generic action in a mixed menu.
@@ -7192,7 +7196,7 @@
   }
 
   function setActiveProvider(provider, named) {
-    if (!parkedChat && state.activeProvider !== provider && state.subscriptionWindows.length) setSubscriptionWindows();
+    if (state.activeProvider !== provider && state.subscriptionWindows.length) setSubscriptionWindows();
     const changed = state.activeProvider !== provider || state.activeProviderNamed !== named;
     state.activeProvider = provider;
     state.activeProviderNamed = named;
@@ -7225,7 +7229,9 @@
   }
 
   function hasLocalDraft(id) {
-    if (parkedChat && id === composerSessionId) return !!parkedChat.text.trim() || !!explicitVisibleChips(parkedChat.chips).length;
+    if (id === composerSessionId && phonePage() && document.body.classList.contains("rail-open")) {
+      return !!composerWireText().trim() || !!explicitVisibleChips(state.chips).length;
+    }
     const draft = composerDrafts.get(id);
     return id !== composerSessionId && !pendingComposerDrafts.has(id) && !draft?.worktreeDraftKey && !!draft?.text?.trim();
   }
@@ -8600,6 +8606,17 @@
     picker.focus(coarse);
   }
 
+  function moveMenuFocus(event) {
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    const buttons = [...event.currentTarget.querySelectorAll("button:not(:disabled, [hidden])")];
+    const index = buttons.indexOf(document.activeElement);
+    const step = event.key === "ArrowDown" ? 1 : -1;
+    const next = event.key === "Home" ? 0 : event.key === "End" ? -1 : (index + step + buttons.length) % buttons.length;
+    buttons.at(next)?.focus();
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
   /** items: [{ label, icon, danger, disabled, onSelect }] — a `null` entry is a
    *  separator, which is how the destructive tail is kept away from the thumb.
    *
@@ -8714,19 +8731,12 @@
       anchor.setAttribute("aria-expanded", "true");
     }
     if (pickingImport || card) {
+      menu.addEventListener("keydown", moveMenuFocus);
       menu.addEventListener("keydown", (event) => {
-        const buttons = [...menu.querySelectorAll("button:not(:disabled)")];
-        const index = buttons.indexOf(document.activeElement);
-        if (event.key === "Escape") {
-          const target = railMenuAnchorEl;
-          closeRailMenuOnly();
-          target?.focus({ preventScroll: true });
-        } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-          const offset = event.key === "ArrowDown" ? 1 : -1;
-          buttons[(index + offset + buttons.length) % buttons.length]?.focus();
-        } else if (event.key === "Home" || event.key === "End") {
-          buttons.at(event.key === "Home" ? 0 : -1)?.focus();
-        } else return;
+        if (event.key !== "Escape") return;
+        const target = railMenuAnchorEl;
+        closeRailMenuOnly();
+        target?.focus({ preventScroll: true });
         event.preventDefault();
         event.stopPropagation();
       });
@@ -8868,11 +8878,12 @@
     }
   });
   document.addEventListener("keydown", (e) => {
-    if (document.body.dataset.modalAbove || (!touchMenuBackdrop && !touchPage && !projectSheet)) return;
+    const toolbar = dismissToolbarCard && (addPopover.hidden ? gearPopover : addPopover);
+    if (document.body.dataset.modalAbove || (!touchMenuBackdrop && !touchPage && !projectSheet && !toolbar)) return;
     // A rename field in History answers its own Escape.
     if (e.key === "Escape" && e.target.matches?.(".history-rename")) return;
     if (e.key === "Tab") {
-      const layer = touchMenuBackdrop ? railMenuEl : projectSheet || touchPage.page;
+      const layer = touchMenuBackdrop ? railMenuEl : projectSheet || touchPage?.page || toolbar;
       const controls = [...layer.querySelectorAll("button:not(:disabled), input:not(:disabled), [tabindex='0']")];
       const visible = controls.filter(el => el.tabIndex >= 0 && el.getClientRects().length);
       if (visible.length && (e.shiftKey ? document.activeElement === visible[0] : document.activeElement === visible.at(-1))) {
@@ -8886,7 +8897,8 @@
     e.stopImmediatePropagation();
     if (touchMenuBackdrop) closeRailMenuOnly();
     else if (projectSheet) closeProjectSheet();
-    else closeTouchPage();
+    else if (touchPage) closeTouchPage();
+    else closePopovers();
   }, true);
   /* A resize used to close everything, which is right for a MENU -- it hangs
      under a row that has probably moved -- and wrong for a picker the user is
@@ -9565,338 +9577,6 @@
   let savedDraftsTimer = null;
   let remoteDraftStorageKey = null;
   const desktopDraftStorageKey = "grok.desktop.composerDrafts";
-  // The list borrows the mounted composer. Only the conversation owns a host
-  // session, queue, chips and picker. A list draft stays local until New binds.
-
-  let listDraft = { text: "", files: [] };
-  let firstPhonePage = true, listScroll = 0;
-  const pickFields = ["activeProvider", "activeProviderNamed", "currentModelId", "effort", "nextEffort",
-    "currentModeId", "offeredModes", "disabledModes", "autoReviewUnsandboxed"];
-  const pickerValues = () => Object.fromEntries(pickFields.map(key => [key, state[key]]));
-
-  function showListNotice(message) {
-    let notice = $("chat-list-notice");
-    if (!notice) {
-      notice = document.createElement("div");
-      notice.id = "chat-list-notice";
-      notice.setAttribute("role", "status");
-      document.querySelector("#projects-rail .rail-foot").appendChild(notice);
-    }
-    notice.textContent = message;
-  }
-
-  function listRepo() {
-    const cwd = listDraft.cwd || state.sessionName?.repoCwd || state.sessionName?.cwd || state.selectedRepoCwd;
-    return state.repos.find(repo => sameCwd(repo.cwd, cwd)) ||
-      (!listDraft.cwd && state.repos.find(repo => sameCwd(repo.cwd, state.selectedRepoCwd)));
-  }
-
-  function listChips() {
-    return listDraft.files.map(({ id, name, image, preview }, index) => ({
-      id, path: name, relPath: name, ...(image ? { imageIndex: index, previewSrc: preview } : {}),
-    }));
-  }
-
-  function storeListDraft() {
-    if (!listStorageKey || !listLoaded) return;
-    if (parkedChat) {
-      listDraft.text = composerWireText();
-      if (listDraft.text || listDraft.files.length) listDraft.cwd ||= listRepo()?.cwd;
-    }
-    const { text, files, ...choices } = listDraft;
-    const saved = { ...choices, text: privateDraftText(text, listStorageKey), files: files.map(f => f.id) };
-    try {
-      if (text || files.length || listDraft.cwd || listDraft.picks) sessionStorage.setItem(listStorageKey, JSON.stringify(saved));
-      else sessionStorage.removeItem(listStorageKey);
-    } catch (_) { showListNotice(l10n("Could not save this draft on this device.")); }
-  }
-
-  // A document can be larger than the tab's entire text quota. Keep its bytes
-  // out of sessionStorage and off the network. A tab stores only its own keys.
-  let fileStore;
-  async function draftFile(action, id, file) {
-    fileStore ??= new Promise((resolve, reject) => {
-      const open = indexedDB.open("grok.listFiles", 1);
-      open.onupgradeneeded = () => open.result.createObjectStore("files");
-      open.onerror = () => reject(open.error);
-      open.onsuccess = () => resolve(open.result);
-    });
-    const db = await fileStore;
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction("files", action === "get" ? "readonly" : "readwrite");
-      const store = tx.objectStore("files");
-      const request = action === "put" ? store.put(file, id) : store[action](id);
-      tx.oncomplete = () => resolve(request.result);
-      tx.onabort = () => reject(tx.error);
-    });
-  }
-
-  function loadListDraft(token) {
-    if (!window.grokPhoneNavigation || !token) return;
-    const key = "grok.remote.listDraft:" + token + ":" + REMOTE_STORAGE_SUFFIX;
-    if (key === listStorageKey) return;
-    listStorageKey = key;
-    listDraft = { text: "", files: [] };
-    let saved;
-    try { saved = JSON.parse(sessionStorage.getItem(key)); } catch (_) {}
-    if (saved && typeof saved.text === "string" && Array.isArray(saved.files)) {
-      listDraft = { ...saved, files: saved.files.map(id => ({ id, name: l10n("Loading…") })) };
-      for (const id of saved.files) {
-        draftFile("get", id).then(file => {
-          if (!file || file.id !== id) throw Error();
-          const index = listDraft.files.findIndex(f => f.id === id);
-          if (index < 0 || listStorageKey !== key) return;
-          listDraft.files[index] = file;
-          refreshListFiles();
-        }).catch(() => showListNotice(l10n("Could not load an attachment. Remove it and try again.")));
-      }
-    }
-    listLoaded = true;
-    if (parkedChat) {
-      input.readOnly = false;
-      restoreMentionDraft(listDraft.text);
-      refreshListFiles();
-      renderInputHighlight();
-    }
-  }
-
-  function refreshListFiles() {
-    if (!parkedChat) return;
-    state.chips = listChips();
-    renderChips();
-    updateSendButton();
-  }
-
-  function addListFile(message, name, preview) {
-    const id = newRemoteTabToken();
-    const file = { id, name, image: message.type === "pasteImage", message, preview };
-    listDraft.files.push(file);
-    storeListDraft();
-    refreshListFiles();
-    draftFile("put", id, file).catch(() => showListNotice(l10n("Could not save this draft on this device.")));
-  }
-
-  function removeListFile(id) {
-    listDraft.files = listDraft.files.filter(file => file.id !== id);
-    draftFile("delete", id).catch(() => {});
-    storeListDraft();
-    refreshListFiles();
-  }
-
-  function enterListComposer() {
-    if (parkedChat) return;
-    writeSavedComposerDrafts();
-    parkedChat = { text: composerWireText(), chips: state.chips, picks: pickerValues(),
-      open: compactOpen, readOnly: input.readOnly, modeAvailable };
-    if (document.body.classList.contains("session-superseded")) {
-      document.body.classList.remove("session-superseded");
-      setComposerFrozen(false);
-    }
-    state.chips = listChips();
-    if (listDraft.picks) {
-      Object.assign(state, listDraft.picks);
-      updateModeControls(state.currentModeId);
-      syncProviderVoice();
-    }
-    restoreMentionDraft(listDraft.text);
-    input.readOnly = !listLoaded;
-    compactOpen = !!(input.value || state.chips.length);
-    input.placeholder = l10n("Start a new chat");
-    refreshModelControls();
-    renderProjectEntry();
-    renderChips();
-    renderInputHighlight();
-  }
-
-  function leaveListComposer() {
-    if (!parkedChat) return;
-    flushPicker();
-    storeListDraft();
-    const chat = parkedChat;
-    parkedChat = null;
-    Object.assign(state, chat.picks);
-    modeAvailable = chat.modeAvailable;
-    state.chips = chat.chips;
-    restoreMentionDraft(chat.text);
-    input.readOnly = chat.readOnly;
-    compactOpen = chat.open;
-    if (composerClosed()) renderSessionSupersededBanner();
-    syncProviderVoice();
-    refreshModelControls();
-    renderNewProjectSwitcher();
-    renderChips();
-    renderInputHighlight();
-  }
-
-  // A first prompt is optimistic. Keep the loading surface until the host
-  // takes the attachment chips and the compact composer has folded. On a
-  // slow link let the ordinary send/recovery UI take over after a second.
-  let listRevealTimer;
-  function revealListChat() {
-    clearTimeout(listRevealTimer);
-    listRevealTimer = undefined;
-    document.body.classList.remove("phone-binding");
-  }
-
-  function showChatList(open) {
-    if (listRevealTimer) revealListChat();
-    firstPhonePage = false;
-    stopVoiceForManualSend();
-    if (open) {
-      if (listSend) cancelListSend();
-      enterListComposer();
-    } else {
-      listScroll = $("rail-scroll").scrollTop;
-      leaveListComposer();
-    }
-    layoutChatList();
-    if (open) {
-      $("rail-scroll").scrollTop = listScroll;
-      showListNotice(window.grokPhoneNavigation.online() ? "" : l10n("Machine offline"));
-    }
-  }
-
-  if (IS_REMOTE && window.grokPhoneNavigation) window.grokChatList = {
-    show: showChatList, layout: layoutChatList, hasChat: () => !!state.activeSessionId,
-    projects(show) {
-      if (show) listScroll = $("rail-scroll").scrollTop;
-      layoutChatList();
-      $("rail-scroll").scrollTop = show ? 0 : listScroll;
-    },
-    attachment: () => parkedChat && addListFile,
-    cancel: () => cancelListSend(),
-  };
-
-  function cancelListSend(reason) {
-    if (!listSend) return;
-    clearTimeout(listSend.timer);
-    listSend = null;
-    document.body.classList.remove("phone-binding");
-    if (reason && phonePage()) {
-      window.grokPhoneNavigation.list();
-      showListNotice(reason);
-    }
-  }
-
-  function startListSend() {
-    if (listSend || state.pendingPaste || !listLoaded || !composerHasSendIntent(input.value, state.chips)) return;
-    if (!window.grokPhoneNavigation.online() || !hostWait.available()) return showListNotice(l10n("Machine offline"));
-    if (listDraft.files.some(f => !f.message) || state.railTransition || pendingNewOpen || worktreeRequest) return;
-    if (refuseUnsupportedComposerImages()) return;
-    const repo = listRepo();
-    if (listDraft.cwd && !repo?.available && !(!state.repos.length && sameCwd(listDraft.cwd, state.sessionName?.cwd))) return showListNotice(l10n("Choose project"));
-    flushPicker();
-    const picks = composerChoices();
-    const where = projectEntryContext()?.where?.where;
-    const cwd = repo?.cwd || state.selectedRepoCwd;
-    const previous = state.activeSessionId;
-    window.grokPhoneNavigation.chat();
-    const select = !!(state.hostCaps?.newSessionInProject && repo?.available);
-    startRailNewTransition(cwd, "creating", previous, false, select);
-    const draftId = pendingNewOpen.draftId;
-    listSend = { draftId, picks, where, cwd, previous, index: 0,
-      timer: setTimeout(() => cancelListSend(l10n("Could not open this conversation.")), RAIL_NEW_TRANSITION_TIMEOUT_MS) };
-    document.body.classList.add("phone-binding");
-    if (select) selectRailRepo(repo, { newSession: true, draftId, ...(where ? { where } : {}) });
-    else {
-      forgetRememberedSessionByChoice();
-      postNewSession();
-    }
-  }
-
-  // Never infer success from an idle frame alone. New's draft binding (or
-  // the existing legacy identity check), renderer and named chat must agree.
-  function advanceListSend(msg) {
-    const send = listSend;
-    if (!send) return;
-    const failed = l10n("Could not open this conversation.");
-    if (!window.grokPhoneNavigation.online() || ["agentError", "exit", "error"].includes(msg.type) ||
-        (msg.type === "hostNotice" && msg.level === "warning" && (send.settingModel || send.settingMode)) ||
-        (msg.type === "chips" && (msg.attachmentWarning || msg.failedPreviewId))) return cancelListSend(failed);
-    // A provider change can replace the just-created, unused session.
-    // Accept only the announced replacement, still on this connection, with
-    // the chosen provider and a fresh name. A click elsewhere cancels first.
-    if (send.changingProvider && msg.type === "sessionTarget" && msg.provider === send.picks.provider) send.switching = true;
-    if (send.switching && msg.type === "session" && msg.sessionId !== send.id) {
-      if (msg.provider !== send.picks.provider || !msg.sessionId || msg.sessionId === send.previous) return cancelListSend(failed);
-      send.id = msg.sessionId;
-      send.replaced = true;
-      send.switching = false;
-    }
-    const id = send.id;
-    if (!id || send.switching || (send.changingProvider && !send.replaced) || state.busy || state.busyLocked || state.startupStatus || state.replaying || newComposerHold ||
-        composerWaitingForConversation() || renderedSessionId !== id || state.activeSessionId !== id ||
-        composerSessionId !== id || state.sessionName?.sessionId !== id) return;
-    if (state.sessionName.hasHistory || (send.replaced && !state.sessionName.newChat) || id === send.previous || document.body.inert ||
-        (send.cwd && !sameCwd(send.cwd, state.sessionName.repoCwd || state.sessionName.cwd || state.selectedRepoCwd))) {
-      return cancelListSend(failed);
-    }
-    const { provider, model, effort, mode } = send.picks;
-    if (provider && provider !== state.activeProvider || model && model !== state.currentModelId ||
-        effort && effort !== effectiveEffort()) {
-      if (send.settingModel) return;
-      send.settingModel = true;
-      send.changingProvider = provider && provider !== state.activeProvider;
-      if (!model) return cancelListSend(failed);
-      vscode.postMessage({ type: "setModel", sessionId: id, modelId: model, provider, ...(effort ? { effort } : {}) });
-      return;
-    }
-    if (mode && mode !== state.currentModeId) {
-      if (send.settingMode) return;
-      send.settingMode = true;
-      vscode.postMessage({ type: "setMode", sessionId: id, modeId: mode });
-      return;
-    }
-    if (send.where && desktopWorktreeOptions()?.where !== send.where) {
-      // A host without location options can only create in the project folder.
-      if (desktopWorktreeOptions()) return cancelListSend(failed);
-      if (send.where !== "project") return;
-    }
-    const chips = explicitVisibleChips(state.chips);
-    if (send.uploading) {
-      if (msg.type !== "chips" || chips.length <= send.index) return;
-      const chip = chips.at(-1);
-      if (send.uploading.image ? chip.previewId !== send.uploading.id : chip.imageIndex != null) return cancelListSend(failed);
-      send.uploading = null;
-      send.index++;
-    }
-    if (chips.length !== send.index) return cancelListSend(failed);
-    const file = listDraft.files[send.index];
-    if (file) {
-      send.uploading = file;
-      if (file.preview) rememberImagePreview(file.id, file.preview);
-      if (vscode.postMessage({ ...file.message, sessionId: id, ...(file.image ? { previewId: file.id } : {}) }) === false) cancelListSend(failed);
-      return;
-    }
-    const text = listDraft.text;
-    const files = listDraft.files;
-    cancelListSend();
-    // Hand off exactly once to the normal optimistic send, receipts and
-    // reconnect/hand-back path. Do not mix in a saved empty-chat draft.
-    const previousText = composerWireText();
-    chatSecrets?.moveDraft(listStorageKey, id);
-    if (send.where === "worktree") projectWherePick = send.where;
-    restoreMentionDraft(text);
-    renderInputHighlight();
-    sendOrStop(undefined, { sessionId: id });
-    if (sendWait?.sessionId === id || worktreeRequest) {
-      document.body.classList.add("phone-binding");
-      listRevealTimer = setTimeout(revealListChat, 1000);
-    }
-    // The bound composer now owns any local confirmation, worktree wait or
-    // hand-back. Persist that handoff before releasing the list copy.
-    writeSavedComposerDrafts();
-    if (!input.value || worktreeRequest || !previousText) {
-      listDraft = { text: "", files: [] };
-      storeListDraft();
-      for (const file of files) draftFile("delete", file.id).catch(() => {});
-    }
-    if (previousText && !worktreeRequest) {
-      restoreMentionDraft(previousText);
-      renderInputHighlight();
-    }
-  }
-
   function loadSavedComposerDrafts(saved) {
     for (const [id, text] of Object.entries(saved && typeof saved === "object" ? saved : {})) {
       if (id && typeof text === "string" && text) composerDrafts.set(id, { text, chips: [] });
@@ -9911,7 +9591,6 @@
 
   function restoreRemoteComposerDrafts(token) {
     if (!IS_REMOTE || !token) return;
-    loadListDraft(token);
     remoteDraftStorageKey = "grok.remote.composerDrafts:" + token + ":" + REMOTE_STORAGE_SUFFIX;
     try { loadSavedComposerDrafts(JSON.parse(sessionStorage.getItem(remoteDraftStorageKey) || "null")); }
     catch (_) { /* storage unavailable */ }
@@ -9927,7 +9606,6 @@
   // Typing is written after a pause; an emptied composer is written at once, so
   // a prompt just sent cannot come back after a rebuild.
   function saveComposerDrafts() {
-    if (parkedChat) return storeListDraft();
     if (editorChat) return;
     if (!input.value || linkedNewPending()) return writeSavedComposerDrafts();
     clearTimeout(savedDraftsTimer);
@@ -9935,7 +9613,6 @@
   }
 
   function writeSavedComposerDrafts() {
-    if (parkedChat) return storeListDraft();
     clearTimeout(savedDraftsTimer);
     savedDraftsTimer = null;
     const all = new Map();
@@ -10230,7 +9907,6 @@
     chatSecrets?.moveDraft(draftId, sessionId);
     const settlesNew = pendingNewOpen && pendingNewOpen.draftId === draftId;
     if (settlesNew) {
-      if (listSend?.draftId === draftId) listSend.id = sessionId;
       pendingNewOpen.boundSessionId = sessionId;
       pendingNewOpen = null;
       if (!state.railTransition && !newComposerHold && !localOpening) clearRailTransitionTimer();
@@ -10287,9 +9963,8 @@
   }
 
   function startRailTransition(fields) {
-    if (parkedChat) window.grokPhoneNavigation.chat();
-    if (listSend) cancelListSend();
     firstPhonePage = false;
+    if (phonePage() && document.body.classList.contains("rail-open")) window.grokPhoneNavigation.chat();
     if (editorChat) return; // The host binding commits editor navigation.
     setOpeningChat(fields.kind === "resume" ? fields.sessionId : null);
     if (launchSend) {
@@ -10363,6 +10038,11 @@
       switchComposerDraft(draftId, false, false, false, text);
       composerExpectedSessionId = null;
       if (compactComposer) engageCompactComposer();
+      // A phone can raise the keyboard only in the gesture that requested New.
+      if (phonePage() && !fields.fromProjectSheet) {
+        state.railTransition.phoneNew = true;
+        input.focus({ preventScroll: true });
+      }
     } else {
       composerExpectedSessionId = fields.sessionId;
       switchComposerDraft(fields.sessionId);
@@ -10452,19 +10132,21 @@
     clearRailTransitionTimer();
     state.railTransition = null;
     pendingNewOpen = null;
-    if (listSend && t.draftId === listSend.draftId) queueMicrotask(() => {
-      if (listSend?.draftId === t.draftId) cancelListSend(l10n("Could not open this conversation."));
-    });
     if (t.legacyNew) window.__grokRailNewIntent = null;
     if (t.kind === "new" && sameCwd(state.repoSwitchTarget, t.repoCwd)) {
       state.repoSwitchTarget = "";
       state.repoSwitchPending = false;
       renderRepoChip();
     }
-    // A New's pending draft has nowhere to stay, so what was typed comes back
-    // with the composer. A resume's draft belongs to that real conversation and
-    // stays with it, earlier draft included.
-    const keepOpenDraft = t.kind === "new"
+    // On the phone, Back can already have returned to Chats. Preserve
+    // typing for a retry in the existing New draft for this project.
+    // Carrying it back into the previous conversation would mix two drafts.
+    // A waiting send returned by the transport still follows its original chat.
+    const retryKey = t.phoneNew && !t.carryDraft && handedBackFrom !== t.draftId && composerSessionId === t.draftId &&
+      state.activeSessionId && state.activeSessionId === t.previousSessionId &&
+      pendingComposerDrafts.get(t.draftId)?.recoveryKey;
+    if (retryKey && composerWireText()) restoreProjectComposerDraft(retryKey);
+    const keepOpenDraft = !retryKey && t.kind === "new"
       && (composerSessionId === t.draftId || composerSessionId === t.boundSessionId);
     if (t.kind === "new" && !t.expectsDraftReply) pendingComposerDrafts.delete(t.draftId);
     composerExpectedSessionId = null;
@@ -10473,7 +10155,7 @@
       if (composerSessionId === t.previousComposerId && t.previousNewDraftKey) {
         restoreProjectComposerDraft(t.previousNewDraftKey);
       }
-      if (keepOpenDraft) saveComposerDrafts();
+      if (keepOpenDraft || retryKey) saveComposerDrafts();
     }
     if (!rememberedRemoteSession && t.previousRemembered && t.previousRemembered.id === state.activeSessionId) {
       saveRememberedRemoteSession(t.previousRemembered);
@@ -11008,6 +10690,31 @@
   document.documentElement.addEventListener("pointerleave", () => { railPointerXY = null; railDropHoverHold(); });
   document.addEventListener("pointercancel", () => { railPointerXY = null; railDropHoverHold(); }, true);
 
+  let firstPhonePage = true, listScroll = 0;
+
+  function showListNotice(message) {
+    $("chat-list-notice").textContent = message;
+  }
+
+  function showChatList(open) {
+    firstPhonePage = false;
+    if (!open) listScroll = $("rail-scroll").scrollTop;
+    layoutChatList();
+    if (open) {
+      $("rail-scroll").scrollTop = listScroll;
+      showListNotice(window.grokPhoneNavigation.online() ? "" : l10n("Machine offline"));
+    }
+  }
+
+  if (IS_REMOTE && window.grokPhoneNavigation) window.grokChatList = {
+    show: showChatList, layout: layoutChatList, hasChat: () => !!state.activeSessionId,
+    projects(show) {
+      if (show) listScroll = $("rail-scroll").scrollTop;
+      layoutChatList();
+      $("rail-scroll").scrollTop = show ? 0 : listScroll;
+    },
+  };
+
   // A phone has two pages. Neither changes the docked rail's remembered tab.
   const phonePage = () => !!window.grokPhoneNavigation && touchRailLayout();
   const chatList = () => phonePage() && !document.body.classList.contains("phone-projects");
@@ -11114,7 +10821,6 @@
     };
     if (chatList()) item(l10n("Projects"), ICON.folder, window.grokPhoneNavigation.projects);
     item(l10n("Machines"), ICON.smartphone, () => document.querySelector(".rail-brand").click());
-    item(l10n("New session"), ICON.squarePen, () => document.querySelector(".rail-new-session")?.click());
     const theme = document.querySelector(".rail-foot .theme-toggle");
     if (theme) item(l10n("Theme"), ICON.palette, () => theme.click());
     const account = $("user-button")?.querySelector("button");
@@ -11568,27 +11274,39 @@
   function paintRailNewSession(root, inPanel, hasRecent) {
     if (!IS_REMOTE && !IS_DESKTOP_CLIENT) return;
     const anchor = inPanel ? root.firstElementChild : hasRecent ? root.previousElementSibling : root;
-    let button = anchor?.previousElementSibling;
-    if (!button?.classList.contains("rail-new-session")) {
+    const home = chatList();
+    let button = document.querySelector(".rail-new-session");
+    if (!button) {
       button = document.createElement("button");
       button.type = "button";
-      button.className = "rail-add-project-wide rail-new-session";
       button.dataset.railMenuKey = "new-session";
-      button.innerHTML = `<span class="rail-new-session-icon" aria-hidden="true">${ICON.squarePen}</span>`;
-      button.appendChild(document.createTextNode(l10n("New session")));
-      if (anchor) anchor.before(button);
-      else root.prepend(button);
-      button.onclick = (event) => {
+      button.onclick = event => {
         if (touchRailLayout()) event.stopPropagation();
-        const project = openConversationProject();
+        const project = newSessionProject();
         if (project) startRailSessionInProject(project, true);
         else openNewSessionPicker(button);
       };
     }
-    const shortcut = state.repos.length === 1 && state.repos[0].available;
-    const currentProject = openConversationProject();
-    const hasMenu = !shortcut && !currentProject && (state.repos.some((repo) => repo.available) || canAddProjectFolder());
-    button.disabled = !shortcut && !currentProject && !hasMenu;
+    const project = newSessionProject();
+    if (home) {
+      button.className = "rail-new-session chat-start";
+      if (button.parentElement !== composerCard.parentElement) composerCard.after(button);
+      const mark = project ? '<span class="rail-twisty" aria-hidden="true">' + repoMarkHTML(project) + '</span>' : "";
+      const label = project ? escapeHtml(project.label || cwdLeaf(project.cwd)) : "";
+      button.innerHTML = (project ? '<span>' + mark + label + '</span>' : "") +
+        '<span>' + escapeHtml(l10n("Start a new chat")) + '</span>';
+      if (project && repoColorOf(project)) button.querySelector(".rail-twisty").dataset.repoColor = repoColorOf(project);
+    } else {
+      button.className = "rail-add-project-wide rail-new-session";
+      if (!button.querySelector(".rail-new-session-icon")) {
+        button.innerHTML = `<span class="rail-new-session-icon" aria-hidden="true">${ICON.squarePen}</span>`;
+        button.appendChild(document.createTextNode(l10n("New session")));
+      }
+      if (anchor && anchor.previousElementSibling !== button) anchor.before(button);
+      else if (!anchor && root.firstElementChild !== button) root.prepend(button);
+    }
+    const hasMenu = !project && (state.repos.some(repo => repo.available) || canAddProjectFolder());
+    button.disabled = !project && !hasMenu;
     if (hasMenu) {
       button.setAttribute("aria-haspopup", "dialog");
       button.setAttribute("aria-expanded", String(railMenuEl?.dataset.anchorId === "new-session" || touchPage?.anchor?.dataset.railMenuKey === "new-session"));
@@ -11597,6 +11315,10 @@
       button.removeAttribute("aria-haspopup");
       button.removeAttribute("aria-expanded");
     }
+  }
+
+  function newSessionProject() {
+    return openConversationProject() || (state.repos.length === 1 && state.repos[0].available ? state.repos[0] : null);
   }
 
   function openConversationProject() {
@@ -11688,13 +11410,12 @@
   }
 
   function projectEntryContext() {
-    if (parkedChat) {
-      const repo = listRepo();
-      if (!repo) return null;
-      const canSwitch = !!state.hostCaps?.newSessionInProject && state.repos.some(r => r.available && r !== repo);
-      const where = state.hostCaps?.newSessionInProject && isCodingPurpose() && state.managedWorktreeSettings?.enabled
-        ? { where: listDraft.where || desktopWorktreeOptions()?.where || "project" } : null;
-      return { repo, canSwitch, where };
+    // The opening gesture already chose the project. Its location and
+    // actions need the new host identity before they can be used.
+    if (pendingNewOpen?.phoneNew && phonePage()) {
+      const repo = state.repos.find(r => sameCwd(r.cwd, pendingNewOpen.repoCwd));
+      return repo ? { repo, canSwitch: state.hostCaps?.newSessionInProject && state.repos.some(
+        other => other.available && !sameCwd(other.cwd, repo.cwd)), where: null } : null;
     }
     const named = state.sessionName;
     const newChat = named?.sessionId === state.activeSessionId && named?.newChat === true && !named.hasHistory;
@@ -11730,7 +11451,7 @@
     const location = where ? (where.where === "worktree" ? l10n("New worktree") : l10n("Project folder")) : "";
     const actionable = canSwitch || !!where;
     button.hidden = false;
-    const locked = !parkedChat && (newChatControlsLocked() || !!pendingNewOpen || !!newComposerHold);
+    const locked = newChatControlsLocked() || !!pendingNewOpen || !!newComposerHold;
     button.disabled = locked || !actionable;
     button.title = locked ? l10n("Available once the conversation has finished opening") : label;
     button.classList.toggle("project-entry-static", !actionable);
@@ -11877,12 +11598,6 @@
     function pickProject(other) {
       if (!liveContext()?.canSwitch) return;
       closeProjectSheet();
-      if (parkedChat) {
-        listDraft.cwd = other.cwd;
-        storeListDraft();
-        renderProjectEntry();
-        return;
-      }
       if (!sameCwd(other.cwd, sheet.dataset.cwd)) startRailSessionInProject(other, false, true, true);
     }
 
@@ -11959,11 +11674,7 @@
           const row = projectChoiceRow(label, icon, where.where === id, () => {
             if (!liveContext()?.where) return;
             row.focus({ preventScroll: true });
-            if (parkedChat) {
-              listDraft.where = id;
-              storeListDraft();
-              renderProjectEntry();
-            } else chooseWorktreeWhere(id, desktopWorktreeOptions(), true);
+            chooseWorktreeWhere(id, desktopWorktreeOptions(), true);
           }, undefined, worktreeWhereDescription(id));
           row.dataset.sheetRow = id;
           whereRows.push(row);
@@ -12000,10 +11711,6 @@
 
   function openNewSessionPicker(anchor) {
     const repos = railRepos();
-    if (repos.length === 1 && repos[0].available) {
-      startRailSessionInProject(repos[0], true);
-      return;
-    }
     const preferred = [railConfirmedTarget()?.repoCwd || state.activeRepoCwd, state.selectedRepoCwd]
       .map((cwd) => repos.find((repo) => repo.available && sameCwd(repo.cwd, cwd)))
       .find(Boolean);
@@ -12671,7 +12378,7 @@
     if (!menuSlot) return;
 
     menuSlot.innerHTML = "";
-    if (linkedNewPending()) return;
+    if (linkedNewPending() && !phonePage()) return;
     // Fall back to what we already know rather than degrading the menu.
     // activeSessionRecord() searches the loaded lists, and a conversation can be
     // the live one before it appears in any of them — right after a fork, most
@@ -12724,6 +12431,7 @@
       },
       "session-head",
     );
+    menuButton.disabled = linkedNewPending();
     menuButton.classList.toggle("session-head-empty-actions", !record);
     menuSlot.appendChild(menuButton);
     if (touchMenuBackdrop && railMenuEl?.dataset.anchorId === "session-head") reanchorOpenRailMenu("session-head");
@@ -14167,7 +13875,7 @@
     // card's HTML. In that gap the node is still empty, so a tip rendered over
     // an empty state that was about to have a call to action in it, and burned
     // its own once-a-day turn doing so.
-    if (state.onboardingMode) return drop();
+    if (state.onboardingMode || (phonePage() && (pendingNewOpen || input.value))) return drop();
     const onb = $("welcome-onboarding");
     if (onb && onb.childNodes.length) return drop();
 
@@ -14687,7 +14395,7 @@
           aria-labelledby="${id}-name" aria-describedby="${id}-meta">
           <span>
             <span class="question-option-label"><span id="${id}-name">${escapeHtml(project.name)}</span>
-              <code class="project-import-path muted">${escapeHtml(project.path)}</code></span>
+              <code class="project-import-path">${escapeHtml(project.path)}</code></span>
             <span class="question-option-desc" id="${id}-meta">${escapeHtml(projectImportMeta(project, first || recent))}</span>
           </span>
       </label>`;
@@ -15087,7 +14795,7 @@
     // focus across panels. The same argument keeps a resync from focusing —
     // that path never reaches here because the chrome reset is held.
     // On a phone this opens the keyboard, and someone opening a chat came to read.
-    if (parkedChat || listSend || (phonePage() && document.body.classList.contains("rail-open")) || (openingChat && remoteUsesTouchComposer())) return;
+    if ((phonePage() && document.body.classList.contains("rail-open")) || (openingChat && remoteUsesTouchComposer())) return;
     if (!projectSheet && !(state.railTransition || pendingNewOpen)?.fromProjectSheet &&
         (typeof document.hasFocus !== "function" || document.hasFocus())) input.focus({ preventScroll: true });
   }
@@ -20249,7 +19957,7 @@ ${fullText}`
   /** Nothing can be written here: another tab holds this conversation, or it
    *  continued in another one. */
   function composerClosed() {
-    return !parkedChat && (!!state.sessionSuperseded || !!state.sessionContinuedIn);
+    return !!state.sessionSuperseded || !!state.sessionContinuedIn;
   }
 
   /** The host names, on every sessionName, the conversation this one continued
@@ -23318,7 +23026,7 @@ ${fullText}`
   // remembers the one its host last named. With neither, "Ask the agent…":
   // a guess of Grok is wrong for everyone using another agent.
   function composerAgent() {
-    const starting = !parkedChat && state.startupStatus && state.startupStatus.provider;
+    const starting = state.startupStatus && state.startupStatus.provider;
     if (typeof starting === "string" && starting) return shownProvider(starting);
     if (state.activeProviderNamed) return state.activeProvider;
     let hint = "";
@@ -23331,8 +23039,7 @@ ${fullText}`
   }
 
   function syncProviderVoice() {
-    if (parkedChat) input.placeholder = l10n("Start a new chat");
-    else if (!newComposerHold) input.placeholder = COMPOSER_PLACEHOLDER[composerAgent()] || COMPOSER_PLACEHOLDER_UNNAMED;
+    if (!newComposerHold) input.placeholder = COMPOSER_PLACEHOLDER[composerAgent()] || COMPOSER_PLACEHOLDER_UNNAMED;
     for (const el of [state.grokkingEl, state.turn.working]) {
       if (!el) continue;
       const label = el.querySelector(".grokking-label");
@@ -25902,7 +25609,6 @@ ${fullText}`
         rm.onclick = (e) => {
           e.stopPropagation();
           cancelOpeningSend();
-          if (parkedChat) return removeListFile(chip.id);
           if (chip.previewId) imagePreviews.delete(chip.previewId);
           if (composerRestoredChips.some((c) => c.id === chip.id)) {
             setComposerRestoredChips(composerRestoredChips.filter((c) => c.id !== chip.id));
@@ -26136,8 +25842,7 @@ ${fullText}`
     if (chat) chatMentionDraft.pick(r.text, start, caret, r.caret - 1, row.handle);
     if (input.setSelectionRange) input.setSelectionRange(r.caret, r.caret);
     hideMention();
-    if (!chat && parkedChat) addListFile({ type: "addMentionFile", relPath: row }, row);
-    else if (!chat) vscode.postMessage({ type: "addMentionFile", relPath: row });
+    if (!chat) vscode.postMessage({ type: "addMentionFile", relPath: row });
     input.focus();
     renderInputHighlight();
   }
@@ -26323,16 +26028,6 @@ ${fullText}`
     }
     syncCompactComposer();
     // Keep an uninterrupted Stop button's existing icon across the swap.
-    if (parkedChat) {
-      draftStop.hidden = true;
-      sendBtn.classList.remove("stop", "initializing");
-      sendBtn.classList.toggle("quiet", !composerHasSendIntent(input.value, state.chips));
-      sendBtn.disabled = !listLoaded || !!state.pendingPaste || listDraft.files.some(f => !f.message);
-      sendBtn.innerHTML = ICON.arrowUp;
-      sendBtn.title = l10n("Send");
-      syncModeWarning();
-      return;
-    }
     const keepStopIcon = atomicSendButtonDirty && sendBtn.classList.contains("stop");
     atomicSendButtonDirty = false;
     if (state.contextControlsBusy !== state.busy) {
@@ -26832,7 +26527,6 @@ ${fullText}`
   }
 
   function sendOrStop(event, launch) {
-    if (parkedChat) return startListSend();
     if (editorChat && !launchSend && (editorChatBinding === undefined || editorChatRestoreBlocked)) return;
     if (remoteQueueStarting()) return;
     if (continuationCarry || worktreeRequest || (worktreeRecovery && worktreeRecovery === state.activeSessionId)) return;
@@ -29193,36 +28887,7 @@ ${fullText}`
     "providerState", "githubState", "mcpServers", "mcpConnectors", "remoteStatus", "telemetryEnabled", "thumbsFeedback", "grokUpdateStatus", "initialized",
   ]);
 
-  // A reconnect, late hand-back or chip receipt still belongs to the chat.
-  // Run draft-changing frames against it, preserving the list selection.
-  const composerFrames = new Set(["initialState", "clearMessages", "sessionName", "session", "sessionTarget",
-    "setBusy", "chips", "restoreComposer", "composerDraftSession", "modeChanged", "modelChanged", "effortChanged",
-    "desktopWorktreeState", "hostLink", "agentError", "error", "exit", "userMessage", "historyReplay",
-    "sessionSuperseded", "sessionContinuedIn", "providerState", "otherAgentModels", "queuedSends"]);
   function handleHostMessage(msg, focusDraft = true) {
-    const swap = parkedChat && composerFrames.has(msg?.type);
-    const selection = swap && [input.selectionStart, input.selectionEnd, compactOpen];
-    if (swap) leaveListComposer();
-    try { applyHostMessage(msg, focusDraft && !swap); }
-    finally {
-      if (swap && document.body.classList.contains("rail-open") && !parkedChat) {
-        enterListComposer();
-        input.setSelectionRange(selection[0], selection[1]);
-        if (selection[2]) engageCompactComposer();
-      }
-    }
-    if (!phonePage() || !msg) return;
-    if (listRevealTimer && !sendWait && !worktreeRequest && !compactCloseRequested) revealListChat();
-    if (listSend) advanceListSend(msg);
-    if (firstPhonePage && msg.type === "sessionName" && msg.sessionId) {
-      firstPhonePage = false;
-      if (msg.newChat && !msg.hasHistory && !chatSetupOffer && !window.grokPhoneNavigation.targeted() &&
-          !input.value && !state.chips.length) window.grokPhoneNavigation.list();
-    }
-    if (parkedChat && msg.type === "hostLink") showListNotice(window.grokPhoneNavigation.online() ? "" : l10n("Machine offline"));
-  }
-
-  function applyHostMessage(msg, focusDraft) {
     if (!msg || typeof msg !== "object") return;
     observeInputNeededSound(msg);
     observePreferences(msg);
@@ -30647,8 +30312,7 @@ ${fullText}`
         state.voiceDraft = "";
         state.voiceInsertionActive = true;
         state.voiceLive = false;
-        input.value = t && (!state.busy || parkedChat) ? composed : "";
-        if (parkedChat) { renderInputHighlight(); if (t) startListSend(); break; }
+        input.value = t && !state.busy ? composed : "";
         renderInputHighlight();
         if (t) {
           // Speech is the composer's other door, and no click precedes it:
@@ -32468,6 +32132,16 @@ ${fullText}`
       if (["agentError", "exit", "onboarding"].includes(msg.type)) { localOpening = null; updateSendButton(); }
       else if (["session", "sessionName", "setBusy", "composerDraftSession", "historyReplay"].includes(msg.type)) finishOpeningSend(msg);
     }
+    if (phonePage()) {
+      if (firstPhonePage && msg.type === "sessionName" && msg.sessionId) {
+        firstPhonePage = false;
+        if (msg.newChat && !msg.hasHistory && !chatSetupOffer && !window.grokPhoneNavigation.targeted() &&
+            !input.value && !state.chips.length) window.grokPhoneNavigation.list();
+      }
+      if (msg.type === "hostLink" && document.body.classList.contains("rail-open")) {
+        showListNotice(window.grokPhoneNavigation.online() ? "" : l10n("Machine offline"));
+      }
+    }
     if (SETTINGS_LIVE_MSGS.has(msg.type)) refreshSettingsOverlay();
     // restoreComposer: a refused first send clears busy without a setBusy, and project and Where unlock with it.
     if (["initialState", "sessionName", "setBusy", "sessions", "repos", "userMessage", "clearMessages", "hostLink", "error", "composerDraftSession", "restoreComposer"].includes(msg.type)) {
@@ -33380,12 +33054,11 @@ ${fullText}`
   repoPopover.addEventListener("click", (e) => e.stopPropagation());
   addPopover.addEventListener("click", (e) => e.stopPropagation());
   document.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape" || (addPopover.hidden && !dismissToolbarCard) || document.body.dataset.modalAbove) return;
-    const anchor = addPopover.hidden ? appSettingsButton() : addBtn;
+    if (e.key !== "Escape" || addPopover.hidden || document.body.dataset.modalAbove) return;
     e.preventDefault();
-    if (anchor === addBtn) e.stopPropagation();
+    e.stopPropagation();
     closePopovers();
-    anchor.focus();
+    addBtn.focus();
   }, true);
   historyPopover.addEventListener("click", (e) => e.stopPropagation());
   document.addEventListener("click", (e) => {
@@ -33800,6 +33473,9 @@ ${fullText}`
   // list and the startup status can arrive in either order. A restore keeps its
   // own layout.
   function sizeComposerForStartup() {
+    // The first identity may take a phone straight to Chats. Until it
+    // arrives, expanding for a startup status alone would move the input.
+    if (firstPhonePage && phonePage() && !window.grokPhoneNavigation.targeted()) return;
     if (compactComposer && state.startupStatus && !state.sessionName && !state.namedResumeId &&
         state.welcomeVisible && !identityRestoring() && !state.railTransition) engageCompactComposer();
   }
@@ -33881,7 +33557,7 @@ ${fullText}`
     };
     const composer = composerCard.closest(".composer");
     document.addEventListener("pointerdown", (e) => {
-      if (!compactComposer) return;
+      if (!compactComposer || e.target.closest?.(".chat-start")) return;
       if (composer.contains(e.target) || wherePopover.contains(e.target)) {
         if (compactGesture) {
           compactGesture.pointers.add(e.pointerId);
@@ -33945,7 +33621,6 @@ ${fullText}`
   window.addEventListener("blur", disengageComposerField);
 
   function composerAttachmentTarget() {
-    if (parkedChat) return false;
     if (state.railTransition || pendingNewOpen || composerExpectedSessionId || composerSessionId !== state.activeSessionId ||
         pendingComposerDrafts.has(composerSessionId) ||
         (editorChat && editorChatBinding === undefined)) return false;
@@ -33959,7 +33634,7 @@ ${fullText}`
       post: message => vscode.postMessage(message),
       uid: newRemoteTabToken, confirm: uiConfirm,
       id: () => state.activeSessionId,
-      draftId: () => parkedChat ? listStorageKey : composerSessionId,
+      draftId: () => composerSessionId,
       draftReady: () => !editorChat || editorChatBinding !== undefined,
       cardSession: composerAttachmentTarget,
       encrypted: () => !IS_REMOTE || remoteE2eEncrypted,
@@ -34008,7 +33683,7 @@ ${fullText}`
       return;
     }
     const longPaste = bytes > 32 * 1024;
-    const owner = parkedChat ? listStorageKey : composerAttachmentTarget();
+    const owner = composerAttachmentTarget();
     const secretPaste = (!longPaste || owner !== false) && canDetectChatSecrets() && chatSecrets.paste(pastedText, longPaste);
     if (secretPaste) {
       e.preventDefault();
@@ -34036,9 +33711,7 @@ ${fullText}`
       addError(l10n("Wait for the conversation to finish opening. Try pasting it again."));
       return;
     }
-    if (pasteId && parkedChat) {
-      addListFile({ type: "pasteText", text: pastedText, pasteId }, l10n("Pasted text"));
-    } else if (pasteId) {
+    if (pasteId) {
       state.pendingPaste += 1;
       pendingTextPastes.set(pasteId, setTimeout(() => {
         settleTextPaste(pasteId);
@@ -34064,7 +33737,7 @@ ${fullText}`
     }
     const binding = editorChatBinding;
     const connection = window.afkpilotHostLink?.connection;
-    const current = () => owner === listStorageKey || owner === composerAttachmentTarget() && binding === editorChatBinding && connection === window.afkpilotHostLink?.connection;
+    const current = () => owner === composerAttachmentTarget() && binding === editorChatBinding && connection === window.afkpilotHostLink?.connection;
     const read = async blob => {
       const name = blob.name || l10n("Clipboard image");
       const finish = beginImageRead();
@@ -34079,7 +33752,6 @@ ${fullText}`
         if (!current()) return;
         const m = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
         if (!m) throw Error();
-        if (owner === listStorageKey) return addListFile({ type: "pasteImage", mimeType: m[1], data: m[2] }, name, dataUrl);
         const previewId = newRemoteTabToken();
         rememberImagePreview(previewId, dataUrl);
         waitForImageChip(previewId, name);
@@ -34255,10 +33927,9 @@ ${fullText}`
       }
       if (e.key === "Escape") { hideMention(); return; }
     }
-    if (!parkedChat && recallComposerPrompt(e)) return;
+    if (recallComposerPrompt(e)) return;
     if (sendKey) {
       e.preventDefault();
-      if (parkedChat) return startListSend();
       if (localOpening) {
         if (composerHasSendIntent(input.value, state.chips)) sendOrStop(e);
         return;
@@ -34453,7 +34124,7 @@ ${fullText}`
     const sel = window.getSelection && window.getSelection();
     if (sel && !sel.isCollapsed) return;
     const el = document.activeElement;
-    if (!parkedChat && (!el || el === document.body)) input.focus({ preventScroll: true });
+    if (!el || el === document.body) input.focus({ preventScroll: true });
   });
   if (IS_DESKTOP_CLIENT || IS_REMOTE || document.hasFocus()) input.focus({ preventScroll: true });
   if (IS_DESKTOP_CLIENT) resetDocumentScroll();
