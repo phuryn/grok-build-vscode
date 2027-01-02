@@ -77,16 +77,16 @@ try {
     const row = page.locator('.rail-session[data-session-id="chat"]');
     await row.scrollIntoViewIfNeeded();
     await row.hover();
-    await row.locator('[title="Session actions"]').click();
+    await row.locator('[title="Chat actions"]').click();
     const menu = page.locator('.rail-menu');
     const geometry = await menu.evaluate(el => ({ top: el.getBoundingClientRect().top, bottom: el.getBoundingClientRect().bottom,
       scroll: el.scrollHeight, client: el.clientHeight, overflow: getComputedStyle(el).overflowY }));
     assert.ok(geometry.top >= 0 && geometry.bottom <= 100, JSON.stringify(geometry));
     assert.equal(geometry.overflow, "auto");
     assert.ok(geometry.scroll > geometry.client, JSON.stringify(geometry));
-    await menu.getByRole("menuitem", { name: "Pin conversation", exact: true }).scrollIntoViewIfNeeded();
+    await menu.getByRole("menuitem", { name: "Pin chat", exact: true }).scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(out, "projects-menu-scrolled.png") });
-    await menu.getByRole("menuitem", { name: "Pin conversation", exact: true }).click({ timeout: 1000 });
+    await menu.getByRole("menuitem", { name: "Pin chat", exact: true }).click({ timeout: 1000 });
     assert.ok(await page.evaluate(() => window.__posted.some(m => m.type === "toggleSessionPin" && m.id === "chat" && m.pinned)));
   });
 } finally { await browser.close(); }

@@ -267,7 +267,7 @@ try {
       ] });
       await recentTab.click();
       const scroll = rail.locator("#rail-scroll");
-      assert.deepEqual(await scroll.locator(".rail-head-title").allTextContents(), ["Pinned", "Recent sessions"]);
+      assert.deepEqual(await scroll.locator(".rail-head-title").allTextContents(), ["Pinned", "Recent chats"]);
       assert.deepEqual(await scroll.locator(".rail-recent [data-session-id]").evaluateAll(rows => rows.map(row => row.dataset.sessionId)),
         ["fixture-empty", "today", "yesterday", ...Array.from({ length: 20 }, (_, i) => `older-${i}`)]);
       assert.equal(await scroll.locator(".rail-pinned").evaluate((el) => getComputedStyle(el).borderBottomWidth), "0px");

@@ -196,7 +196,7 @@ describe("AFK Pilot shared webview controls", () => {
     click(window, doc.getElementById("donut") as HTMLElement);
 
     const text = doc.getElementById("context-popover")!.textContent!;
-    expect(text).not.toContain("Session total");
+    expect(text).not.toContain("Chat total");
     expect(text).not.toContain("Last turn");
     expect(text).not.toContain("Cost");
   });

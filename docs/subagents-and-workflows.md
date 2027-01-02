@@ -26,7 +26,7 @@ differences: the host maps every provider onto one of two card shapes, a
 **Subagent card** and a **Workflow card**, and both share one header. The same
 messages reach VS Code, the desktop app and a phone or browser connected
 remotely, so all of them use the same presentation. A running workflow,
-helper or subagent leaves one launch line in the conversation. The work panel
+helper or subagent leaves one launch line in the chat. The work panel
 shows the live row and offers Stop where the host supplies it. Agent rows let
 you jump to the launch and open the available task or child activity in the
 panel. The result card takes the launch line's place when the run ends.
@@ -41,7 +41,7 @@ and its row takes you to the launch or the earliest available step.
 A running AFK Pilot helper's row names its model and effort, and opens to its
 full task. Its finished card shows the result first and the task last.
 
-In Coding mode, AFK Pilot also lets a conversation start a different connected
+In Coding mode, AFK Pilot also lets a chat start a different connected
 agent as a helper. A finished helper card includes its agent, task and report.
 Markdown export keeps one entry at the card’s position, with the latest
 report or reason and any declined requests. It includes the agent, model
@@ -98,7 +98,7 @@ Muse Code delegates in two ways, and which one runs is Muse's choice. In a
 trusted workspace 1.4.25 spawns subagents natively, with `subagent_spawn` and
 `subagent_wait`. The **Trust workspaces** setting decides the trust in every mode
 (`grok.museTrustWorkspaces`, on by default). The adapter reads it when it starts or
-reopens a conversation and passes `--trust-workspace`. Otherwise, and sometimes
+reopens a chat and passes `--trust-workspace`. Otherwise, and sometimes
 in a trusted workspace too, its model runs a one-agent workflow, which gets a
 Workflow card; the workflow's agents also arrive as subagent items, each with
 its own card. A workflow agent's card has no Stop: stopping one agent ended its
@@ -117,7 +117,7 @@ fills in what the subagent did before then from `view/page`, and unsubscribes
 when it finishes. The subagent's messages and tool calls reach the card tagged
 with the card's tool call ID, the route Claude uses; they never enter the
 transcript or the context meter. On reopen the adapter reads each subagent's
-history with `view/page` before the conversation finishes loading. A subagent's
+history with `view/page` before the chat finishes loading. A subagent's
 approvals arrive on the parent session: in Allow all the adapter answers the
 ones that mode covers, and the rest show as ordinary permission cards.
 A Muse CLI without `view/subscribe` gives cards without activity.
@@ -203,9 +203,9 @@ Notes:
   When a later phase starts the earlier ones turn done, every agent seen in the
   current phase stays active, and a stopped run marks the running step
   cancelled.
-- **Claude reopen.** While the host still holds the conversation (switching
+- **Claude reopen.** While the host still holds the chat (switching
   back to it, or a phone reconnecting), the observed progress is kept. When
-  the conversation is loaded again from Claude's own history, only the launch
+  the chat is loaded again from Claude's own history, only the launch
   acknowledgement and the task notification come back; if that notification
   is outside the loaded part of the history, the card cannot show that the run
   finished. The `Workflow` permission row stays in the transcript either way,
@@ -268,10 +268,10 @@ retires the work from this live snapshot. Older renderers understand the workflo
 rollup; the subagent snapshot is an additive field interpreted when supplied by
 the host.
 
-Child output is routed by session ID. While a conversation is being reopened,
+Child output is routed by session ID. While a chat is being reopened,
 only IDs announced by an explicit spawn count as children; without that rule,
 Codex's own parent replay was read as child output and a reopened Codex
-conversation stopped showing its history.
+chat stopped showing its history.
 
 ## The card, and why it looks like this
 
@@ -297,7 +297,7 @@ conversation stopped showing its history.
   reported, even zero. Counts use the same compact form as the context
   popover's ledger (1.48K, 288K).
 - **The result reads like a reply.** It uses the message renderer and
-  sanitizer and the conversation's copy button. The CLI sends the result, the
+  sanitizer and the chat's copy button. The CLI sends the result, the
   last event and the pause message as separate fields, and the card keeps
   them apart: an event line is never shown as output. An older host that
   merged those fields gets no output block rather than a guess.
@@ -306,7 +306,7 @@ conversation stopped showing its history.
   throughout and sent one revision twice), so a pulse on a local timer would
   show motion that did not happen. The clock uses the provider's time when
   there is one, and the app's own measurement only while it watches the run
-  live; a reopened conversation shows the provider's time or none, never an
+  live; a reopened chat shows the provider's time or none, never an
   invented one. A running workflow with no new frame for two minutes says "no
   update for 2 min" when it does not need attention. A settled “in background” subagent has neither a clock
   nor a staleness warning; it makes no claim that work is still running.
@@ -336,7 +336,7 @@ conversation stopped showing its history.
   its controls. The pin sits inside the composer, so the scroll-to-bottom and
   previous-prompt buttons move up with it instead of covering it. A run that a
   view learned about from a replay, which is how a phone joins a
-  conversation, is listed too.
+  chat, is listed too.
 
 ### The live workflow card
 
@@ -347,7 +347,7 @@ conversation stopped showing its history.
   and priority in the summary. Opening shows a row for each in start order.
   The workflow row shows Pause or Resume beside Stop when supported.
   Opening the row reveals its steps and agents. A
-  command's name takes the person to the step in the conversation. Stop for
+  command's name takes the person to the step in the chat. Stop for
   background commands and eligible subagents lives in the strip when the host supplies a token. Codex and Claude Code use native AIR shell tasks, Muse uses its native shell tasks, and Grok can stop commands whose host terminals are confidently attributed.
 - **One transcript trace.** While a workflow runs, the transcript shows the
   workflow icon and “Workflow *name* started · live below”. The line does

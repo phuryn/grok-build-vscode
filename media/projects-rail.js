@@ -8,6 +8,7 @@
 
   const l10n = window.GrokWebviewHelpers?.l10n || ((key, ...args) =>
     key.replace(/\{(\d+)\}/g, (match, index) => index in args ? String(args[index]) : match));
+  const chatDisplayName = window.GrokWebviewHelpers?.chatDisplayName || (name => name);
   const vscode = acquireVsCodeApi();
 
   const ICON = {
@@ -335,8 +336,8 @@
 
   function sessionRowName(s) {
     const painted = s && pendingRename.valueFor(s.id);
-    if (painted !== undefined) return painted || "Untitled";
-    return (s && s.displayName) || "Untitled";
+    if (painted !== undefined) return chatDisplayName(painted || "Untitled");
+    return chatDisplayName(s && s.displayName) || "Untitled";
   }
 
   function paintPendingRepoColor(cwd, color) {
@@ -993,7 +994,7 @@
     const groups = recentView ? helpers.recentRailGroups(state.recentSessions, pins,
       (s) => matchesFilter(sessionRowName(s)) || matchesFilter(repoLabelFor(helpers.railProjectCwd(s)))) : null;
     const pinned = groups?.pinned ?? pins.filter(
-      (s) => matchesFilter(s.displayName) || matchesFilter(repoLabelFor(s.cwd)));
+      (s) => matchesFilter(sessionRowName(s)) || matchesFilter(repoLabelFor(s.cwd)));
     if (pinned.length) {
       root.appendChild(staticGroupHead(l10n("Pinned")));
       const list = document.createElement("div");
@@ -1007,7 +1008,7 @@
     }
 
     if (groups) {
-      if (pinned.length && groups.recent.length) root.appendChild(staticGroupHead(l10n("Recent sessions")));
+      if (pinned.length && groups.recent.length) root.appendChild(staticGroupHead(l10n("Recent chats")));
       const list = document.createElement("div");
       list.className = "rail-list rail-recent";
       for (const s of groups.recent) {
@@ -1498,7 +1499,7 @@
   function repoHasMatch(repo) {
     if (matchesFilter(repo.label) || matchesFilter(leaf(repo.cwd))) return true;
     const { entries } = sessionsForRepo(repo);
-    return entries.some((s) => matchesFilter(s.displayName));
+    return entries.some((s) => matchesFilter(sessionRowName(s)));
   }
 
   function renderRepo(repo, opts) {
@@ -1597,7 +1598,7 @@
       add.type = "button";
       add.className = "rail-action-btn";
       add.innerHTML = ICON.squarePen;
-      add.title = l10n("New session");
+      add.title = l10n("New chat");
       add.onclick = (e) => {
         e.stopPropagation();
         if (state.conversationEditorAvailable && (e.ctrlKey || e.metaKey)) {
@@ -1631,7 +1632,7 @@
     const getMenuItems = () => {
       const items = [];
       if (state.conversationEditorAvailable && repo.available !== false) {
-        items.push({ label: l10n("New session to the side"), onSelect: newBeside }, null);
+        items.push({ label: l10n("New chat to the side"), onSelect: newBeside }, null);
       }
       // "Hide project" — the same name and the same message the desktop rail
       // uses for the same act, and it posts `removeProjectFolder` there too.
@@ -1654,7 +1655,7 @@
               // editing a file in it loses the route back to its unsaved text.
               // The desk cannot see whether that is happening, so say it first.
               body:
-                l10n("Nothing is deleted — the folder stays on disk and Add project brings it back. Any conversation still working in it ends. If a linked device has this project open, unsaved file edits there are lost."),
+                l10n("Nothing is deleted — the folder stays on disk and Add project brings it back. Any chat still working in it ends. If a linked device has this project open, unsaved file edits there are lost."),
               confirmLabel: l10n("Hide"),
               danger: true,
             });
@@ -1675,7 +1676,7 @@
           icon: inArchive ? ICON.archiveRestore : ICON.archive,
           title: inArchive
             ? l10n("Show this project under Projects again")
-            : l10n("Move this project out of the way. Its conversations stay, and working here brings it back."),
+            : l10n("Move this project out of the way. Its chats stay, and working here brings it back."),
           onSelect: () =>
             vscode.postMessage({
               type: "setRepoArchived",
@@ -1720,7 +1721,7 @@
             // The rail runs standalone — every other helper use in this file
             // guards for the bundle being absent, and so must this one.
             body: railHelpers()?.clearHistoryConfirmation(repo.cwd, state.vibeAdvertised)
-              || l10n("Every conversation in this project is deleted. This cannot be undone."),
+              || l10n("Every chat in this project is deleted. This cannot be undone."),
             confirmLabel: l10n("Clear all"),
             danger: true,
           });
@@ -1759,7 +1760,7 @@
     const repoNameMatched = !q || matchesFilter(repo.label || leaf(repo.cwd));
     if (q && !repoNameMatched) {
       const hits = uniqueSessionRows(rows.entries)
-        .filter((s) => matchesFilter(s.displayName))
+        .filter((s) => matchesFilter(sessionRowName(s)))
         .slice(0, RAIL_EXPANDED);
       for (const s of hits) body.appendChild(renderSession(s, repo, {}));
       if (!hits.length) body.appendChild(note(l10n("No matches.")));
@@ -1767,7 +1768,7 @@
     }
     const entries = uniqueSessionRows(rows.entries);
     if (!entries.length) {
-      body.appendChild(note(state.historyPending ? l10n("Loading…") : l10n("No sessions yet")));
+      body.appendChild(note(state.historyPending ? l10n("Loading…") : l10n("No chats yet")));
       return body;
     }
     appendSessionSlice(body, entries, cwdKey(repo.cwd), (s) => renderSession(s, repo, {}));
@@ -1962,7 +1963,7 @@
     menuBtn.type = "button";
     menuBtn.className = "rail-action-btn";
     menuBtn.innerHTML = ICON.ellipsis;
-    menuBtn.title = l10n("Session actions");
+    menuBtn.title = l10n("Chat actions");
     menuBtn.setAttribute("aria-label", menuBtn.title);
     const openBeside = () => {
       reportRailInteraction("open");
@@ -1977,14 +1978,15 @@
           label: l10n("Rename"),
           icon: ICON.pencil,
           onSelect: async () => {
+            const original = sessionRowName(s);
             const next = await railDialog({
-              title: l10n("Rename conversation"),
-              input: s.displayName || "",
+              title: l10n("Rename chat"),
+              input: original,
               confirmLabel: l10n("Rename"),
             });
             if (next == null) return;
             const name = next.trim();
-            if (!name || name === s.displayName) return;
+            if (!name || name === original) return;
             vscode.postMessage({ type: "renameSession", id: s.id, name, cwd });
             paintPendingRename(s.id, name);
           },
@@ -2002,7 +2004,7 @@
           onSelect: () => vscode.postMessage({ type: "addToProjects", cwd: s.addableCwd }),
         }] : []),
         {
-          label: isPinned ? l10n("Unpin conversation") : l10n("Pin conversation"),
+          label: isPinned ? l10n("Unpin chat") : l10n("Pin chat"),
           icon: isPinned ? ICON.pinFilled : ICON.pin,
           disabled: !state.pinnedKnown,
           onSelect: () =>
@@ -2018,8 +2020,8 @@
           danger: true,
           onSelect: async () => {
             const ok = await railDialog({
-              title: s.displayName ? l10n("Delete “{0}”?", s.displayName) : l10n("Delete “session”?"),
-              body: l10n("The conversation and its history are removed. This cannot be undone."),
+              title: s.displayName ? l10n("Delete “{0}”?", sessionRowName(s)) : l10n("Delete this chat?"),
+              body: l10n("This deletes the chat and all its messages. This cannot be undone."),
               confirmLabel: l10n("Delete"),
               danger: true,
             });

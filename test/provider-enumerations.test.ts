@@ -142,6 +142,6 @@ describe("provider registration across surfaces", () => {
     for (const provider of INTERNAL_PROVIDERS) {
       expect(copy.includes(providerDisplayName(provider))).toBe(supportsHistoryDeletion(provider));
     }
-    expect(copy).toContain("Open conversations are kept");
+    expect(copy).toContain("Open chats are kept");
   });
 });

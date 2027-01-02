@@ -256,9 +256,9 @@ describe("chat panel pseudo-locale", () => {
     expectLocalized(action);
     click(window, action);
     const menu = element(doc, ".rail-menu");
-    expect(menu.textContent).toContain(pseudo("Export conversation as Markdown"));
+    expect(menu.textContent).toContain(pseudo("Export chat as Markdown"));
     expectLocalized(menu);
-    const find = [...menu.querySelectorAll("button")].find((button) => button.textContent?.trim() === pseudo("Find in conversation"))!;
+    const find = [...menu.querySelectorAll("button")].find((button) => button.textContent?.trim() === pseudo("Find in chat"))!;
     click(window, find);
     expectLocalized(element(doc, "#find-bar"));
     click(window, element(doc, '[title="⟦Close find⟧"]'));
@@ -368,11 +368,11 @@ describe("Projects webview pseudo-locale", () => {
     choose("Move to Projects");
     expect(posted).toContainEqual({ type: "setRepoArchived", cwd: old, archived: false });
 
-    const rowActions = element(view, `[data-session-id="other"] [title="${pseudo("Session actions")}"]`);
+    const rowActions = element(view, `[data-session-id="other"] [title="${pseudo("Chat actions")}"]`);
     click(window, rowActions);
     menu = element(doc, ".rail-menu");
     expectLocalized(menu);
-    choose("Pin conversation");
+    choose("Pin chat");
     expect(posted).toContainEqual(expect.objectContaining({ type: "toggleSessionPin", id: "other" }));
 
     click(window, element(view, ".rail-add-project"));

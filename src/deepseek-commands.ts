@@ -6,7 +6,7 @@ import { isAdvertisedSkill } from "./slash-filter";
 const { load, CORE_SCHEMA }: { load: (text: string, options: { schema: unknown }) => unknown; CORE_SCHEMA: unknown } = require("js-yaml");
 
 export const DEEPSEEK_GOAL_COMMANDS: SlashCommand[] = [
-  { name: "goal", input: { hint: "what to achieve" }, description: "Ask DeepSeek to set a goal for this session and keep working until it's done." },
+  { name: "goal", input: { hint: "what to achieve" }, description: "Ask DeepSeek to set a goal for this chat and keep working until it's done." },
   { name: "goal-status", description: "Ask DeepSeek for the current goal and its progress." },
   { name: "goal-pause", description: "Ask DeepSeek to pause the goal." },
   { name: "goal-resume", description: "Ask DeepSeek to resume a paused goal." },

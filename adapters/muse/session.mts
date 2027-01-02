@@ -400,7 +400,7 @@ export class MuseSession {
         if (this.sessionId !== sessionId || this.closing) return;
         this.skillSelectors = new Set(commands.map(command => command.name));
         if (this.capabilities().compact) {
-          commands.unshift({ name: "compact", description: "Summarize the conversation so far to free up context",
+          commands.unshift({ name: "compact", description: "Summarize the chat so far to free up context",
             _meta: { "afk/compact": true } });
         }
         this.publish({ sessionUpdate: "available_commands_update", availableCommands: commands });
@@ -472,7 +472,7 @@ export class MuseSession {
     if (this.autoReview) return;
     if (mode === "onRequest" && this.sandboxUnavailable) {
       throw new RequestError(-32602, this.sandboxUnavailable === "cloud"
-        ? "Muse On request is unavailable on cloud machines. Open this conversation on a desktop to change its mode, or start a new cloud conversation in Prompt unmatched."
+        ? "Muse On request is unavailable on cloud machines. Open this chat on a desktop to change its mode, or start a new cloud chat in Prompt unmatched."
         : "Muse On request is unavailable on Windows because Muse's shell sandbox cannot run there. Use Prompt unmatched or Allow all.");
     }
     if (mode === "onRequest" && !this.shellSandbox) {
@@ -502,7 +502,7 @@ export class MuseSession {
       if (explain) this.explainedWindowsModeRepair = true;
       await this.client.notify("session/update", {
         sessionId: this.sessionId!, update: { sessionUpdate: "current_mode_update", currentModeId: repair ? "agent" : modes.currentModeId,
-          ...(explain ? { _meta: { "muse/modeNotice": "This conversation was reopened in Prompt unmatched because Muse's shell sandbox is unavailable on Windows. Muse will ask for approval when no rule matches." } } : {}) },
+          ...(explain ? { _meta: { "muse/modeNotice": "This chat was reopened in Prompt unmatched because Muse's shell sandbox is unavailable on Windows. Muse will ask for approval when no rule matches." } } : {}) },
       });
     });
     void this.updates.catch(error => this.fail(error));
@@ -558,7 +558,7 @@ export class MuseSession {
       }
     } while (Date.now() < deadline);
     // An ordinary Error loses its message at the ACP boundary.
-    throw new RequestError(-32021, "Muse Code is busy with this conversation in another window. Try again in a moment.");
+    throw new RequestError(-32021, "Muse Code is busy with this chat in another window. Try again in a moment.");
   }
 
   async loadSession(sessionId: string, cwd: string, mcpServers: McpServer[]) {
@@ -745,7 +745,7 @@ export class MuseSession {
       }
       if (outcome === "cancelled") return { stopReason: "cancelled" };
       this.log(`Muse compaction failed: ${typeof reason === "string" ? reason : "unknown reason"}`);
-      throw new RequestError(-32603, "Muse Code could not compact this conversation.");
+      throw new RequestError(-32603, "Muse Code could not compact this chat.");
     } finally { this.pendingCompact = undefined; }
   }
 
@@ -753,7 +753,7 @@ export class MuseSession {
     this.assertSession(sessionId);
     if (!this.capabilities().fork) throw RequestError.methodNotFound("session/fork");
     if (cwd !== this.workspaceRoot || this.pending || this.pendingCompact || this.forking) {
-      throw new RequestError(-32602, "Muse cannot fork this conversation right now.");
+      throw new RequestError(-32602, "Muse cannot fork this chat right now.");
     }
     const lastTurnId = messageId === undefined ? undefined : this.projection.replyTurnId(messageId);
     if (messageId !== undefined && !lastTurnId) throw RequestError.invalidParams();
@@ -773,7 +773,7 @@ export class MuseSession {
     });
     const fork = result.session as { sessionId?: string; workspaceRoot?: string; forkedFrom?: { sessionId: string } } | undefined;
     if (!fork?.sessionId || fork.sessionId === sessionId || fork.workspaceRoot !== cwd || fork.forkedFrom?.sessionId !== sessionId) {
-      throw new Error("Muse fork returned an unexpected conversation");
+      throw new Error("Muse fork returned an unexpected chat");
     }
     // Fork loads the copy in this serve. Release only its writer before AFK
     // opens it in a new process. The original still owns its own live work.

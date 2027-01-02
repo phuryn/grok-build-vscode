@@ -408,7 +408,7 @@ export function anyFilesAfter(allPoints: RewindPoint[], target: RewindPoint): bo
 export function editRewindConfirmMessage(target: RewindPoint, hasFileChanges: boolean): string {
   return (
     `Edit your last message?\n\n` +
-    `It will be removed from the conversation and put back in the composer so you can change it and send again.\n\n` +
+    `It will be removed from the chat and put back in the composer so you can change it and send again.\n\n` +
     (hasFileChanges
       ? "Grok's reply to it will be discarded and any files it changed in that turn will be restored.\n"
       : "Grok's reply to it will be discarded. Earlier messages are untouched.\n") +
@@ -425,9 +425,9 @@ export function rewindConfirmMessage(p: RewindPoint, mode: RewindMode = "all"): 
   // wire. See resolveEditRewindTarget + research/rewind-semantics-probe.cjs.
   const scope =
     mode === "conversation_only"
-      ? "This message and everything after it will be discarded from the conversation."
+      ? "This message and everything after it will be discarded from the chat."
       : mode === "files_only" || mode === "code_only"
-        ? "Files will be restored to the snapshot taken before this turn; conversation stays."
+        ? "Files will be restored to the snapshot taken before this turn; chat stays."
         : "This message and everything after it will be discarded, and files restored to the snapshot taken before it.";
   return (
     `Rewind to this message?\n\n` +

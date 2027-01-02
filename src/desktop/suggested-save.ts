@@ -48,7 +48,7 @@ export function saveFiltersForFilename(filename: string): Record<string, string[
 
 /** Markdown export keeps its conversation title; every other preview is Save as. */
 export function saveDialogTitleForFilename(filename: string): string {
-  return saveExtensionForFilename(filename) === "md" ? "Export conversation" : "Save as";
+  return saveExtensionForFilename(filename) === "md" ? "Export chat" : "Save as";
 }
 
 export function planSuggestedSaveDialog(

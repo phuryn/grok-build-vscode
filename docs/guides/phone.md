@@ -45,7 +45,7 @@ your computer.
   allows it.
 - **Find the chat that needs you.** Open the list with the button at the top left.
   A yellow dot means that a chat waits for you. Blue is working, green is finished,
-  red ended with an error. **Projects** and **History** hide automated Claude Code,
+  red ended with an error. **Projects** and **Chats in this project** hide automated Claude Code,
   Codex and Grok runs unless they’re open, pinned or renamed. A link still opens
   a hidden chat. **Clear all history** keeps hidden automated runs.
 - **Check the work.** The button at the top right opens **Files** and, in Coding,
@@ -75,7 +75,8 @@ out without it.
 
 ## Start something new
 
-- **A new chat:** **⋯** at the top, then **New session**. Before the first message
+- Open **⋯** and choose **Chats in this project** to search the current project’s chats.
+- Choose **New chat** in the same menu to start one. Before the first message
   you can choose the project, the agent and its model.
 - **A photo or a file:** the **+** button. Take a picture of a drawing or an error
   on another screen and ask about it.

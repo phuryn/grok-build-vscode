@@ -301,13 +301,13 @@ export function saveChatSecret(cwd: string, input: {
   try {
     const target = secretEnvTarget(cwd, file);
     if (!target || !ENV_NAME.test(name) || !value || value.length > MAX_ENV_VALUE_LENGTH) {
-      return failed("Check the secret name and environment file in this conversation’s folder.");
+      return failed("Check the secret name and environment file in this chat’s folder.");
     }
     const before = target.exists ? snapshot(target.root, file) : undefined;
     if (target.exists && !before?.editable) return failed(UNSUPPORTED);
     if (input.autoName) {
       const start = TEMP_SECRET_NAME.exec(name);
-      if (!start) return failed("Check the secret name and environment file in this conversation’s folder.");
+      if (!start) return failed("Check the secret name and environment file in this chat’s folder.");
       const used = new Map<string, Assignment | undefined>();
       for (const entry of before?.entries ?? []) {
         const key = entry.name.toUpperCase();

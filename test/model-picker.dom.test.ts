@@ -53,7 +53,7 @@ describe("model picker provider marks and manage-providers", () => {
       expect($(h.doc, "gear-popover").hidden).toBe(true);
       expect(h.doc.querySelector(".confirm-overlay .confirm-title")?.textContent).toBe("Continue with Sonnet?");
       expect(h.doc.querySelector(".confirm-overlay .confirm-body")?.textContent)
-        .toBe("Claude picks up this conversation in a new chat. This chat becomes read-only.");
+        .toBe("Claude will continue in a new chat. This one becomes read-only.");
       click(h.window, [...h.doc.querySelectorAll<HTMLButtonElement>(".confirm-overlay .confirm-btn")].find(el => el.textContent === "Cancel")!);
       await settle();
       expect(h.doc.querySelector(".confirm-overlay")).toBeNull();
@@ -151,7 +151,7 @@ describe("model picker provider marks and manage-providers", () => {
     ]);
     await pickContinuation(h, "Sonnet");
     expect(($(h.doc, "send-btn") as HTMLButtonElement).disabled).toBe(true);
-    dispatch(h.window, { type: "hostNotice", level: "warning", text: "Wait for the current turn or session setup to finish before switching providers." });
+    dispatch(h.window, { type: "hostNotice", level: "warning", text: "Wait for the current turn or chat setup to finish before switching providers." });
     expect(($(h.doc, "send-btn") as HTMLButtonElement).disabled).toBe(false);
     expect(input.value).toBe("Keep me");
     await h.window.happyDOM.close();
@@ -649,15 +649,15 @@ describe("New session in the top bar", () => {
     dispatch(h.window, { type: "sessionName", sessionId: "s1", name: "Live", cwd: "/w" });
     const newBtn = $(h.doc, "new-btn") as HTMLButtonElement;
     expect(newBtn.hidden).toBe(false);
-    expect(newBtn.title).toBe("New session");
+    expect(newBtn.title).toBe("New chat");
 
     const labels = overflowLabels(h.window, h.doc, "session-head-actions");
-    expect(labels.some((t) => /New session/.test(t))).toBe(false);
+    expect(labels.some((t) => /New chat/.test(t))).toBe(false);
     expect(labels.some((t) => /Continue in a new chat/.test(t))).toBe(true);
     expect(labels.some((t) => t === "Delete")).toBe(true);
   });
 
-  it("injects New session beside Session history on a remote header and leaves it out of ⋯", () => {
+  it("injects New chat beside Chats in this project on a remote header and leaves it out of ⋯", () => {
     const h = bootWebview({
       remote: true,
       beforeScripts: (window) => {
@@ -673,10 +673,10 @@ describe("New session in the top bar", () => {
     expect(sessionNew).toBeTruthy();
     expect(sessionNew.hidden).toBe(false);
     expect(sessionNew.previousElementSibling).toBe(history);
-    expect(sessionNew.getAttribute("aria-label")).toBe("New session");
+    expect(sessionNew.getAttribute("aria-label")).toBe("New chat");
 
     const labels = overflowLabels(h.window, h.doc, "session-head-actions");
-    expect(labels.some((t) => /New session/.test(t))).toBe(false);
+    expect(labels.some((t) => /New chat/.test(t))).toBe(false);
     expect(labels.some((t) => /Continue in a new chat/.test(t))).toBe(true);
     expect(labels.some((t) => t === "Delete")).toBe(true);
   });
@@ -686,13 +686,13 @@ describe("New session in the top bar", () => {
     dispatch(h.window, { type: "sessionName", sessionId: "s1", name: "Live", cwd: "/w" });
     const newBtn = $(h.doc, "new-btn") as HTMLButtonElement;
     expect(newBtn.hidden).toBe(false);
-    expect(newBtn.title).toBe("New session");
+    expect(newBtn.title).toBe("New chat");
 
     const labels = overflowLabels(h.window, h.doc, "vscode-session-actions");
     expect(labels).toEqual([
       "Continue in a new chat",
-      "Export conversation as Markdown",
-      "Find in conversation",
+      "Export chat as Markdown",
+      "Find in chat",
     ]);
   });
 

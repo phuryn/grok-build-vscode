@@ -86,7 +86,7 @@ another surface, and meaningless to withhold where the browser is the only one.
 ## What does not change
 
 Almost everything. The host is the same binary running the same code: chat,
-sessions, projects, file browse and edit, routines and permission prompts all
+chats, projects, file browse and edit, routines and permission prompts all
 behave exactly as they do on a desk, because none of them ever depended on who
 owned the machine.
 

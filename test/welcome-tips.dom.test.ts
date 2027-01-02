@@ -132,7 +132,7 @@ describe("empty-state advice", () => {
     expect(tipId(h)).not.toBe("agentMessaging");
     dispatch(h.window, { ...session, museAgentMessaging: true });
     expect(tipId(h)).toBe("agentMessaging");
-    expect(tipText(h)).toContain("across agents and machines");
+    expect(tipText(h)).toContain("Agents can message each other across machines.");
     dispatch(h.window, { ...session, sessionId: "old-desk" });
     expect(tipId(h)).not.toBe("agentMessaging");
   });
@@ -144,7 +144,7 @@ describe("empty-state advice", () => {
     expect(tipText(h)).not.toContain("machines");
     dispatch(h.window, { type: "remoteStatus", linked: true });
     expect(tipId(h)).toBe("agentMessaging");
-    expect(tipText(h)).toContain("across agents and machines");
+    expect(tipText(h)).toContain("Agents can message each other across machines.");
   });
 
   it("shows one tip once the screen has settled", () => {

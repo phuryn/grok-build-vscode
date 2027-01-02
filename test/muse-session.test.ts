@@ -676,7 +676,7 @@ describe("Muse native steering, compaction, skills and forks", () => {
     s.event("item/completed", { item: { kind: "compaction", trigger: "manual", outcome, reason: "summarizer_failed" } });
     expect(settled).not.toHaveBeenCalled();
     ack.resolve({ status: "accepted" });
-    if (outcome === "failed") await expect(turn).rejects.toThrow("Muse Code could not compact this conversation.");
+    if (outcome === "failed") await expect(turn).rejects.toThrow("Muse Code could not compact this chat.");
     else if (outcome === "cancelled") await expect(turn).resolves.toEqual({ stopReason: "cancelled" });
     else await expect(turn).resolves.toEqual({ stopReason: "end_turn", _meta: { compactOutcome: outcome } });
     expect(s.command.mock.calls.some(([method]) => method === "turn/start")).toBe(false);
@@ -1761,7 +1761,7 @@ describe("Muse cancellation and resume", () => {
     const error = await failed;
     expect(error).toBeInstanceOf(RequestError);
     expect(error.toErrorResponse()).toEqual({ code: -32021,
-      message: "Muse Code is busy with this conversation in another window. Try again in a moment." });
+      message: "Muse Code is busy with this chat in another window. Try again in a moment." });
     expect(s.fatal).toHaveBeenCalledOnce();
     expect(s.fatal).toHaveBeenCalledWith(error);
     expect(s.command).toHaveBeenCalledTimes(34);

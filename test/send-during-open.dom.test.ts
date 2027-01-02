@@ -59,7 +59,7 @@ function bootChat({ capable = true, bound = capable, projectNew = capable, watch
     expect(requests()).toEqual([]);
     expect(input.value).toBe(prompt);
     expect(button.disabled).toBe(true);
-    expect(button.title).toBe(remote ? "Opening the conversation…" : waitingTitle);
+    expect(button.title).toBe(remote ? "Opening the chat…" : waitingTitle);
   };
   const openB = () => {
     click(h.window, h.doc.querySelector('#projects-rail [data-session-id="b"]')!);
@@ -372,10 +372,10 @@ it.each([0, 45_000])("confirms Enter on the startup line until cancellation at %
     h.frame({ type: "startupStatus", provider: "grok", stage: "opening", elapsedMs });
     const line = () => h.doc.querySelector(".startup-stage")!.textContent;
     const before = line();
-    expect(before).toContain("Opening the conversation");
+    expect(before).toContain("Opening the chat");
     h.typeDraft();
     h.enter();
-    expect(line()).toBe("Sends when the conversation opens");
+    expect(line()).toBe("Sends when the chat opens");
     h.typeDraft("Changed");
     expect(line()).toBe(before);
   } finally { await h.window.happyDOM.close(); }
@@ -521,7 +521,7 @@ it("does not hold Send on a host whose draft reply can come before the chat open
     expect(draftId).toBeTruthy();
     h.typeDraft();
     expect(h.button.disabled).toBe(false);
-    expect(h.button.title).not.toBe("Opening the conversation…");
+    expect(h.button.title).not.toBe("Opening the chat…");
     h.frame({ type: "composerDraftSession", draftId, sessionId: "empty" });
     h.identify("empty", alpha.cwd);
     h.frame({ type: "setBusy", value: false });
@@ -636,7 +636,7 @@ it("keeps the composer editable after an unlocked New is refused for onboarding"
     h.frame({ type: "onboarding", state: "connect-agent", provider: "grok" });
     vi.advanceTimersByTime(59_999);
     h.enter();
-    expect(h.button.title).toBe("Opening the conversation…");
+    expect(h.button.title).toBe("Opening the chat…");
     expect(h.button.disabled).toBe(true);
     expect(h.requests()).toEqual([]);
     vi.advanceTimersByTime(1);
@@ -864,7 +864,7 @@ it.each(["unreachable", "replaced"])("releases a phone resume when the host link
     h.typeDraft();
     h.expectWaiting();
     h.link(change === "replaced", change === "replaced" ? 2 : 1);
-    expect(h.button.title).not.toBe("Opening the conversation…");
+    expect(h.button.title).not.toBe("Opening the chat…");
     h.link(true, 2);
     h.identify("a", alpha.cwd);
     expect(h.input.value).toBe("Draft for A");
@@ -946,7 +946,7 @@ it.each(["refused", "disconnected"])("keeps both drafts when a New is %s", async
     if (reason === "refused") h.frame({ type: "error", text: "Could not open a new chat." });
     else h.link(false);
     expect(h.input.value).toBe(`Draft for A\n\n${prompt}`);
-    expect(h.button.title).not.toBe("Opening the conversation…");
+    expect(h.button.title).not.toBe("Opening the chat…");
   } finally { await h.window.happyDOM.close(); }
 });
 

@@ -155,9 +155,9 @@
       : l10n("These apps are available to {0}. Most open a browser to sign in; GitHub takes a token you paste here. Credentials stay on this machine.", agents);
   }
   const CONNECTOR_DISCONNECT_COPY =
-    l10n("Disconnect affects future conversations and reopened ones. Tools in already running sessions remain available. It does not revoke access at the vendor or clear saved OAuth sign-ins.");
+    l10n("Disconnect affects future chats and reopened ones. Tools in already running chats remain available. It does not revoke access at the vendor or clear saved OAuth sign-ins.");
   const CONNECTOR_BLURB_GROK =
-    l10n("These follow your Grok account, so they are shared across every Grok session on every machine.");
+    l10n("These follow your Grok account, so they are shared across every Grok chat on every machine.");
   const CONNECTOR_BLURB_LOCAL =
     l10n("Declared in this machine's Grok config files. Grok only.");
   const CONNECTOR_BLURB_LOCAL_REMOTE =
@@ -188,7 +188,7 @@
     l10n("Unofficial · community-built · Fair Source (FSL-1.1-MIT) | One chat for Grok Build, Muse Code, DeepSeek, Codex, Claude Code, Google Antigravity and Mistral Vibe - not affiliated with or endorsed by SpaceXAI (formerly xAI), Meta, DeepSeek, OpenAI, Anthropic, Google or Mistral AI. Product names are trademarks of their owners; this project uses them only to describe what it’s compatible with.");
 
   const TELEMETRY_COPY =
-    l10n("Anonymous usage stats only: counts of app events, such as a session starting, with an anonymous install id — never prompts, code, file paths or names, and no identity. The IP address is discarded, never stored.");
+    l10n("Anonymous usage stats only: counts of app events, such as a chat starting, with an anonymous install id — never prompts, code, file paths or names, and no identity. The IP address is discarded, never stored.");
 
   // Says what the OFF state does as well as the ON state: the whole point of
   // the row is that closing the window no longer means quitting, and a person
@@ -196,7 +196,7 @@
   const TRAY_COPY =
     l10n("Closing the window leaves the app running in the tray, so your agent and any linked phone keep working. Turn this off to quit on close.");
   const THUMBS_COPY =
-    l10n("Show thumbs on a finished Grok turn so you can send a rating to SpaceXAI. Off by default. On, thumbs appear only when this Grok session supports feedback — never on Codex or Claude.");
+    l10n("Show thumbs on a finished Grok turn so you can send a rating to SpaceXAI. Off by default. On, thumbs appear only when this Grok chat supports feedback — never on Codex or Claude.");
 
   function escapeHtml(s) {
     return String(s ?? "")
@@ -445,8 +445,8 @@
     }
     if (connected) return l10n("This account is connected on this machine.");
     return l10n(recommended
-      ? "Recommended. Connect this account to use it for new conversations."
-      : "Connect this account to use it for new conversations.");
+      ? "Recommended. Connect this account to use it for new chats."
+      : "Connect this account to use it for new chats.");
   }
 
   function logsLabel(env) {
@@ -561,11 +561,11 @@
         }
         const newer = p.updateAvailable && p.latestCliVersion;
         if (newer && p.cliVersion) {
-          return l10n("Installed v{0} · v{1} is available. Runs its updater on the connected machine. This stops this provider’s running sessions, then resumes visible conversations.", p.cliVersion, newer);
+          return l10n("Installed v{0} · v{1} is available. Runs its updater on the connected machine. This stops this provider’s running chats, then resumes visible chats.", p.cliVersion, newer);
         }
-        if (newer) return l10n("v{0} is available. Runs its updater on the connected machine. This stops this provider’s running sessions, then resumes visible conversations.", newer);
-        if (p.cliVersion) return l10n("Installed v{0}. Runs its updater on the connected machine. This stops this provider’s running sessions, then resumes visible conversations.", p.cliVersion);
-        return l10n("Runs its updater on the connected machine. This stops this provider’s running sessions, then resumes visible conversations.");
+        if (newer) return l10n("v{0} is available. Runs its updater on the connected machine. This stops this provider’s running chats, then resumes visible chats.", newer);
+        if (p.cliVersion) return l10n("Installed v{0}. Runs its updater on the connected machine. This stops this provider’s running chats, then resumes visible chats.", p.cliVersion);
+        return l10n("Runs its updater on the connected machine. This stops this provider’s running chats, then resumes visible chats.");
       },
       // Only when there is something to take. Offering to update software that
       // is already current is noise, and this particular offer costs minutes
@@ -636,7 +636,7 @@
         case "list-failed": return l10n("Could not list worktrees.");
         case "remove-failed": return l10n("Could not remove the worktree.");
         case "has-changes": return l10n("Commit or move the uncommitted changes before removing this worktree.");
-        case "in-use": return l10n("Close the conversation using this worktree before removing it.");
+        case "in-use": return l10n("Close the chat using this worktree before removing it.");
       }
     } else if (list?.error) return list.error;
     if (!list?.entries) return l10n("Checking worktrees…");
@@ -717,7 +717,7 @@
       id: "showThinking",
       category: "general",
       title: l10n("Show thinking traces"),
-      description: l10n("Show the agent's reasoning traces in chat, including on already-loaded sessions."),
+      description: l10n("Show the agent's reasoning traces, including in chats already open."),
       kind: "toggle",
       defaultValue: false,
       visible: hostChatDetailsAvailable,
@@ -821,8 +821,8 @@
       describe: (s) => {
         if (!s || typeof s.telemetryEnabled !== "boolean") return TELEMETRY_COPY;
         return l10n(s.telemetryEnabled
-          ? "On. Anonymous usage stats only: counts of app events, such as a session starting, with an anonymous install id — never prompts, code, file paths or names, and no identity. The IP address is discarded, never stored."
-          : "Off. Anonymous usage stats only: counts of app events, such as a session starting, with an anonymous install id — never prompts, code, file paths or names, and no identity. The IP address is discarded, never stored.");
+          ? "On. Anonymous usage stats only: counts of app events, such as a chat starting, with an anonymous install id — never prompts, code, file paths or names, and no identity. The IP address is discarded, never stored."
+          : "Off. Anonymous usage stats only: counts of app events, such as a chat starting, with an anonymous install id — never prompts, code, file paths or names, and no identity. The IP address is discarded, never stored.");
       },
     },
     {
@@ -857,7 +857,7 @@
       id: "autoCompactAt",
       category: "general",
       title: l10n("Compact at"),
-      description: l10n("Tokens of context. Applies to conversations you start or reopen after changing it."),
+      description: l10n("Tokens of context. Applies to chats you start or reopen after changing it."),
       kind: "select",
       defaultValue: "300000",
       visible: (s) => !!s?.autoCompactSettings,
@@ -903,8 +903,8 @@
       describe: (s) => {
         if (!s || typeof s.thumbsFeedback !== "boolean") return THUMBS_COPY;
         return l10n(s.thumbsFeedback
-          ? "On. Show thumbs on a finished Grok turn so you can send a rating to SpaceXAI. Off by default. On, thumbs appear only when this Grok session supports feedback — never on Codex or Claude."
-          : "Off. Show thumbs on a finished Grok turn so you can send a rating to SpaceXAI. Off by default. On, thumbs appear only when this Grok session supports feedback — never on Codex or Claude.");
+          ? "On. Show thumbs on a finished Grok turn so you can send a rating to SpaceXAI. Off by default. On, thumbs appear only when this Grok chat supports feedback — never on Codex or Claude."
+          : "Off. Show thumbs on a finished Grok turn so you can send a rating to SpaceXAI. Off by default. On, thumbs appear only when this Grok chat supports feedback — never on Codex or Claude.");
       },
     },
     {
@@ -912,7 +912,7 @@
       category: "general",
       section: "coding",
       title: l10n("Worktrees"),
-      description: l10n("Offer a separate folder and branch when you start a session."),
+      description: l10n("Offer a separate folder and branch when you start a chat."),
       kind: "toggle",
       defaultValue: false,
       visible: worktreesAvailable,
@@ -1001,7 +1001,7 @@
       describe: (s) => (s && s.voiceConfigured)
         ? l10n("Voice is ready on this machine.")
         : s?.voiceBackendState?.musePreference === "muse"
-          ? l10n("Voice is not configured on the machine hosting this session.")
+          ? l10n("Voice is not configured on the machine hosting this chat.")
         : typeof s?.voiceBackendState?.hasGoogle === "boolean"
           ? l10n("Voice needs a Gemini or OpenAI API key, an xAI key, or a signed-in Grok account before the mic can start.")
         : l10n("Voice needs a key or a signed-in Grok account before the mic can start."),
@@ -1019,7 +1019,7 @@
       kind: "status",
       describe: (s) => (s && s.voiceConfigured)
         ? l10n("Voice is ready on this machine.")
-        : l10n("Voice is not configured on the machine hosting this session."),
+        : l10n("Voice is not configured on the machine hosting this chat."),
       visible: (s, env) => !!(env && (env.isRemote || env.isDesktop)),
     },
     {
@@ -1084,7 +1084,7 @@
       id: "deskAlerts",
       category: "notifications",
       title: l10n("Desk alerts"),
-      description: l10n("Show alerts when a turn finishes, fails, or needs your input while you’re away from the conversation."),
+      description: l10n("Show alerts when a turn finishes, fails, or needs your input while you’re away from the chat."),
       kind: "toggle",
       defaultValue: true,
       get: (s) => s.deskAlerts,
@@ -1115,7 +1115,7 @@
       id: "inputNeededSound",
       category: "notifications",
       title: l10n("Sound when input is needed"),
-      description: l10n("Play a short sound when a conversation needs your input, only when the AFK Pilot panel is not focused or visible."),
+      description: l10n("Play a short sound when a chat needs your input, only when the AFK Pilot panel is not focused or visible."),
       kind: "toggle",
       defaultValue: false,
       get: (s) => !!(s && s.inputNeededSound),
@@ -1382,14 +1382,14 @@
     },
     {
       id: "museShellSandbox", category: "providers", group: "museSettings", title: l10n("Shell sandbox"),
-      description: l10n("For new Muse Code conversations in Prompt unmatched. On request always uses the sandbox; Allow all disables it. On request is unavailable in a running process without the sandbox."), kind: "toggle", hostLocal: true,
+      description: l10n("For new Muse Code chats in Prompt unmatched. On request always uses the sandbox; Allow all disables it. On request is unavailable in a running process without the sandbox."), kind: "toggle", hostLocal: true,
       visible: (s) => !s.museSandboxUnavailable && !!s.museSettings && (s.providers || []).some(p => p.id === "muse"),
       defaultValue: true, get: (s) => s.museSettings.shellSandbox,
       message: (value) => ({ type: "setMuseSetting", key: "museShellSandbox", value }),
     },
     {
       id: "museSandboxNetwork", category: "providers", group: "museSettings", title: l10n("Sandbox network"),
-      description: l10n("Sandbox network access for new Muse Code conversations in Prompt unmatched or On request."), kind: "select", hostLocal: true,
+      description: l10n("Sandbox network access for new Muse Code chats in Prompt unmatched or On request."), kind: "select", hostLocal: true,
       visible: (s) => !s.museSandboxUnavailable && !!s.museSettings && (s.providers || []).some(p => p.id === "muse"),
       defaultValue: "proxy-only", get: (s) => s.museSettings.sandboxNetwork,
       options: [{ value: "proxy-only", label: l10n("Proxy only") }, { value: "restricted", label: l10n("Restricted") }, { value: "enabled", label: l10n("Enabled") }],
@@ -1567,7 +1567,7 @@
       id: "continueOnPhone",
       category: "account",
       title: l10n("Continue on phone"),
-      description: l10n("Show a code for the conversation open in chat."),
+      description: l10n("Show a code for the open chat."),
       kind: "action",
       actionLabel: l10n("Show code"),
       visible: (s, env) => !!(env && !env.isRemote && env.remoteLinked === true),
@@ -1650,7 +1650,7 @@
       id: "routinesList",
       category: "routines",
       title: l10n("Routines"),
-      description: l10n("Send the same prompt to a project on a schedule. Each run opens a session you can read later."),
+      description: l10n("Send the same prompt to a project on a schedule. Each run opens a chat you can read later."),
       kind: "routines",
     },
     {
@@ -2662,13 +2662,13 @@
         : l10n("{0} Sign-in happens on the desk.", connector.description);
     }
     if (isKeyConnectorView(connector) && connector.connected && connector.keySet === true) {
-      return l10n("{0} Key is set. Applies to new conversations and when you reopen one.", connector.description);
+      return l10n("{0} Key is set. Applies to new chats and when you reopen one.", connector.description);
     }
     if (isKeyConnectorView(connector) && connector.connected) {
       return l10n("{0} Connected, but no key on this machine. Paste a token to use it here.", connector.description);
     }
     if (connector.connected) {
-      return l10n("{0} Applies to new conversations and when you reopen one.", connector.description);
+      return l10n("{0} Applies to new chats and when you reopen one.", connector.description);
     }
     if (isKeyConnectorView(connector) && connector.keyHint) return connector.keyHint;
     return connector.description;
@@ -3072,7 +3072,7 @@
     prompt.placeholder = l10n("Summarise what changed in this repo since your last run.");
     prompt.dataset.field = "prompt";
     body.appendChild(
-      labelledField(l10n("Prompt"), prompt, l10n("Sent as the first message of a new session.")),
+      labelledField(l10n("Prompt"), prompt, l10n("Sent as the first message of a new chat.")),
     );
 
     const pair = document.createElement("div");
@@ -3225,7 +3225,7 @@
         link.className = "settings-routine-open";
         link.dataset.session = run.sessionId;
         link.dataset.cwd = run.cwd || routine.cwd;
-        link.textContent = l10n("Ran — open session");
+        link.textContent = l10n("Ran — open chat");
         what.appendChild(link);
       } else {
         what.textContent = routineRunLabel(run);
@@ -3296,7 +3296,7 @@
       const p = document.createElement("div");
       p.className = "settings-routines-empty-copy";
       p.textContent =
-        l10n("A routine sends one prompt to one project on a schedule you set — a morning summary of what changed, or a weekly dependency check. Each run becomes a session, and the last twenty stay here so you can see it working.");
+        l10n("A routine sends one prompt to one project on a schedule you set — a morning summary of what changed, or a weekly dependency check. Each run opens a chat, and the last twenty stay here so you can see it working.");
       const add = document.createElement("button");
       add.type = "button";
       add.className = "settings-action settings-routine-new";
@@ -3585,7 +3585,7 @@
     product: [l10n("Product"), l10n("Build the right thing. It researches the market and your competitors, then shows you screens to judge before any code is written."), []],
     "ai-shipping": [l10n("Shipping"), l10n("Catch what the builder missed. An agent that never saw the code reviews your changes, with security and performance audits."), ["app-stack"]],
     "app-stack": [l10n("App stack"), l10n("Go from idea to live on Next.js, Supabase and Clerk: sign-in, billing, MCP servers, ChatGPT plugins, Claude connectors, mobile apps."), ["ai-shipping"]],
-    "agent-harness": [l10n("Agent setup"), l10n("Stop repeating yourself. Agents follow your rules, keep a status board on long jobs, and learn from each session."), ["ai-shipping", "app-stack"]],
+    "agent-harness": [l10n("Agent setup"), l10n("Stop repeating yourself. Agents follow your rules, keep a status board on long jobs, and learn from each chat."), ["ai-shipping", "app-stack"]],
     "work-humanizer": [l10n("Humanizer"), l10n("Text that doesn’t read as AI, with every number, name and promise kept."), []],
   };
 

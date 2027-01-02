@@ -413,7 +413,7 @@ it.each([
       expect.soft(rowIds()).toContain(first);
       expect.soft(sidebar.dotForId(first)).toBe("none");
       expect.soft(phoneFrames.filter(msg => msg.type === "error")).toEqual([
-        { type: "error", text: "Grok could not delete this conversation. Please try again." },
+        { type: "error", text: "Grok could not delete this chat. Please try again." },
       ]);
       expect.soft(phone.doc.querySelectorAll(".msg.error")).toHaveLength(1);
       await deleteFromHost();

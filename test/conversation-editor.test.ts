@@ -1235,7 +1235,7 @@ describe("desktop Projects routing", () => {
     missing.receive({ type: "ready" });
     expect(missing.title).toBe("two");
     expect(missing.webview.postMessage).toHaveBeenCalledWith(expect.objectContaining({
-      type: "error", text: "Could not open this conversation.",
+      type: "error", text: "Could not open this chat.",
     }));
     expect(next.controller.startSession).not.toHaveBeenCalled();
     missing.dispose();

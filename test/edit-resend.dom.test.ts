@@ -430,7 +430,7 @@ describe("truncateMessages removes only the tail (#56/P2-9)", () => {
     click(window, doc.getElementById("donut") as HTMLElement);
 
     const text = doc.getElementById("context-popover")!.textContent!;
-    expect(text).toContain("Session total");
+    expect(text).toContain("Chat total");
     expect(text).not.toContain("Last turn");
     expect(text).toContain("$0.001");
     expect(text).not.toContain("$0.003");
@@ -448,7 +448,7 @@ describe("truncateMessages removes only the tail (#56/P2-9)", () => {
     click(window, doc.getElementById("donut") as HTMLElement);
 
     const text = doc.getElementById("context-popover")!.textContent!;
-    expect(text).not.toContain("Session total");
+    expect(text).not.toContain("Chat total");
     expect(text).not.toContain("Last turn");
     expect(text).not.toContain("Cost");
   });

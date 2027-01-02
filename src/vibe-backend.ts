@@ -209,7 +209,7 @@ export class VibeBackend implements AcpBackend<"vibe"> {
   setModel(sessionId: string, modelId: string) { return this.config(sessionId, "model", modelId); }
   setReasoningEffort(sessionId: string, _modelId: string | undefined, level: string) { return this.config(sessionId, "thinking", level); }
   setMode(sessionId: string, modeId: string) {
-    if (!this.pickerModes.includes(modeId as ModeId)) throw new Error("This session does not offer that mode.");
+    if (!this.pickerModes.includes(modeId as ModeId)) throw new Error("This chat does not offer that mode.");
     return this.config(sessionId, "mode", NATIVE_MODES[modeId as keyof typeof NATIVE_MODES]);
   }
   configState(response: any, fallback: BackendConfigState): BackendConfigState {

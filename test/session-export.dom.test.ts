@@ -391,16 +391,16 @@ describe("VS Code session overflow", () => {
     playTurn(window, "hello", "hi");
     openGear(window, doc);
     expect(doc.getElementById("gear-popover")!.textContent).not.toContain("Continue in a new chat");
-    expect(doc.getElementById("gear-popover")!.textContent).not.toContain("Export conversation as Markdown");
-    expect(doc.getElementById("gear-popover")!.textContent).not.toContain("Find in conversation");
+    expect(doc.getElementById("gear-popover")!.textContent).not.toContain("Export chat as Markdown");
+    expect(doc.getElementById("gear-popover")!.textContent).not.toContain("Find in chat");
     const items = openVsCodeOverflow(window, doc);
     const labels = items.map((item) => item.textContent?.trim());
     expect(labels).toEqual([
       "Continue in a new chat",
-      "Export conversation as Markdown",
-      "Find in conversation",
+      "Export chat as Markdown",
+      "Find in chat",
     ]);
-    expect(labels.some((t) => t?.includes("New session"))).toBe(false);
+    expect(labels.some((t) => t?.includes("New chat"))).toBe(false);
   });
 
   it("hides the overflow until a conversation is open", () => {
@@ -408,17 +408,17 @@ describe("VS Code session overflow", () => {
     expect(doc.querySelector("#vscode-session-actions .rail-menu-btn")).toBeNull();
     openGear(window, doc);
     expect(doc.getElementById("gear-popover")!.textContent).not.toContain("Continue in a new chat");
-    expect(doc.getElementById("gear-popover")!.textContent).not.toContain("Export conversation as Markdown");
+    expect(doc.getElementById("gear-popover")!.textContent).not.toContain("Export chat as Markdown");
   });
 
-  it("offers Export conversation as Markdown in the overflow and posts openText", () => {
+  it("offers Export chat as Markdown in the overflow and posts openText", () => {
     const { window, doc, posted } = bootWebview({ vscode: true });
     dispatch(window, { type: "sessionName", sessionId: "s1", name: "Rewind map", cwd: "/work/repo" });
     playTurn(window, "explain the footer", "It waits for agentEnd.");
     const item = openVsCodeOverflow(window, doc).find((el) =>
-      (el.textContent || "").includes("Export conversation as Markdown"),
+      (el.textContent || "").includes("Export chat as Markdown"),
     );
-    expect(item, "Export conversation as Markdown in VS Code overflow").toBeTruthy();
+    expect(item, "Export chat as Markdown in VS Code overflow").toBeTruthy();
     click(window, item!);
     const sent = posted.filter((m) => m.type === "openText");
     expect(sent).toHaveLength(1);

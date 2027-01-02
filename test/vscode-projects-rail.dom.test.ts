@@ -67,7 +67,7 @@ describe("phone handoff from the separate Projects webview", () => {
     loadCatalog(api);
     api.onMessage({ type: "sessions", entries: [row("other", "/work/tree", "Other chat")], activeId: null, dots: {}, offset: 0, total: 1, hasMore: false, query: "" });
     const target = doc.querySelector('.rail-session[data-session-id="other"]')!;
-    const actionButton = target.querySelector('[title="Session actions"]') as any;
+    const actionButton = target.querySelector('[title="Chat actions"]') as any;
     actionButton.click();
     const action = [...doc.querySelectorAll("button")].find((el) => el.textContent === "Continue on phone…") as any;
     expect(action).toBeTruthy();
@@ -167,10 +167,10 @@ describe("Open to the side", () => {
     api.onMessage({ type: "conversationEditorAvailable" });
     loadSessions(api, [row("a", "/work/alpha", "Conversation A")]);
     const project = doc.querySelector('section[data-cwd="/work/alpha"]')!;
-    const add = project.querySelector<HTMLButtonElement>('[title="New session"]')!;
+    const add = project.querySelector<HTMLButtonElement>('[title="New chat"]')!;
     if (gesture === "project menu") {
       project.querySelector<HTMLButtonElement>('[title="Project actions"]')!.click();
-      const item = [...doc.querySelectorAll("button")].find(button => button.textContent === "New session to the side");
+      const item = [...doc.querySelectorAll("button")].find(button => button.textContent === "New chat to the side");
       expect(item).toBeDefined();
       item!.click();
     } else {
@@ -197,7 +197,7 @@ describe("Open to the side", () => {
     switch (gesture) {
       case "menu":
       case "context menu": {
-        if (gesture === "menu") target.querySelector<HTMLButtonElement>('[title="Session actions"]')!.click();
+        if (gesture === "menu") target.querySelector<HTMLButtonElement>('[title="Chat actions"]')!.click();
         else mouse("contextmenu", { button: 2 });
         const item = [...doc.querySelectorAll("button")].find(button => button.textContent === "Open to the side");
         expect(item).toBeDefined();
@@ -220,7 +220,7 @@ describe("Open to the side", () => {
     loadCatalog(api);
     loadSessions(api, [row("a", "/work/alpha", "Conversation A")]);
     const target = doc.querySelector('.rail-session[data-session-id="a"]')!;
-    target.querySelector<HTMLButtonElement>('[title="Session actions"]')!.click();
+    target.querySelector<HTMLButtonElement>('[title="Chat actions"]')!.click();
     expect([...doc.querySelectorAll("button")].some(button => button.textContent === "Open to the side")).toBe(false);
     target.dispatchEvent(new window.MouseEvent("auxclick", { button: 1, bubbles: true }));
     target.dispatchEvent(new window.MouseEvent("click", { ctrlKey: true, bubbles: true }));
@@ -236,7 +236,7 @@ it.each(INTERNAL_PROVIDERS)("offers row deletion only when implemented for %s", 
   loadCatalog(api);
   loadSessions(api, [{ ...row("s", "/work/alpha", "Conversation"), provider } as any]);
   expect(doc.querySelector(`.rail-session .provider-${provider}`)).not.toBeNull();
-  (doc.querySelector('.rail-session .rail-action-btn[title="Session actions"]') as HTMLElement).click();
+  (doc.querySelector('.rail-session .rail-action-btn[title="Chat actions"]') as HTMLElement).click();
   const labels = [...doc.querySelectorAll(".rail-menu-item")].map(el => el.textContent?.trim());
   expect(labels.includes("Delete")).toBe(supportsHistoryDeletion(provider));
   expect(posted.some(m => m.type === "deleteSession")).toBe(false);
@@ -249,8 +249,8 @@ it.each([false, true])("scopes the rail clear-history confirmation to supported 
   loadCatalog(railApi(window));
   (doc.querySelector('.rail-action-btn[title="Project actions"]') as HTMLElement).click();
   ([...doc.querySelectorAll(".rail-menu-item")].find(el => el.textContent?.trim() === "Clear all history") as HTMLElement).click();
-  expect(doc.body.textContent).toContain(vibe ? "Deletes Grok, Codex, Claude, Mistral Vibe conversations for:" : "Deletes Grok, Codex, Claude conversations for:");
-  expect(doc.body.textContent).not.toContain("Every conversation in this project is deleted");
+  expect(doc.body.textContent).toContain(vibe ? "Deletes Grok, Codex, Claude, Mistral Vibe chats for:" : "Deletes Grok, Codex, Claude chats for:");
+  expect(doc.body.textContent).not.toContain("Every chat in this project is deleted");
   window.happyDOM.abort();
 });
 
@@ -658,8 +658,8 @@ describe("VS Code projects rail renderer", () => {
     ) as HTMLElement;
     target.click(); // resume a2 — suppose the host never answers
 
-    const plus = [...doc.querySelectorAll('.rail-action-btn[title="New session"]')][0] as HTMLButtonElement;
-    expect(plus, "the rail offers New session per project").toBeTruthy();
+    const plus = [...doc.querySelectorAll('.rail-action-btn[title="New chat"]')][0] as HTMLButtonElement;
+    expect(plus, "the rail offers New chat per project").toBeTruthy();
     plus.click();
 
     // The host's answer for the BRAND NEW conversation must be applied.
@@ -789,16 +789,16 @@ describe("VS Code projects rail renderer", () => {
         (doc.querySelector(selector + " .rail-session-actions button") as HTMLElement).click();
         return menuItem(doc.querySelector(".rail-menu")!, label) as HTMLElement;
       };
-      pinFromMenu('.rail-repo [data-session-id="a1"]', "Pin conversation").click();
+      pinFromMenu('.rail-repo [data-session-id="a1"]', "Pin chat").click();
       expect(doc.querySelector('.rail-pinned [data-session-id="a1"]')).not.toBeNull();
       const pin = posted.find((m) => m.type === "toggleSessionPin")!;
-      pinFromMenu(".rail-pinned .rail-session", "Unpin conversation").click();
+      pinFromMenu(".rail-pinned .rail-session", "Unpin chat").click();
       const unpin = posted.filter((m) => m.type === "toggleSessionPin")[1];
       api.onMessage({ type: "pinnedSessions", entries: [{ ...a, pinnedAt: 10 }], dots: {}, pinRequests: true, requestId: pin.requestId });
       expect(doc.querySelector('.rail-pinned')).toBeNull();
       api.onMessage({ type: "pinnedSessions", entries: [], dots: {}, pinRequests: true, requestId: unpin.requestId });
       loadSessions(api, [{ ...a, pinnedAt: 10 } as typeof a]);
-      expect(pinFromMenu('.rail-repo [data-session-id="a1"]', "Pin conversation")).toBeTruthy();
+      expect(pinFromMenu('.rail-repo [data-session-id="a1"]', "Pin chat")).toBeTruthy();
     });
 
     it("shows no Pinned group until the pinnedSessions frame arrives", () => {
@@ -868,7 +868,7 @@ describe("VS Code projects rail renderer", () => {
       });
       expect(sections()).toEqual([
         ["Pinned", "Pinned chat"],
-        ["Recent sessions", "Today chat", "Late chat", "Early chat", "Older chat"],
+        ["Recent chats", "Today chat", "Late chat", "Early chat", "Older chat"],
       ]);
       expect(names(doc)).toEqual(["Pinned chat", "Today chat", "Late chat", "Early chat", "Older chat"]);
       expect(doc.querySelectorAll('[data-session-id="pin"]')).toHaveLength(1);
@@ -876,7 +876,7 @@ describe("VS Code projects rail renderer", () => {
       const search = doc.querySelector<HTMLInputElement>("#rail-search")!;
       search.value = "chat";
       search.dispatchEvent(new window.Event("input"));
-      expect(sections().map(([title]) => title)).toEqual(["Pinned", "Recent sessions"]);
+      expect(sections().map(([title]) => title)).toEqual(["Pinned", "Recent chats"]);
       expect(names(doc)).toEqual(["Pinned chat", "Today chat", "Late chat", "Early chat", "Older chat"]);
       search.value = "";
       search.dispatchEvent(new window.Event("input"));
@@ -933,7 +933,7 @@ describe("VS Code projects rail renderer", () => {
       loadSessions(api, [entry], "");
       api.onMessage({ type: "recentSessions", entries: [row("recent-only", "/work/beta", "Matching recent chat", Date.now())], dots: {} });
       (doc.querySelector(".rail-session[data-session-id='used']") as HTMLElement).click();
-      (doc.querySelector('.rail-repo[data-cwd="/work/alpha"] button[title="New session"]') as HTMLElement).click();
+      (doc.querySelector('.rail-repo[data-cwd="/work/alpha"] button[title="New chat"]') as HTMLElement).click();
       (doc.getElementById("rail-tab-recent") as HTMLElement).click();
       const search = doc.getElementById("rail-search") as HTMLInputElement;
       search.value = "Matching";
@@ -968,7 +968,7 @@ describe("VS Code projects rail renderer", () => {
       expect(doc.querySelector(".rail-projects")).toBeNull();
       expect(doc.querySelectorAll(".rail-recent .rail-session")).toHaveLength(50);
       expect(doc.querySelectorAll(".rail-recent .rail-more")).toHaveLength(0);
-      expect(doc.querySelector(".rail-pinned")?.nextElementSibling?.textContent).toBe("Recent sessions");
+      expect(doc.querySelector(".rail-pinned")?.nextElementSibling?.textContent).toBe("Recent chats");
       expect(doc.querySelector(".rail-pinned")?.nextElementSibling?.nextElementSibling?.classList).toContain("rail-recent");
       const first = doc.querySelector<HTMLElement>(".rail-recent .rail-session")!;
       expect(first.dataset.sessionId).toBe("worktree");
@@ -1325,7 +1325,7 @@ describe("VS Code projects rail renderer", () => {
       const { doc, window, posted } = bootRail();
       loadCatalog(railApi(window));
       const plus = [...doc.querySelectorAll(".rail-repo")].map((r) =>
-        r.querySelector('.rail-action-btn[title="New session"]'),
+        r.querySelector('.rail-action-btn[title="New chat"]'),
       );
       expect(plus.every(Boolean)).toBe(true);
 
@@ -1553,7 +1553,7 @@ describe("chosen projects in the Projects view", () => {
     expect(doc.getElementById("rail-scroll")!.textContent).toContain(LINE);
     (doc.querySelector("#rail-tab-recent") as HTMLElement).click();
     const target = doc.querySelector('.rail-session[data-session-id="x1"]')!;
-    (target.querySelector('[title="Session actions"]') as any).click();
+    (target.querySelector('[title="Chat actions"]') as any).click();
     const add = [...doc.querySelectorAll("button")].find((el) => el.textContent === "Add to Projects") as any;
     expect(add).toBeTruthy();
     add.click();

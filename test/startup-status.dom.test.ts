@@ -42,7 +42,7 @@ describe("session startup composer strip", () => {
   });
   it.each([
     ["updating", {}, "Updating the Grok CLI"],
-    ["opening", { detail: "reading the project" }, "Opening the conversation"],
+    ["opening", { detail: "reading the project" }, "Opening the chat"],
     ["loading", {}, "Loading messages"],
     ["loading", { messageCount: 42 }, "Loading 42 messages"],
   ])("renders %s", (stage, extra, label) => {

@@ -75,7 +75,7 @@ describe("context selection host routing", () => {
     const modelChange = h.send({ type: "setModel", modelId: "grok-code" });
     await h.send({ type: "send", text: "/context-window 500k" });
     expect(h.session.client!.setContextWindow).not.toHaveBeenCalled();
-    expect(h.sidebar.emit.mock.calls.map((c: any[]) => c[1])).toContainEqual({ type: "error", text: "Wait for the current turn or session setup to finish before changing the context window." });
+    expect(h.sidebar.emit.mock.calls.map((c: any[]) => c[1])).toContainEqual({ type: "error", text: "Wait for the current turn or chat setup to finish before changing the context window." });
     finish();
     await modelChange;
     expect(h.sidebar.switchModel).toHaveBeenCalledWith("grok-code", h.session, undefined, "grok");

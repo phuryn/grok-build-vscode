@@ -30,7 +30,7 @@ the message box, then **Settings**.
    ![A routine opened in Settings: its prompt, project, model and cadence, and the last four runs with links to their chats](../screenshots/routine.webp)
 
 Each run appears under its project with a name that starts with **[Routine]**. You
-can also open it from the routine, with **Ran — open session**. The **Recent** tab
+can also open it from the routine, with **Ran — open chat**. The **Recent** tab
 leaves routine chats out.
 
 Two more prompts to try:

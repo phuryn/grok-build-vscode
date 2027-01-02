@@ -49,7 +49,7 @@ describe("repo switcher DOM", () => {
     const { doc } = ready("/work/beta", "/work/alpha");
     const chip = doc.getElementById("repo-btn") as HTMLElement;
     expect(chip.classList.contains("browsing")).toBe(true);
-    expect(chip.title).toContain("live session is in /work/alpha");
+    expect(chip.title).toContain("live chat is in /work/alpha");
   });
 
   it("left-anchors the repo menu under the chip on a wide panel", () => {
@@ -96,7 +96,7 @@ describe("repo switcher DOM", () => {
 
     dispatch(window, { type: "historyReplay", active: true });
     expect(chip.disabled).toBe(true);
-    expect(chip.title).toContain("Loading conversation");
+    expect(chip.title).toContain("Loading chat");
 
     dispatch(window, { type: "historyReplay", active: false });
     expect(chip.disabled).toBe(false);

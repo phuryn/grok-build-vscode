@@ -24,6 +24,19 @@ const placeholders = (text: string) => (text.match(/\{\d+\}/g) || []).sort().joi
 const { keys, problems } = collect();
 
 describe("panel translations", () => {
+  it("uses chat for the app’s chats in panel and manifest text", () => {
+    const manifest = JSON.parse(readFileSync(path.join(root, "package.nls.json"), "utf8"));
+    const allowed = [
+      "session/prompt", // Request named by the two prompt timeouts.
+      "session/update", // Notification that resets the idle timeout.
+      "session/new", // Example request covered by the general timeout.
+      "session/set_model", // Model change covered by the same timeout.
+    ];
+    const settings = Object.values<string>(manifest).map(text =>
+      allowed.reduce((s, method) => s.replaceAll("`" + method + "`", ""), text));
+    expect([...keys, ...settings].filter(s => /\b(sessions?|conversations?)\b/i.test(s))).toEqual([]);
+  });
+
   it("every key is a string literal, so it can be collected", () => {
     expect(problems).toEqual([]);
   });
@@ -70,11 +83,11 @@ describe("panel translations", () => {
 });
 
 describe("handing the bundle to a page", () => {
-  const strings = { "Session history": "会话 <历史> & \"更多\"" };
+  const strings = { "Chats in this project": "会话 <历史> & \"更多\"" };
 
   it("shows English without a bundle or without the key", () => {
-    expect(webviewHtmlText(undefined)("Session history")).toBe("Session history");
-    expect(webviewHtmlText(strings)("New session")).toBe("New session");
+    expect(webviewHtmlText(undefined)("Chats in this project")).toBe("Chats in this project");
+    expect(webviewHtmlText(strings)("New chat")).toBe("New chat");
     expect(webviewHtmlText(strings)("toString")).toBe("toString");
     expect(webviewStringsScript(undefined, "n")).toBe("");
     expect(webviewStringsScript({}, "n")).toBe("");
@@ -82,7 +95,7 @@ describe("handing the bundle to a page", () => {
   });
 
   it("escapes a translation for the attribute it lands in", () => {
-    expect(webviewHtmlText(strings)("Session history")).toBe("会话 &lt;历史&gt; &amp; &quot;更多&quot;");
+    expect(webviewHtmlText(strings)("Chats in this project")).toBe("会话 &lt;历史&gt; &amp; &quot;更多&quot;");
   });
 
   it("cannot close its own script tag", () => {

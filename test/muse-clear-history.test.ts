@@ -41,7 +41,7 @@ it.each([
     }
     await host.clearAllSessions(cwd, origin, origin === "remote" ? "client" : undefined);
     expect(host.reportRequester).toHaveBeenCalledWith(origin === "remote" ? { clientId: "client" } : undefined, "warning",
-      "Muse Code history deletion is not supported, so its conversations were not cleared.");
+      "Muse Code history deletion is not supported, so its chats were not cleared.");
     expect(host.reportRequester.mock.calls.some((args: unknown[]) => args.includes("No history to clear."))).toBe(false);
     expect(host.disposeSession).not.toHaveBeenCalled();
     expect(host.refreshAdapterHistory).not.toHaveBeenCalled();

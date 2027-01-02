@@ -83,7 +83,7 @@ describe("DeepSeek renderer capabilities", () => {
   it("shows the locked choice and the new-session note without an action", () => {
     const h = setup(false, "default", true);
     expect(select(h).disabled).toBe(true);
-    expect(h.doc.getElementById("context-popover")!.textContent).toContain("Start a new session to use a different DeepSeek harness.");
+    expect(h.doc.getElementById("context-popover")!.textContent).toContain("Start a new chat to use a different DeepSeek harness.");
     expect(h.doc.querySelector('[data-deepseek-new-harness]')).toBeNull();
     expect(h.posted.some(m => m.type === "setDeepSeekHarness")).toBe(false);
   });

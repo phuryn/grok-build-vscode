@@ -199,7 +199,7 @@ describe("multi-provider review regressions", () => {
     expect(body).toContain("const adapterHistoryChecked = new Set<AcpProvider>()");
     expect(body).toContain("adapterHistoryChecked.add(provider)");
     expect(body).toContain("adapterEntriesEligibleForClear(");
-    const catchIdx = body.indexOf("history could not be checked, so its conversations were not cleared");
+    const catchIdx = body.indexOf("history could not be checked, so its chats were not cleared");
     const addIdx = body.indexOf("adapterHistoryChecked.add(provider)");
     const eligibleIdx = body.indexOf("adapterEntriesEligibleForClear(");
     const skipIdx = body.indexOf("if (!adapterHistoryChecked.has(provider)) continue");

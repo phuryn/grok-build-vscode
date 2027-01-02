@@ -96,7 +96,7 @@ type Source = {
 };
 
 function worktreeTranscriptPath(storage: string, id: string): string {
-  if (!isValidSessionId(id)) throw new Error("Invalid conversation id.");
+  if (!isValidSessionId(id)) throw new Error("Invalid chat id.");
   return path.join(storage, "worktree-history", id + ".md");
 }
 
@@ -171,7 +171,7 @@ export async function writeContinuationTranscript(storage: string, source: Sourc
   const contents = native || priorMarkdown || saved || replay;
   const trimmed = contents.trim();
   if (!trimmed || trimmed === header.trim()) {
-    throw new Error("Could not read the conversation to continue it.");
+    throw new Error("Could not read the chat to continue it.");
   }
   const dir = path.resolve(storage, "handoffs", randomUUID());
   const file = path.join(dir, native ? "transcript.jsonl" : "transcript.md");

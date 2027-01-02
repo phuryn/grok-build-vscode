@@ -174,7 +174,7 @@ try {
     assert.deepEqual(values, ["Teal", "Cloud"], `${fixture.name}: current project values`);
     await rail.screenshot({ path: path.join(out, `phase2-stage2-vscode-project-menu-${fixture.name}.png`) });
     await rail.keyboard.press("Escape");
-    await rail.locator('.rail-session .rail-action-btn[title="Session actions"]').first().click();
+    await rail.locator('.rail-session .rail-action-btn[title="Chat actions"]').first().click();
     await menu.waitFor();
     await rail.screenshot({ path: path.join(out, `phase2-stage2-vscode-session-menu-${fixture.name}.png`) });
     await rail.close();

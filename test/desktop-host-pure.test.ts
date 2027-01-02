@@ -1559,11 +1559,11 @@ describe("session export save dialog", () => {
   it("plans a save dialog that defaults to the suggested filename", () => {
     expect(planSuggestedSaveDialog("/work/repo/Rewind map.md", {
       filters: { Markdown: ["md"] },
-      title: "Export conversation",
+      title: "Export chat",
     })).toEqual({
       defaultPath: "/work/repo/Rewind map.md",
       filters: { Markdown: ["md"] },
-      title: "Export conversation",
+      title: "Export chat",
     });
   });
 
@@ -1584,7 +1584,7 @@ describe("session export save dialog", () => {
       suggestedFilename: "/work/repo/Rewind map.md",
       content: "# Rewind map\n",
       filters: { Markdown: ["md"] },
-      title: "Export conversation",
+      title: "Export chat",
       showSaveDialog: async (options) => {
         expect(options.defaultPath).toBe("/work/repo/Rewind map.md");
         expect(options.filters).toEqual({ Markdown: ["md"] });
@@ -1611,7 +1611,7 @@ describe("session export save dialog", () => {
 
   it("derives save-dialog filters and title from the suggested filename", () => {
     expect(saveFiltersForFilename("/work/repo/Rewind map.md")).toEqual({ Markdown: ["md"] });
-    expect(saveDialogTitleForFilename("/work/repo/Rewind map.md")).toBe("Export conversation");
+    expect(saveDialogTitleForFilename("/work/repo/Rewind map.md")).toBe("Export chat");
     expect(saveFiltersForFilename("Untitled.ps1")).toEqual({ PowerShell: ["ps1"] });
     expect(saveDialogTitleForFilename("Untitled.ps1")).toBe("Save as");
     expect(saveFiltersForFilename("src/foo.ts.diff")).toEqual({ Diff: ["diff"] });

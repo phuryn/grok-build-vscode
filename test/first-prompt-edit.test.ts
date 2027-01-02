@@ -114,7 +114,7 @@ it.each(["local", "remote"] as const)("opens a new %s chat on the same agent, mo
   expect((s.client as any).forkSession).not.toHaveBeenCalled();
   expect(host.reportRequester).toHaveBeenLastCalledWith(
     origin === "remote" ? expect.objectContaining({ clientId: "phone" }) : undefined, "info",
-    expect.stringContaining("Your prompt is in a new chat, ready to edit and send. The original conversation is unchanged and is in your session history as \"Parent\"."),
+    expect.stringContaining("Your prompt is in a new chat, ready to edit and send. The original chat is unchanged. Find it under Chats in this project as \"Parent\"."),
   );
 });
 

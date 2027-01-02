@@ -245,10 +245,10 @@ describe("compact composer disclosure", () => {
     expect(ring.parentElement).toBe(h.node("#session-head"));
     expect(h.node("#context-popover").parentElement).toBe(h.node("#session-head"));
     expect(h.doc.querySelector(".composer #donut, .compact-context-warning")).toBeNull();
-    for (const [used, percent, color] of [[0, 0, "green"], [62000, 62, "green"], [90000, 90, "yellow"], [90499, 90, "yellow"], [90500, 91, "red"], [100000, 100, "red"], [94000, 94, "red"]] as const) {
+    for (const [used, percent, color] of [[0, 0, "green"], [42000, 42, "green"], [62000, 62, "green"], [90000, 90, "yellow"], [90499, 90, "yellow"], [90500, 91, "red"], [100000, 100, "red"], [94000, 94, "red"]] as const) {
       h.post("contextUsage", { used, window: 100000 });
       expect(h.node("#donut-arc").getAttribute("stroke")).toContain(`charts-${color}`);
-      expect(h.node("#donut-label").textContent).toBe(String(percent));
+      expect(h.node("#donut-label").textContent).toBe(percent === 100 ? "100" : percent + "%");
       expect(ring.getAttribute("aria-label")).toContain(`(${percent}%)`);
     }
     expect(ring.getAttribute("aria-label")).toContain("94%");

@@ -723,7 +723,7 @@ describe("New session in the rail", () => {
     for (const button of buttons) {
       expect(button.hidden).toBe(false);
       expect(button.disabled).toBe(true);
-      expect(button.title).toBe("Available once the conversation has finished opening");
+      expect(button.title).toBe("Available when the chat opens");
       click(h.window, button);
     }
     expect(items(h.doc)).toHaveLength(0);
@@ -936,7 +936,7 @@ describe("New session in the rail", () => {
     for (const view of ["projects", "recent"]) {
       click(h.window, h.doc.getElementById(`rail-tab-${view}`)!);
       expect(h.doc.querySelectorAll(".rail-new-session")).toHaveLength(1);
-      expect(trigger(h.doc).textContent).toBe("New session");
+      expect(trigger(h.doc).textContent).toBe("New chat");
     }
   });
 
@@ -966,12 +966,12 @@ describe("New session in the rail", () => {
   it("closes the phone drawer from a project's own new-session button, like the top button", () => {
     const h = boot({ active: beta.cwd, selected: beta.cwd });
     const own = (title: string) => h.doc.querySelector<HTMLButtonElement>(`.rail-action-btn[title="${title}"]`)!;
-    click(h.window, own("New session here"));
+    click(h.window, own("New chat here"));
     expect(h.doc.body.classList.contains("rail-open")).toBe(false);
     expect(controls(h).map(({ type }) => type)).toEqual(["newSession"]);
     h.doc.body.classList.add("rail-open");
     h.posted.length = 0;
-    click(h.window, own("Switch to this project and start a new session"));
+    click(h.window, own("Switch to this project and start a new chat"));
     expect(h.doc.body.classList.contains("rail-open")).toBe(false);
     expect(controls(h)).toEqual([{ type: "selectRepo", cwd: alpha.cwd }]);
     expect(h.bridgeIntents).toEqual([alpha.cwd]);

@@ -11,7 +11,7 @@ export type ModeId = MuseModeId | "plan" | "auto" | "askApproval" | "acceptEdits
 export const MUSE_MODE_PREF_KEY = "grok.defaultMuseMode";
 export const CODEX_ASK_APPROVAL_PREF_KEY = "grok.codexAskApproval";
 export const CODEX_MODE_WAITS_FOR_PLAN = "Answer the plan first. Codex implements it with the access it had when planning began. To implement it with approvals, choose No on the plan, switch modes, then ask Codex to implement the plan.";
-export const MUSE_CLOUD_ON_REQUEST_UNAVAILABLE = "Muse On request is unavailable on cloud machines. Open this conversation on a desktop to change its mode, or start a new cloud conversation in Prompt unmatched.";
+export const MUSE_CLOUD_ON_REQUEST_UNAVAILABLE = "Muse On request is unavailable on cloud machines. Open this chat on a desktop to change its mode, or start a new cloud chat in Prompt unmatched.";
 export const MUSE_WINDOWS_ON_REQUEST_UNAVAILABLE = "Muse On request is unavailable on Windows because Muse's shell sandbox cannot run there. Use Prompt unmatched or Allow all.";
 export type MuseSandboxUnavailable = "cloud" | "windows" | undefined;
 export function museSandboxUnavailable(isCloud: boolean, platform: NodeJS.Platform = process.platform): MuseSandboxUnavailable {
@@ -29,7 +29,7 @@ export function resolvedDefaultMode(provider: string, remembered: string | undef
   if (provider === "claude") return "auto";
   return cohort === "new" && ["grok", "agy", "muse"].includes(provider) ? "yolo" : "agent";
 }
-export const MUSE_ON_REQUEST_UNAVAILABLE = "On request requires the shell sandbox. Switch to Prompt unmatched, enable Shell sandbox in Settings → Providers → Muse Code, then start a new conversation.";
+export const MUSE_ON_REQUEST_UNAVAILABLE = "On request requires the shell sandbox. Switch to Prompt unmatched, enable Shell sandbox in Settings → Providers → Muse Code, then start a new chat.";
 export const MUSE_AUTO_REVIEW_LOCKED = "Start a new chat to change approval mode.";
 export const MUSE_AUTO_REVIEW_NEW_CHAT = "Choose Auto-review before sending the first message in a new chat.";
 

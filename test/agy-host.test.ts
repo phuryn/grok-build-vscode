@@ -770,7 +770,7 @@ describe("Text forks through the host and an ACP subprocess", () => {
       const sessionFrames = origin === "remote" ? sidebar.sendRemoteClient.mock.calls.map(([, frame]) => frame) : frames(sidebar.postLocal);
       expect(sessionFrames).toContainEqual(expect.objectContaining({ type: "sessionName", sessionId: id, hasHistory: true }));
       expect(sidebar.reportRequester).toHaveBeenLastCalledWith(origin === "remote" ? expect.objectContaining({ clientId: "phone" }) : undefined,
-        "info", expect.stringContaining("DeepSeek can't branch a conversation, so it got"));
+        "info", expect.stringContaining("DeepSeek can't branch a chat, so it got"));
     }
     if (action.endsWith("edit")) {
       expect(sidebar.sendRemoteClient.mock.calls.map(([, frame]) => frame)).toContainEqual({
@@ -938,7 +938,7 @@ describe("Text forks through the host and an ACP subprocess", () => {
     expect(saved.agyForkHandoff).not.toContain("Second prompt");
     expect(saved.agyForkHandoff).not.toContain("Private thinking");
     expect(sidebar.reportRequester).toHaveBeenCalledWith(requester, "info",
-      "Forked into \"(Fork) Source\". Antigravity can't branch a conversation, so it got the conversation up to that reply as text. The original conversation is unchanged and is in your session history as \"Source\". Files on disk were not touched.");
+      "Forked into \"(Fork) Source\". Antigravity can't branch a chat, so it got the chat up to that reply as text. The original chat is unchanged. Find it under Chats in this project as \"Source\". Files on disk were not touched.");
     expect(copy.userMessageCount).toBe(0);
     expect(parent.activeSessionId).toBe(parentId);
     if (where === "live") {
@@ -971,7 +971,7 @@ describe("Text forks through the host and an ACP subprocess", () => {
       expect(sidebar.memento[metaKey][edited].agyForkHandoff).toBe(saved.agyForkHandoff);
       expect(sidebar.postLocal.mock.calls).toContainEqual([{ type: "restoreComposer", sessionId: edited, text: "Second prompt", draft: true }]);
       expect(sidebar.reportRequester).toHaveBeenLastCalledWith(requester, "info", expect.stringContaining(
-        "so it got the turns before your edit as text. The original conversation is unchanged and is in your session history as \"Source\". Files on disk were not touched. Attachments stay with the original message. Add them again if needed."));
+        "so it got the turns before your edit as text. The original chat is unchanged. Find it under Chats in this project as \"Source\". Files on disk were not touched. Attachments stay with the original message. Add them again if needed."));
     }
   });
 
@@ -989,7 +989,7 @@ describe("Text forks through the host and an ACP subprocess", () => {
     const id = sidebar.focused.activeSessionId;
     const handoff = sidebar.memento[metaKey][id].agyForkHandoff;
     expect(handoff).toContain("User: Last original question");
-    expect(sidebar.reportRequester).toHaveBeenLastCalledWith(undefined, "info", expect.stringContaining("so it got the conversation as text."));
+    expect(sidebar.reportRequester).toHaveBeenLastCalledWith(undefined, "info", expect.stringContaining("so it got the chat as text."));
     for (const client of clients) {
       client.removeAllListeners();
       await client.dispose();

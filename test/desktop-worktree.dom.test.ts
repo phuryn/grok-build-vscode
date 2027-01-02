@@ -163,11 +163,11 @@ it("uses the same chip in VS Code and clears the draft only after the handoff", 
   expect(input.readOnly).toBe(false);
   click(h.window, h.doc.querySelector("#send-btn")!);
   dispatch(h.window, { type: "desktopWorktreeState", sessionId: "chat", state: "done", sent: true,
-    windowStatus: "Session started in a new window." });
+    windowStatus: "Chat started in a new window." });
   expect(input.value).toBe("");
   expect(input.readOnly).toBe(false);
   expect(h.doc.querySelectorAll(".session-context-banner")).toHaveLength(1);
-  expect(h.doc.querySelector(".session-context-banner")?.textContent).toBe("Session started in a new window.");
+  expect(h.doc.querySelector(".session-context-banner")?.textContent).toBe("Chat started in a new window.");
   dispatch(h.window, { type: "clearMessages" });
   expect(h.doc.querySelector(".session-context-banner")).toBeNull();
 });

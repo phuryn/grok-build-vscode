@@ -281,7 +281,7 @@ it("routes desktop chats and keeps them usable through Files, overlays, and resi
     await page.locator("#messages .msg.user").filter({ hasText: mainSession.title }).waitFor({ timeout: 15_000 });
     const openBeside = async () => {
       await railRow(paneSession.id).hover();
-      await railRow(paneSession.id).getByRole("button", { name: "Session actions" }).click();
+      await railRow(paneSession.id).getByRole("button", { name: "Chat actions" }).click();
       await page.getByRole("menuitem", { name: "Open to the side", exact: true }).click();
     };
     await railRow(paneSession.id).click({ modifiers: [process.platform === "darwin" ? "Meta" : "Control"] });

@@ -181,6 +181,19 @@ it("includes the selected recipient in the snapshot of a promoted pane", () => {
   expect((h.window as any).__grokLockPaneForPromotion()?.text).toContain(handle);
 });
 
+it("shows an old host’s unnamed chat in autocomplete and inserts its visible name", () => {
+  const h = bootWebview({ vscode: true });
+  dispatch(h.window, { type: "initialState", capabilities: { chatMentions: true } });
+  const input = typeInComposer(h, "Tell @New");
+  dispatch(h.window, {
+    type: "mentionResults", query: "New", chatQueryId: mentionQueries(h).at(-1)?.chatQueryId,
+    chats: [{ title: "New session", handle: "11111111-1111-4111-8111-111111111111", project: "acme", harness: "Grok" }],
+  });
+  expect(h.doc.getElementById("mention-popover")!.textContent).toContain("New chat");
+  key(h, "Enter");
+  expect(input.value).toBe("Tell @New chat ");
+});
+
 it("keeps the selected chat handle through Send, Copy, replay and Edit", () => {
   const h = bootWebview({ vscode: true });
   dispatch(h.window, { type: "initialState", capabilities: { chatMentions: true } });

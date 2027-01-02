@@ -48,7 +48,7 @@ it("names New immediately and puts the previous name back on refusal", async () 
   const title = () => h.doc.getElementById("session-head-title")!.textContent;
   expect(title()).toBe("Conversation");
   h.start();
-  expect(title()).toBe("New session");
+  expect(title()).toBe("New chat");
   h.frame({ type: "error", text: "AFK Pilot: newSession failed — Try again." });
   expect(title()).toBe("Conversation");
   await h.window.happyDOM.close();
@@ -183,7 +183,7 @@ it("keeps a superseded replay behind New until the next clear", async () => {
   const bubble = h.doc.querySelector<HTMLElement>(".msg.user");
   expect(bubble?.textContent).toContain("Other prompt");
   expect(display(".msg.user")).toBe("none");
-  expect(h.doc.getElementById("session-head-title")!.textContent).toBe("New session");
+  expect(h.doc.getElementById("session-head-title")!.textContent).toBe("New chat");
   h.frame(clear);
   await new Promise<void>(resolve => h.window.requestAnimationFrame(() => resolve()));
   expect(bubble?.isConnected).toBe(false);

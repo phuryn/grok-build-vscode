@@ -678,7 +678,8 @@ const LAST_CONVERSATION_KEY = "grok.lastConversation";
 // Older booleans included silent credential-probe promotions. Never import them.
 const PROVIDER_CONNECTIONS_KEY = "grok.providerConnections.v2";
 const PROVIDER_MODEL_CACHE_KEY = "grok.providerModelCache";
-const { modelDisplayName } = require("../media/webview-helpers.js") as {
+const { modelDisplayName, chatDisplayName } = require("../media/webview-helpers.js") as {
+  chatDisplayName(name: string, unnamed?: string): string;
   modelDisplayName(model: string, models?: readonly { modelId: string; name?: string }[]): string;
 };
 /** The last window each model reported (model-context-windows.ts). */
@@ -4885,11 +4886,15 @@ export class GrokSidebar {
   }
 
   private editorChatTitle(session: Session): string {
+    return chatDisplayName(this.rawEditorChatTitle(session), this.l10n("New chat"));
+  }
+
+  private rawEditorChatTitle(session: Session): string {
     if (!session.activeSessionId || !session.hasHistory) {
       const name = session.activeSessionId
         ? this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})[session.activeSessionId]?.customName
         : undefined;
-      return name || this.l10n("New session");
+      return name || "New session";
     }
     return this.sessionCache.get(session.activeSessionId)?.entry.displayName
       || [...this.allAdapterCatalogs()].flat().find(entry => entry.id === session.activeSessionId)?.displayName
@@ -4934,7 +4939,7 @@ export class GrokSidebar {
       }
       const session = this.sessionForResume(id, cwd);
       if (!session) {
-        void this.host.showInformationMessage(this.l10n("Could not open this conversation."));
+        void this.host.showInformationMessage(this.l10n("Could not open this chat."));
         return;
       }
       const tab = this.showEditorConversation(session, this.reusableEditor(reuse), id);
@@ -5139,7 +5144,7 @@ export class GrokSidebar {
     try {
       for (const key of saved.panes) {
         const record = this.context.workspaceState?.get<EditorChatState>(EDITOR_CHAT_STATE + key);
-        const panel = this.openConversationPanel(record?.title ?? this.l10n("New session"));
+        const panel = this.openConversationPanel(chatDisplayName(record?.title ?? "New session", this.l10n("New chat")));
         if (panel) this.restoreEditorConversation(panel, { editorChatRestoreKey: key });
       }
       const last = [...this.editorChats].find(tab => tab.restoreKey === saved.lastUsed);
@@ -5326,7 +5331,7 @@ export class GrokSidebar {
             postChrome({ type: "setBusy", ...(started ? rehydrateBusyChrome(session) : { value: false }) });
           }
           if (tab.panel.visible || (tab.promoted && this.focused === session)) this.markRead(session);
-          if (failure) postChrome({ type: "error", text: this.l10n("Could not complete the conversation action.") });
+          if (failure) postChrome({ type: "error", text: this.l10n("Could not complete the chat action.") });
         } else {
           this.pool.delete(session);
           if (!tab.promoted) session.activeSessionId = undefined;
@@ -5342,8 +5347,8 @@ export class GrokSidebar {
 
   private editorRestoreError(hasDraft: boolean): string {
     return hasDraft
-      ? this.l10n("Could not restore this conversation. You can copy your draft or open a new chat.")
-      : this.l10n("Could not open this conversation.");
+      ? this.l10n("Could not restore this chat. You can copy your draft or open a new chat.")
+      : this.l10n("Could not open this chat.");
   }
 
   private attachEditorChat(tab: EditorChatTab): void {
@@ -5392,7 +5397,7 @@ export class GrokSidebar {
   }
 
   private reportEditorChatFailure(tab: EditorChatTab): void {
-    const text = this.l10n("Could not complete the conversation action.");
+    const text = this.l10n("Could not complete the chat action.");
     if (this.editorChats.has(tab)) void tab.panel.webview.postMessage({ type: "error", text });
   }
 
@@ -5686,7 +5691,7 @@ export class GrokSidebar {
       if (!opts?.quiet) {
         void this.host.showWarningMessage(
           `That file is outside ${path.basename(sessionRoot) || "this project"}, which is where ` +
-            "this conversation is running. Open a conversation in its project first.",
+            "this chat is running. Open a chat in its project first.",
         );
       }
       return false;
@@ -5719,7 +5724,7 @@ export class GrokSidebar {
     if (!session.client || !session.client.availableModels.length) {
       // A starting session has a client and no catalog yet: the picker stays
       // shut until it has one, the same as the composer's model chip.
-      this.host.showInformationMessage(session.client ? "Models are still loading." : "Start a session first.");
+      this.host.showInformationMessage(session.client ? "Models are still loading." : "Start a chat first.");
       return;
     }
     const models = this.modelsForSession(
@@ -5743,7 +5748,7 @@ export class GrokSidebar {
       const sessionId = session.activeSessionId;
       const label = this.l10n("Continue");
       const detail = session.hasHistory || (this.sessionHasConversation(session) && !this.continuationMeta(sessionId)?.continuedFrom)
-        ? this.l10n("{0} picks up this conversation in a new chat. This chat becomes read-only.").replace("{0}", providerDisplayName(picked.provider))
+        ? this.l10n("{0} will continue in a new chat. This one becomes read-only.").replace("{0}", providerDisplayName(picked.provider))
         : this.l10n("Your draft moves to a new chat.");
       const ok = await this.confirmHostExecute(this.l10n("Continue with {0}?").replace("{0}", picked.label), detail, label);
       if (!ok || session.activeSessionId !== sessionId) return;
@@ -5850,11 +5855,11 @@ export class GrokSidebar {
         this.reportRequester(
           requester,
           "warning",
-          "Switching to this model requires restarting the conversation from the VS Code view.",
+          "Switching to this model requires restarting the chat from the VS Code view.",
         );
         return;
       }
-      const mode = await this.pickRestartMode("Switching to this model requires a new session.", session);
+      const mode = await this.pickRestartMode("Switching to this model requires a new chat.", session);
       if (!mode) return; // dismissed — keep the current model
       await this.rememberGrokConfig("defaultModel", modelId);
       await this.restartSession(mode, session);
@@ -5976,7 +5981,7 @@ export class GrokSidebar {
     if (!id || session.priming || sessionHasWorkInFlight(session) || session.replaying
       || session.suppressContent || agentAwaitsPermission(session) || session.forkInFlight
       || session.client?.contextWindowSelection?.changing) {
-      this.reportRequester(requester, "warning", this.l10n("Wait for the current turn or session setup to finish before switching providers."));
+      this.reportRequester(requester, "warning", this.l10n("Wait for the current turn or chat setup to finish before switching providers."));
       return;
     }
     if (!this.connectedProviders().includes(provider)) {
@@ -6035,7 +6040,7 @@ export class GrokSidebar {
       if (!prompt) {
         let buffer = session.buffer;
         if (session.provider === "vibe") {
-          if (!session.client) throw new Error("Open this Vibe conversation before continuing it.");
+          if (!session.client) throw new Error("Open this Vibe chat before continuing it.");
           buffer = vibeContinuationTranscript(await session.client.readVibeReplay());
         }
         file = await writeContinuationTranscript(storage, {
@@ -6201,11 +6206,11 @@ export class GrokSidebar {
       this.reportRequester(
         requester,
         "warning",
-        "Changing reasoning effort here requires restarting the conversation from the VS Code view.",
+        "Changing reasoning effort here requires restarting the chat from the VS Code view.",
       );
       return;
     }
-    const mode = await this.pickRestartMode("Changing reasoning effort requires restarting the session.", session);
+    const mode = await this.pickRestartMode("Changing reasoning effort requires restarting the chat.", session);
     if (!mode) return; // dismissed — leave the remembered effort untouched
     await this.rememberProviderEffort(session.provider, newLevel, session.client?.currentModelId);
     await this.restartSession(mode, session);
@@ -6219,7 +6224,7 @@ export class GrokSidebar {
     const tab = this.lastEditorChat;
     if (!tab) return false;
     if (!tab.ready) {
-      void this.host.showInformationMessage(this.l10n("Wait for the conversation to finish opening."));
+      void this.host.showInformationMessage(this.l10n("Wait for the chat to open."));
       return true;
     }
     tab.panel.reveal();
@@ -6234,8 +6239,8 @@ export class GrokSidebar {
     // fills, so the usual hint would send the user to a command that is not there.
     const provider = (tab?.session ?? this.focused).provider;
     void this.host.showInformationMessage(this.l10n(provider === "deepseek"
-      ? "DeepSeek compacts the conversation on its own as it fills. It has no /compact command."
-      : "Type /compact in the composer to compress the conversation."));
+      ? "DeepSeek compacts the chat on its own as it fills. It has no /compact command."
+      : "Type /compact in the composer to compress the chat."));
   }
 
   /**
@@ -6606,7 +6611,7 @@ Only continue if you trust this code.`,
     void this.state.update(ALWAYS_APPROVE_NOTICE_KEY, true);
     const OPEN = "Open config.toml";
     void this.host.showInformationMessage(
-      'Grok: "always-approve" is set in your grok config.toml, so tool actions are auto-approved for every session (CLI and extension). The mode shows "Auto accept" to reflect this — the extension can\'t override a global config setting per-session.',
+      'Grok: "always-approve" is set in your grok config.toml, so tool actions are auto-approved for every chat (CLI and extension). The mode shows "Auto accept" to reflect this — the extension can\'t override a global config setting per-chat.',
       OPEN,
     ).then((pick) => {
       if (pick !== OPEN) return;
@@ -7105,7 +7110,7 @@ Only continue if you trust this code.`,
         type: "error",
         text:
           "Could not finish leaving unavailable Plan mode promptly. " +
-          "Write and terminal actions remain blocked for safety; start a new session if recovery does not complete.",
+          "Write and terminal actions remain blocked for safety; start a new chat if recovery does not complete.",
       });
     }, 10_000);
 
@@ -7129,7 +7134,7 @@ Only continue if you trust this code.`,
         type: "error",
         text:
           `Could not leave unavailable Plan mode: ${e?.message ?? e}. ` +
-          "Write and terminal actions remain blocked for safety. Update Grok Build or start a new session.",
+          "Write and terminal actions remain blocked for safety. Update Grok Build or start a new chat.",
       });
     });
   }
@@ -7418,7 +7423,7 @@ Only continue if you trust this code.`,
         // to show. Reads after the collapsed card's verb, which is "Answered"
         // because the card carries no option the renderer can name; nobody
         // answered it, so the title is where the reason has to live too.
-        const title = `${command} — auto-approved for this session`;
+        const title = `${command} — auto-approved for this chat`;
         session.pendingPermissions.set(req.id, createPendingPermission({
           title, toolCallId: req.toolCall?.toolCallId, toolKind: req.toolCall?.kind,
           options: [allowOnce],
@@ -7444,7 +7449,7 @@ Only continue if you trust this code.`,
       let optionId = "grok-build:allow-command-session";
       while (req.options.some((o) => o.optionId === optionId)) optionId += ":host";
       commandGrant = { optionId, allowOnceId: allowOnce.optionId, programs: ungranted };
-      options.push({ optionId, kind: "allow_always", name: `Yes, and allow ${ungranted.map((p) => JSON.stringify(p)).join(", ")} this session` });
+      options.push({ optionId, kind: "allow_always", name: `Yes, and allow ${ungranted.map((p) => JSON.stringify(p)).join(", ")} this chat` });
     }
     // Remember it so the answer can be persisted for replay on resume.
     const visibleOptions = permissionOptionsForPlan(
@@ -7600,7 +7605,7 @@ Only continue if you trust this code.`,
       alerts.show({
         kind,
         title: DESK_ALERT_TITLES[kind],
-        body: `${project} · ${label(this.sessionDisplayName(session)) || "Conversation"}`,
+        body: `${project} · ${label(chatDisplayName(this.sessionDisplayName(session))) || "Chat"}`,
         open: async () => {
           const tab = [...(this.editorChats ?? [])].find(tab => tab.session.activeSessionId === id);
           if (tab) {
@@ -8059,7 +8064,7 @@ Only continue if you trust this code.`,
       if (!stopped) return;
       reason = `${providerDisplayName(session.provider)} stopped. Your message is still queued.`;
       if (operation.aborted || !current() || turnIsInFlight(session)) return;
-      reason = "Couldn't confirm the new message. Check the conversation before sending again.";
+      reason = "Couldn't confirm the new message. Check the chat before sending again.";
       operation.phase = "sending";
       session.queuedSendPaused = false;
       const canDispatch = () => !operation.aborted && current() && this.queueDeliveryAllowed(session, entries);
@@ -8119,7 +8124,7 @@ Only continue if you trust this code.`,
     const authored = text ?? "";
     const warn = (message: string) => this.reportQueuedSteerRefusal(session, requester, message);
     if (session.stopAndSend) {
-      if (fromQueue) warn(this.l10n("The queued messages for {0} are already being prepared to send. Check the conversation."));
+      if (fromQueue) warn(this.l10n("The queued messages for {0} are already being prepared to send. Check the chat."));
       else this.divertRacingSend(session, authored, false, this.composerChipsForSend(session, requestedChips));
       return;
     }
@@ -8130,7 +8135,7 @@ Only continue if you trust this code.`,
         return;
       }
       if (session.queuedSendCommit) {
-        warn(this.l10n("The queued messages for {0} are already being prepared to send. Check the conversation."));
+        warn(this.l10n("The queued messages for {0} are already being prepared to send. Check the chat."));
         return;
       }
       if (entries ? entries.some(item => !session.queuedSends.includes(item))
@@ -8246,7 +8251,7 @@ Only continue if you trust this code.`,
         retireReceipt?.();
         client.off("exit", op.close);
         if (!acknowledged && dispatched) {
-          this.reportRequester(requester, "warning", "The agent could not confirm delivery. Check the conversation before sending again.");
+          this.reportRequester(requester, "warning", "The agent could not confirm delivery. Check the chat before sending again.");
         }
         if (!acknowledged && current()) {
           if (replacement && (dispatched || steerTurn.stopRequested)) {
@@ -8387,7 +8392,7 @@ Only continue if you trust this code.`,
           })
           || !cwdIsAuthorized(this.sessionCwd(session), this.authorizedSessionCwds(), pathsEqual))) {
         retainForReview();
-        warn(this.l10n("The conversation with {0} changed. Your queued messages are paused."));
+        warn(this.l10n("The chat with {0} changed. Your queued messages are paused."));
         return;
       }
       const waiting = fromQueue && this.queuedSteerWaitReason(session);
@@ -8434,7 +8439,7 @@ Only continue if you trust this code.`,
         if (dispatched && typeof error?.code !== "number") {
           if (replacement) { op.close(); return; }
           if (current()) retainForReview();
-          this.reportRequester(requester, "warning", "The agent could not confirm delivery. Check the conversation before sending again.");
+          this.reportRequester(requester, "warning", "The agent could not confirm delivery. Check the chat before sending again.");
           return;
         }
         result = "failed";
@@ -8581,13 +8586,13 @@ Only continue if you trust this code.`,
     }
     if (!session.liveFeedbackEligible) {
       revert();
-      this.reportRequester(requester, "warning", "Only the latest reply in this session can be rated.");
+      this.reportRequester(requester, "warning", "Only the latest reply in this chat can be rated.");
       return;
     }
     const client = session.client;
     if (!client?.sessionId) {
       revert();
-      this.reportRequester(requester, "warning", "Start a Grok session before rating a turn.");
+      this.reportRequester(requester, "warning", "Start a Grok chat before rating a turn.");
       return;
     }
     try {
@@ -8674,8 +8679,8 @@ Only continue if you trust this code.`,
     this.reportRequester(
       requester,
       "info",
-      "Your prompt is in a new chat, ready to edit and send. The original conversation is unchanged"
-        + (parentName ? ` and is in your session history as "${parentName}".` : " and is in your session history.")
+      "Your prompt is in a new chat, ready to edit and send. The original chat is unchanged"
+        + (parentName ? `. Find it under Chats in this project as "${chatDisplayName(parentName)}".` : ". Find it under Chats in this project.")
         + " Attachments stay with the original message. Add them again if needed.",
     );
   }
@@ -8740,7 +8745,7 @@ Only continue if you trust this code.`,
 
   private async recordProviderContinuation(session: Session, continuation: SessionContinuation, modelId: string | undefined): Promise<void> {
     const id = session.activeSessionId;
-    if (!id) throw new Error("The provider did not return a session id.");
+    if (!id) throw new Error("The provider did not return a chat id.");
     const { parent, name, file, prompt } = continuation;
     const worktree = session.worktree;
     await this.updateSessionMeta(current => ({
@@ -8813,7 +8818,7 @@ Only continue if you trust this code.`,
     const textFork = usesTextFork(provider);
     if (this.needsReopen(session, requester)) return;
     if (!parentId || (!session.client && !textFork)) {
-      this.reportRequester(requester, "warning", "Start a session before forking it.");
+      this.reportRequester(requester, "warning", "Start a chat before forking it.");
       return;
     }
     const turnFork = textFork || session.client?.supportsTurnFork?.() === true;
@@ -8822,12 +8827,12 @@ Only continue if you trust this code.`,
       this.reportRequester(
         requester,
         "info",
-        `${providerDisplayName(session.provider)} can't continue a conversation in a new chat yet.`,
+        `${providerDisplayName(session.provider)} can't branch a chat yet.`,
       );
       return;
     }
     if (!session.hasHistory) {
-      this.reportRequester(requester, "info", "Nothing to fork yet — this session has no conversation.");
+      this.reportRequester(requester, "info", "Nothing to fork yet — this chat is empty.");
       return;
     }
     if (provider === "deepseek" && !this.deepseekHasTranscript(session)) {
@@ -8838,7 +8843,7 @@ Only continue if you trust this code.`,
       return void this.reportRequester(requester, "warning", "Wait for the current turn to finish before continuing in a new chat.");
     }
     if (session.forkInFlight) {
-      return void this.reportRequester(requester, "info", "A new chat is already being created from this conversation.");
+      return void this.reportRequester(requester, "info", "A new branch of this chat is already opening.");
     }
     const handoffCut = textFork && point
       ? buildAgyForkHandoff(session.buffer, { id: point.messageId, edit: point.draft !== undefined }, provider === "deepseek" ? { deepseek: true } : undefined)
@@ -8900,7 +8905,7 @@ Only continue if you trust this code.`,
           requester,
           "warning",
           provider === "grok" ? "Forking needs a newer Grok Build CLI. Update via Settings → About."
-            : "This agent can't continue a conversation in a new chat.",
+            : "This agent can't branch a chat.",
         );
         return;
       }
@@ -8968,8 +8973,8 @@ Only continue if you trust this code.`,
         requester,
         "info",
         agy ? this.textForkNotice(provider, forkName, parentName, point) :
-        `Forked into "${forkName}". The original conversation is unchanged and is in your session history` +
-          (parentName ? ` as "${parentName}"` : "") +
+        `Forked into "${forkName}". The original chat is unchanged. Find it under Chats in this project` +
+          (parentName ? ` as "${chatDisplayName(parentName)}"` : "") +
           ". Files on disk were not touched." +
           (point?.draft !== undefined ? " Attachments stay with the original message. Add them again if needed." : ""),
       );
@@ -9017,10 +9022,10 @@ Only continue if you trust this code.`,
   }
 
   private textForkNotice(provider: AcpProvider, name: string, parent: string, point?: Extract<WebviewMsg, { type: "forkAtReply" }>): string {
-    const context = point ? point.draft === undefined ? "the conversation up to that reply as text." : "the turns before your edit as text."
-      : "the conversation as text.";
-    return `Forked into "${name}". ${providerDisplayName(provider)} can't branch a conversation, so it got ${context} The original conversation is unchanged and is in your session history`
-      + (parent ? ` as "${parent}"` : "") + ". Files on disk were not touched."
+    const context = point ? point.draft === undefined ? "the chat up to that reply as text." : "the turns before your edit as text."
+      : "the chat as text.";
+    return `Forked into "${name}". ${providerDisplayName(provider)} can't branch a chat, so it got ${context} The original chat is unchanged. Find it under Chats in this project`
+      + (parent ? ` as "${chatDisplayName(parent)}"` : "") + ". Files on disk were not touched."
       + (point?.draft !== undefined ? " Attachments stay with the original message. Add them again if needed." : "");
   }
 
@@ -9115,7 +9120,7 @@ Only continue if you trust this code.`,
     keepFiles = false,
   ): Promise<void> {
     if (!session.client || !session.activeSessionId) {
-      return void this.reportRequester(requester, "warning", "Start a session before editing a message.");
+      return void this.reportRequester(requester, "warning", "Start a chat before editing a message.");
     }
     if (session.status === "working" || session.status === "needs-you") {
       // Name the state. "Wait for the current turn" is useless when the turn
@@ -9164,7 +9169,7 @@ Only continue if you trust this code.`,
         return void this.reportRequester(
           requester,
           "warning",
-          "Grok's restore points no longer line up with this conversation, so rewinding could remove the wrong turn. Reload the window and try again.",
+          "Grok's restore points no longer line up with this chat, so rewinding could remove the wrong turn. Reload the window and try again.",
         );
       }
       const target = resolveEditRewindTarget(points, userBubbleIndex);
@@ -9201,7 +9206,7 @@ Only continue if you trust this code.`,
       ) {
         return void this.reportRequester(
           requester, "warning",
-          "Edit cancelled because the conversation changed or another turn started. Nothing was rewound. Try Edit again when the conversation is idle.",
+          "Edit cancelled because the chat changed or another turn started. Nothing was rewound. Try Edit again when the chat is idle.",
         );
       }
       queueBeforeRewind = session.queuedSends;
@@ -9362,7 +9367,7 @@ Only continue if you trust this code.`,
       tab?.panel.reveal();
     }
     if (session.idlePreviewId || !session.client || !session.activeSessionId) {
-      return void this.reportRequester(requester, "warning", "Start a session before rewinding it.");
+      return void this.reportRequester(requester, "warning", "Start a chat before rewinding it.");
     }
     if (session.status === "working" || session.status === "needs-you") {
       return void this.reportRequester(
@@ -9372,7 +9377,7 @@ Only continue if you trust this code.`,
       );
     }
     if (!session.hasHistory) {
-      return void this.reportRequester(requester, "info", "Nothing to rewind yet — this session has no conversation.");
+      return void this.reportRequester(requester, "info", "Nothing to rewind yet — this chat is empty.");
     }
     const { client, gen, activeSessionId, userMessageCount } = session;
     let queueBeforeRewind: Session["queuedSends"] | undefined;
@@ -9396,7 +9401,7 @@ Only continue if you trust this code.`,
         return void this.reportRequester(
           requester,
           "warning",
-          "Grok's restore points no longer line up with this conversation, so rewinding could remove the wrong turn. Reload the window and try again.",
+          "Grok's restore points no longer line up with this chat, so rewinding could remove the wrong turn. Reload the window and try again.",
         );
       }
       let target: ReturnType<typeof resolveUserBubbleRewind> = null;
@@ -9474,7 +9479,7 @@ Only continue if you trust this code.`,
       ) {
         return void this.reportRequester(
           requester, "warning",
-          "Rewind cancelled because the conversation changed or another turn started. Nothing was rewound. Try Rewind again when the conversation is idle.",
+          "Rewind cancelled because the chat changed or another turn started. Nothing was rewound. Try Rewind again when the chat is idle.",
         );
       }
       queueBeforeRewind = session.queuedSends;
@@ -9645,12 +9650,12 @@ Only continue if you trust this code.`,
     let tab = opts?.tab ?? (!opts ? this.lastEditorChat : undefined);
     const session = source ?? tab?.session ?? this.focused;
     if (this.appPurpose() !== "coding" || !this.managedWorktreePreferences().enabled) {
-      void this.host.showInformationMessage(this.l10n("Enable Worktrees in Coding settings to start a worktree session."));
+      void this.host.showInformationMessage(this.l10n("Enable Worktrees in Coding settings to start a worktree chat."));
       return;
     }
     const project = !session.worktree && this.desktopWorktreeProject(session);
     if (!project) {
-      void this.host.showWarningMessage(this.l10n("Open a Git project folder to start a worktree session."));
+      void this.host.showWarningMessage(this.l10n("Open a Git project folder to start a worktree chat."));
       return;
     }
     await this.rememberWorktreeWhere(project, "worktree");
@@ -9716,14 +9721,14 @@ Only continue if you trust this code.`,
     const wt = session.worktree;
     if (!wt) {
       return void this.host.showInformationMessage(
-        "This session is not in a worktree. Start one with AFK Pilot: New Worktree Session.",
+        "This chat is not in a worktree. Start one with AFK Pilot: New Worktree Chat.",
       );
     }
     if (wt.managedId) {
       return void this.host.showInformationMessage(this.l10n("Merge this worktree's branch with Git."));
     }
     if (!session.client?.sessionId) {
-      return void this.host.showWarningMessage("Start the session before applying its worktree.");
+      return void this.host.showWarningMessage("Start the chat before applying its worktree.");
     }
     if (!skipConfirm) {
       const ok = await this.host.showWarningMessage(
@@ -9759,7 +9764,7 @@ Only continue if you trust this code.`,
     }
     const wt = session.worktree;
     if (!wt) {
-      return void this.host.showInformationMessage("This session is not in a worktree.");
+      return void this.host.showInformationMessage("This chat is not in a worktree.");
     }
     if (wt.managedId) {
       return void this.host.showInformationMessage(this.l10n("Remove this worktree from Worktrees in Coding settings."));
@@ -9903,7 +9908,7 @@ Only continue if you trust this code.`,
         this.remoteClients.deleteActive(holder);
         this.sendRemoteClient(holder, {
           type: "error",
-          text: `Worktree "${wt.label}" was removed in VS Code, so that conversation ended. This tab now has a fresh session in its selected repository.`,
+          text: `Worktree "${wt.label}" was removed in VS Code, so that chat ended. This tab now has a fresh chat in its selected repository.`,
         });
         for (const message of this.buildRemoteSnapshot(holder)) this.sendRemoteClient(holder, message);
       }
@@ -11905,7 +11910,7 @@ Only continue if you trust this code.`,
       const many = working.length > 1;
       const ok = await this.host.showWarningMessage(
         `Hide "${path.basename(cwd)}"?\n\n` +
-          `${many ? `${working.length} conversations are` : "A conversation is"} still working. ` +
+          `${many ? `${working.length} chats are` : "A chat is"} still working. ` +
           `Hiding it ends ${many ? "them" : "it"} and discards the turn in progress.`,
         { modal: true },
         "Hide anyway",
@@ -12018,7 +12023,7 @@ Only continue if you trust this code.`,
       // away. Stopping the turn is one tap, and it is the user's call to make.
       const many = working.length > 1;
       const text = `“${path.basename(target)}” still has `
-        + `${many ? `${working.length} conversations` : "a conversation"} working. `
+        + `${many ? `${working.length} chats` : "a chat"} working. `
         + `Hiding it would end ${many ? "them" : "it"} and discard the turn in `
         + "progress. Stop it first, then hide the project.";
       if (clientId) this.sendRemoteClient(clientId, { type: "error", text });
@@ -12029,7 +12034,7 @@ Only continue if you trust this code.`,
       const ok = await this.host.showWarningMessage(
         `Close "${path.basename(target)}"?
 
-${many ? `${working.length} conversations are` : "A conversation is"} still working. ` +
+${many ? `${working.length} chats are` : "A chat is"} still working. ` +
           `Closing ends ${many ? "them" : "it"} and discards the turn in progress.`,
         { modal: true },
         "Close anyway",
@@ -12511,7 +12516,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       provider: session.provider,
       sessionId: tab.targetId ?? (this.sessionHasConversation(session) ? session.activeSessionId ?? previous?.sessionId : undefined),
       draft,
-      ...(this.host.canSwitchWorkspaceFolder ? { title: tab.panel.title } : {}),
+      ...(this.host.canSwitchWorkspaceFolder ? { title: this.rawEditorChatTitle(tab.session) || tab.panel.title } : {}),
     };
     this.writeEditorWorkspaceState(key, snapshot);
   }
@@ -13175,7 +13180,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           const projectCwd = owner && authorizedKeys.has(normalizeFsPath(owner)) ? owner : undefined;
           const project = projectCwd || entry.cwd;
           const label = repoLabels.get(normalizeFsPath(project)) || project.split(/[\\/]+/).filter(Boolean).at(-1) || "Repository";
-          if ((row.displayName || "Untitled").toLowerCase().includes(query) || label.toLowerCase().includes(query)) {
+          if (chatDisplayName(row.displayName || "Untitled", this.l10n("New chat")).toLowerCase().includes(query) || label.toLowerCase().includes(query)) {
             row.projectCwd = projectCwd;
             matches.push(row);
           }
@@ -13819,7 +13824,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       const providerName = providerDisplayName(provider);
       const detail = errorDetail(error);
       this.host.appendLine(`[providers] ${providerName} disconnected, but saving connection state failed: ${detail}`);
-      const text = `${providerName} was disconnected and its conversations were reset, but the disconnected state could not be saved: ${detail}`;
+      const text = `${providerName} was disconnected and its chats were reset, but the disconnected state could not be saved: ${detail}`;
       // Same reason as the failures above: on a cloud box a dialog is nobody's.
       if (report) report(text);
       else await this.host.showErrorMessage(text);
@@ -13897,7 +13902,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       )
       .map((session) => ({
         id: session.activeSessionId,
-        name: this.sessionDisplayName(session) || "a background conversation",
+        name: chatDisplayName(this.sessionDisplayName(session)) || "a background chat",
         text: queuedSendsText(session.queuedSends),
       }));
 
@@ -14014,7 +14019,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       }
       this.sendRemoteClient(clientId, {
         type: "error",
-        text: `${providerName} was disconnected, so that conversation ended. This tab has been reset${connected.length ? " to a fresh session" : ""}.`,
+        text: `${providerName} was disconnected, so that chat ended. This tab has been reset${connected.length ? " to a fresh chat" : ""}.`,
       });
     }
 
@@ -14036,7 +14041,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       }
       this.emitLocalTransient(draftNoticeTarget, {
         type: "error",
-        text: `${providerName} was disconnected while “${queued.name}” had a draft. It is saved — open that conversation to get it back.`,
+        text: `${providerName} was disconnected while “${queued.name}” had a draft. It is saved — open that chat to get it back.`,
       });
     }
 
@@ -14677,7 +14682,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       if (stderr?.trim()) this.host.appendLine(stderr.trim());
       const detail = reason === "proactive"
         ? `Grok CLI ${fromVersion} has a known Windows startup issue (issue #22). Switched to the supported version ${GROK_STDIO_DOWNGRADE_TARGET}.`
-        : `Grok CLI ${fromVersion} failed to start a session (issue #22). Switched to the supported version ${GROK_STDIO_DOWNGRADE_TARGET} and retrying.`;
+        : `Grok CLI ${fromVersion} failed to start a chat (issue #22). Switched to the supported version ${GROK_STDIO_DOWNGRADE_TARGET} and retrying.`;
       void this.host.showInformationMessage(detail);
       return true;
     } catch (e) {
@@ -14793,7 +14798,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const busy = sessions.filter((s) => s.status === "working" || s.status === "needs-you").length;
     if (busy > 0) {
       const choice = await this.host.showWarningMessage(
-        `Updating the Grok Build CLI will stop ${busy} session${busy === 1 ? "" : "s"} currently in progress. Continue?`,
+        `Updating the Grok Build CLI will stop ${busy} chat${busy === 1 ? "" : "s"} currently in progress. Continue?`,
         { modal: true },
         "Update Anyway",
       );
@@ -14986,7 +14991,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const stopped: Session[] = [];
     let failure: string | undefined;
     let held = false;
-    status("running", `Stopping ${name} sessions before updating…`);
+    status("running", `Stopping ${name} chats before updating…`);
     try {
       // A startup already past the gate can still spawn. Drain it first, then
       // drain version/model probes, whose throwaway processes also lock the CLI.
@@ -15134,10 +15139,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
             const resumeId = session.userMessageCount || this.sessionHasConversation(session) ? session.activeSessionId : undefined;
             const resumed = await this.startSession(resumeId, session, "ensure", undefined, { silent: true });
             if (!resumed) {
-              status("failed", `${name} updated, but this conversation could not be reopened. Start a new conversation.`);
+              status("failed", `${name} updated, but this chat could not be reopened. Start a new chat.`);
             }
           } catch (error) {
-            status("failed", `${name} update finished, but the conversation could not resume: ${errorDetail(error)}`);
+            status("failed", `${name} update finished, but the chat could not resume: ${errorDetail(error)}`);
           }
         }
       }
@@ -17125,7 +17130,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         emitStartError(session,
           `Failed to start Grok: ${msg}. This matches the Grok CLI 0.2.61–0.2.70 stdio ` +
           `regression (issue #22, fixed after 0.2.70). Workaround: run ` +
-          `\`grok update --version ${GROK_STDIO_DOWNGRADE_TARGET}\` in a terminal, then start a new session.`,
+          `\`grok update --version ${GROK_STDIO_DOWNGRADE_TARGET}\` in a terminal, then start a new chat.`,
         );
       } else if (isResumeNotFound(err)) {
         // The person asked for a conversation and got the adapter's own words
@@ -17138,10 +17143,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         // possibilities and offers the action that settles it, rather than
         // picking one and being wrong half the time.
         emitStartError(session,
-          `This conversation could not be opened. It may never have recorded `
+          `This chat could not be opened. It may never have recorded `
           + `anything, or ${providerDisplayName(session.provider)} may not have `
           + `finished starting — try opening it again, and start a new `
-          + `conversation if it stays this way.`,
+          + `chat if it stays this way.`,
         );
       } else {
         emitStartError(session, `Failed to start ${providerDisplayName(session.provider)}: ${msg}`);
@@ -17200,7 +17205,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       if (session.client) this.emit(session, { type: "contextWindowSelection", selection: session.client.contextWindowSelection });
     };
     if (session.priming || turnIsInFlight(session) || this.pickerFor(session)) {
-      refuse("Wait for the current turn or session setup to finish before changing the context window.");
+      refuse("Wait for the current turn or chat setup to finish before changing the context window.");
       return;
     }
     try { await session.client.setContextWindow(size, expected); }
@@ -17333,7 +17338,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     }
     if (msg.type === "send" && requester && ((msg.sessionId && msg.sessionId !== session.activeSessionId) ||
         (msg.firstPrompt && this.sessionHasConversation(session)))) {
-      this.sendRemoteRequester(requester, { type: "error", text: "This conversation changed or is still starting. Check it before sending again.",
+      this.sendRemoteRequester(requester, { type: "error", text: "This chat changed or is still starting. Check it before sending again.",
         submissionId: msg.submissionId, deliveryRefused: true });
       return;
     }
@@ -17449,7 +17454,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         if (request.sessionId !== session.activeSessionId || !attachmentOwner() ||
             (origin === "remote" && !requester) || session.fromRoutine ||
             !cwdIsAuthorized(cwd, this.authorizedSessionCwds(), pathsEqual)) {
-          reply({ status: "failed", reason: "This conversation changed. Check where the secret should go and try again." });
+          reply({ status: "failed", reason: "This chat changed. Check where the secret should go and try again." });
           break;
         }
         if (request.action === "files") {
@@ -17718,7 +17723,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
             || msg.sessionId !== session.activeSessionId || msg.sessionId !== session.client?.sessionId
             || session.deleted || this.continuationMeta(msg.sessionId)?.continuedIn
             || !cwdIsAuthorized(this.sessionCwd(session), this.authorizedSessionCwds(), pathsEqual)) {
-          refuse("This conversation changed or is still starting. Check it before sending again.");
+          refuse("This chat changed or is still starting. Check it before sending again.");
           break;
         }
         if (session.acceptedQueueSubmissions.has(msg.submissionId)
@@ -17764,7 +17769,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           else replyLocal({ type: "error", text });
         };
         if (!this.canResumeQueuedSends(session)) {
-          refuse("Cannot send these queued messages in this conversation.");
+          refuse("Cannot send these queued messages in this chat.");
           break;
         }
         if (!session.client) {
@@ -17774,7 +17779,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           if (!session.client && !session.priming && !session.activeSessionId && !session.deleted
               && session.gen === ownerGeneration + 1) session.activeSessionId = ownerId;
           if (!session.client || !this.canResumeQueuedSends(session)) {
-            refuse("Could not restart this conversation. Your messages are still paused.");
+            refuse("Could not restart this chat. Your messages are still paused.");
             break;
           }
         }
@@ -18124,7 +18129,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         const privateEdit = msg.restore && !!requester && !!clientId && this.uplink?.hasQueueSubmit?.(clientId);
         if (queueId !== undefined && (!selected || unboundEdit || queueId !== queueSnapshotId(s.queuedSends))) {
           this.emit(s, { ...this.queueSnapshot(s), refusedClearId: queueId });
-          if (unboundEdit) this.reportRequester(requester, "warning", "Wait for the session to start before editing the queued message.");
+          if (unboundEdit) this.reportRequester(requester, "warning", "Wait for the chat to start before editing the queued message.");
           else if (privateEdit) this.reportRequester(requester, "warning", "The queue changed before the edit. Check the queued messages before sending.");
           return;
         }
@@ -19099,7 +19104,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         const locked = () => session.hasHistory || session.userMessageCount > 0 || session.deepseekHandoffPending === true;
         if (locked()) {
           reply?.(msg.sessionId);
-          this.emit(session, { type: "error", text: "Start a new session to use a different DeepSeek harness." });
+          this.emit(session, { type: "error", text: "Start a new chat to use a different DeepSeek harness." });
           this.emit(session, sessionModeMessage(session, this.displayMode(session)));
           break;
         }
@@ -19237,7 +19242,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         if (!this.connectedProviders().includes(provider)) {
           if (requester) this.sendRemoteRequester(requester, {
             type: "error",
-            text: `${providerDisplayName(provider)} must be connected before a remote session can be retried.`,
+            text: `${providerDisplayName(provider)} must be connected before a remote chat can be retried.`,
           });
           break;
         }
@@ -19521,11 +19526,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         const canReplace = () => {
           if (!isInternalProvider(msg.provider) || !msg.sessionId || msg.provider !== session.provider
             || msg.sessionId !== session.activeSessionId || session.gen !== generation) {
-            this.reportRequester(requester, "warning", "The current conversation changed. Open the matching provider conversation and restart it there.");
+            this.reportRequester(requester, "warning", "The chat changed. Open a chat with this provider and restart it there.");
             return false;
           }
           if (session.priming || this.turnInFlight(session)) {
-            this.reportRequester(requester, "warning", "Wait for the current turn to finish before restarting this session.");
+            this.reportRequester(requester, "warning", "Wait for the current turn to finish before restarting this chat.");
             return false;
           }
           return true;
@@ -19579,7 +19584,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         const rootResult = pane
           ? paneRoot
             ? { ok: true as const, root: paneRoot }
-            : { ok: false as const, reason: "cwd is outside this conversation's roots" }
+            : { ok: false as const, reason: "cwd is outside this chat's roots" }
           : this.resolveFileRoot(msg.cwd, origin, clientId,
             this.fileViewSessionCwd(session, origin, msg.relPath, tab));
         const replyFile = (body: Extract<HostMsg, { type: "projectFileContent" }>) => {
@@ -19967,7 +19972,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
             break;
           }
           if (origin === "remote" && !this.resolveFileRoot(msg.cwd, origin, clientId).ok) {
-            fail("The conversation's file scope changed. Reopen Changes and try again.");
+            fail("The chat's file scope changed. Reopen Changes and try again.");
             break;
           }
           this.host.appendLine(`[git] ${plan.display.split("\n").join(" ; ")}`);
@@ -20885,7 +20890,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         // clears it here too, instead of leaving an in-memory error behind.
         if (result.kind === "server-unavailable" && connectorsWithUnavailableServer({ store }).has(id)) return;
         this.mcpConnectError = { id, message: retry && result.kind === "timeout"
-          ? "The connection check timed out. The connector is still enabled for new conversations."
+          ? "The connection check timed out. The connector is still enabled for new chats."
           : result.message };
         return;
       }
@@ -20970,7 +20975,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         if (result.kind === "port-conflict" && store[id]) return;
         if (result.kind === "server-unavailable" && connectorsWithUnavailableServer({ store }).has(id)) return;
         this.mcpConnectError = { id, message: retry && result.kind === "timeout"
-          ? "The connection check timed out. The connector is still enabled for new conversations."
+          ? "The connection check timed out. The connector is still enabled for new chats."
           : result.message };
         return;
       }
@@ -21983,7 +21988,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       }
       const entry = this.readEntriesCachedMulti([id], mtimeById, cwdById, overrides, grokHome, log, agentHostCatalog, catalogs)[0];
       if (!entry || entry.kind === "subagent" || hidden(entry)) continue;
-      if (query && !entry.displayName.toLowerCase().includes(query) && !entry.worktreeLabel?.toLowerCase().includes(query)) continue;
+      if (query && !chatDisplayName(entry.displayName, this.l10n("New chat")).toLowerCase().includes(query) && !entry.worktreeLabel?.toLowerCase().includes(query)) continue;
       total++;
       if (!query && i < offset) continue;
       if (!query) slots?.push({ entry, offset: i });
@@ -22403,14 +22408,14 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.refreshRemoteRepoPreview(clientId, miss.repoCwd);
       this.sendRemoteClient(clientId, {
         type: "error",
-        text: "That conversation is no longer in this project. The list has been refreshed.",
+        text: "That chat is no longer in this project. The list has been refreshed.",
       });
       return;
     }
     this.host.appendLine(`[remote] refused ${action}Session for ${id} (session is outside every known project)`);
     this.sendRemoteClient(clientId, {
       type: "error",
-      text: `Could not ${action} this conversation because it does not belong to a project this computer knows about.`,
+      text: `Could not ${action} this chat because it does not belong to a project this computer knows about.`,
     });
   }
 
@@ -22535,11 +22540,11 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const cloud = isCloudEnvironment();
     const text = action === "delete"
       ? (cloud
-        ? "This conversation is open in another browser tab or on your phone. Close it there before deleting it."
-        : "This conversation is open in another tab or the VS Code view. Close it there before deleting it.")
+        ? "This chat is open in another browser tab or on your phone. Close it there before deleting it."
+        : "This chat is open in another tab or the VS Code view. Close it there before deleting it.")
       : (cloud
-        ? "Open conversations were kept. Close them in their other browser tabs or on your phone before clearing them."
-        : "Open conversations were kept. Close them in their tabs or the VS Code view before clearing them.");
+        ? "Open chats were kept. Close them in their other browser tabs or on your phone before clearing them."
+        : "Open chats were kept. Close them in their tabs or the VS Code view before clearing them.");
     if (origin === "remote" && clientId) {
       this.sendRemoteClient(clientId, { type: "error", text });
     } else {
@@ -22579,7 +22584,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     tab?: EditorChatTab,
   ): boolean {
     if (requestedId === undefined || requestedId === session.activeSessionId) return false;
-    const text = "That conversation is no longer focused — nothing was changed.";
+    const text = "That chat is no longer focused — nothing was changed.";
     if (requester) {
       this.reportRequester(requester, "info", text);
     } else if (tab) {
@@ -22621,7 +22626,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       timeout: 90_000,
     });
     const remaining = readAgentHostSession({ fs: defaultFs, grokHome }, id);
-    if (remaining && !remaining.archived) throw new Error("The conversation is still in the Grok catalog.");
+    if (remaining && !remaining.archived) throw new Error("The chat is still in the Grok catalog.");
     // An imported conversation can have a legacy copy in the same project.
     // Remove it only after the daemon deletes the unified conversation.
     deleteSessionDir({ fs: defaultFs, grokHome, cwd, id });
@@ -22633,8 +22638,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     this.reportRequester(
       requester,
       "error",
-      stoppedTurn ? this.l10n("Grok could not delete this conversation. Please try again.")
-        : this.l10n("Grok could not delete this conversation. {0}").replace("{0}", () => detail),
+      stoppedTurn ? this.l10n("Grok could not delete this chat. Please try again.")
+        : this.l10n("Grok could not delete this chat. {0}").replace("{0}", () => detail),
     );
   }
 
@@ -22744,7 +22749,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.reportRequester(
         origin === "remote" && clientId ? this.captureRemoteRequester(clientId) : undefined,
         "warning",
-        `${providerDisplayName(provider)} history deletion is not supported, so this conversation was not deleted.`,
+        `${providerDisplayName(provider)} history deletion is not supported, so this chat was not deleted.`,
       );
       return;
     }
@@ -22839,7 +22844,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         let reservation: SessionLoadReservation | undefined;
         try {
           if (!unified || !pathsEqual(unified.cwd, cwd) || (origin === "local" && !this.isAuthorizedCwd(cwd))) {
-            throw new Error("Grok session metadata does not match the project.");
+            throw new Error("Grok chat metadata does not match the project.");
           }
           if (live && turnIsInFlight(live)) {
             // Hold the id while the CLI owns the delete so a click on the
@@ -23044,7 +23049,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.reportRequester(
         origin === "remote" && clientId ? this.captureRemoteRequester(clientId) : undefined,
         "warning",
-        `${providerDisplayName(provider)} history deletion is not supported, so its conversations were not cleared.`,
+        `${providerDisplayName(provider)} history deletion is not supported, so its chats were not cleared.`,
       );
     }
     for (const provider of this.connectedProviders().filter(p => supportsSessionDeletion(p) && clears(p))) {
@@ -23052,8 +23057,8 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         await this.refreshAdapterHistory(provider, cwd);
         adapterHistoryChecked.add(provider);
       } catch (error) {
-        const text = `${providerDisplayName(provider)} history could not be checked, so its conversations were not cleared: ${(error as Error).message}`;
-        this.host.appendLine(`[sessions] ${text}`);
+        const text = `${providerDisplayName(provider)} history could not be checked, so its chats were not cleared: ${(error as Error).message}`;
+        this.host.appendLine(`[sessions] ${providerDisplayName(provider)} history could not be checked, so its conversations were not cleared: ${(error as Error).message}`);
         if (origin === "remote" && clientId) this.sendRemoteClient(clientId, { type: "error", text });
         else void this.host.showErrorMessage(text);
       }
@@ -23166,15 +23171,15 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
             await client.deleteSession(entry.id);
             removedIds.add(entry.id);
           } catch (error) {
-            const text = `${name} refused to delete “${entry.displayName}”: ${(error as Error).message}`;
-            this.host.appendLine(`[sessions] ${text}`);
+            const text = `${name} refused to delete “${chatDisplayName(entry.displayName)}”: ${(error as Error).message}`;
+            this.host.appendLine(`[sessions] ${name} refused to delete “${entry.displayName}”: ${(error as Error).message}`);
             if (origin === "remote" && clientId) this.sendRemoteClient(clientId, { type: "error", text });
             else void this.host.showErrorMessage(text);
           }
         }
       } catch (error) {
-        const text = `${name} conversations were not cleared: ${(error as Error).message}`;
-        this.host.appendLine(`[sessions] ${text}`);
+        const text = `${name} chats were not cleared: ${(error as Error).message}`;
+        this.host.appendLine(`[sessions] ${name} conversations were not cleared: ${(error as Error).message}`);
         if (origin === "remote" && clientId) this.sendRemoteClient(clientId, { type: "error", text });
         else void this.host.showErrorMessage(text);
       } finally {
@@ -24123,7 +24128,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.finishLocalVoice({ type: "voiceState", status: "idle" });
       if (finalText.trim()) {
         void this.host.showInformationMessage(
-          this.l10n("Dictation discarded: another conversation was opened before it finished."));
+          this.l10n("Dictation discarded: another chat was opened before it finished."));
       }
       return;
     }
@@ -24737,7 +24742,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const index = msg.userBubbleIndex;
     if (!client || !id || msg.sessionId !== id || sessionHasWorkInFlight(session) || session.forkInFlight || session.replaying ||
         msg.totalUserBubbles !== count || typeof index !== "number" || !Number.isInteger(index)) {
-      this.reportRequester(requester, "warning", this.l10n("Wait for the conversation to settle before rewinding."));
+      this.reportRequester(requester, "warning", this.l10n("Wait until the chat is ready before rewinding."));
       return;
     }
     const boundaries = replayUserBoundaries(session.buffer);
@@ -25396,7 +25401,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     session.staleSendReported = true;
     this.emit(session, {
       type: "agentError",
-      text: "Stopped. The agent didn't answer the stop request, so its process is being restarted. This conversation is intact.",
+      text: "Stopped. The agent didn't answer the stop request, so its process is being restarted. This chat is intact.",
     });
     endTurn(session, token);
     const client = await this.startSession(session.activeSessionId, session);
@@ -25512,7 +25517,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const continuedIn = this.continuationMeta(session.activeSessionId)?.continuedIn;
     if (continuedIn) {
       onPreflightFailure?.();
-      this.emit(session, { type: "error", text: this.l10n("This conversation continued in {0}.").replace("{0}", continuedIn.title) });
+      this.emit(session, { type: "error", text: this.l10n("This chat continued in {0}.").replace("{0}", chatDisplayName(continuedIn.title)) });
       return;
     }
     // Claim a send on the fork source before any preflight await can outlast the fork.
@@ -26503,7 +26508,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const repository = target.worktree!.sourceGitRoot;
     const realProject = fs.realpathSync(project);
     const projectPrefix = pathsEqual(repository, realProject) ? "" : relativePathWithin(repository, realProject);
-    if (projectPrefix === undefined) throw new Error(this.l10n("Worktrees are unavailable for this conversation right now."));
+    if (projectPrefix === undefined) throw new Error(this.l10n("Worktrees are unavailable for this chat right now."));
     const projectPath = (file: string) => {
       const rel = relativePathWithin(project, file);
       return rel === undefined ? undefined : path.posix.join(projectPrefix, rel);
@@ -26665,19 +26670,19 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     const project = sending ? this.desktopWorktreeEligibleProject(session) : this.desktopWorktreeProject(session);
     const owner = remoteOwner();
     if (requester && (!owner || !project || !pathsEqual(project, this.remoteClients.cwd(owner)))) {
-      return fail(this.l10n("Worktrees are unavailable for this conversation right now."));
+      return fail(this.l10n("Worktrees are unavailable for this chat right now."));
     }
     // Continuing a worktree conversation in another new worktree would branch
     // from the project's checkout, not this one, so it is not offered.
     const inManagedWorktree = !!(session.worktree?.managedId
       || this.state.get<SessionMetaOverrides>(SESSION_META_KEY, {})[id]?.managedWorktreeId);
     if ((msg.action === "preview" || msg.action === "continue") && inManagedWorktree) {
-      return fail(this.l10n("Worktrees are unavailable for this conversation right now."));
+      return fail(this.l10n("Worktrees are unavailable for this chat right now."));
     }
     if (!project || session.deleted || session.priming || session.replaying || session.forkInFlight
       || sessionHasWorkInFlight(session) || session.queuedSends.length || agentAwaitsPermission(session)
       || this.desktopWorktreeCreates.has(session)) {
-      return fail(this.l10n("Worktrees are unavailable for this conversation right now."));
+      return fail(this.l10n("Worktrees are unavailable for this chat right now."));
     }
     if (msg.action === "where") {
       if (this.sessionHasConversation(session) || session.worktree || session.deepseekHandoffPending) return finish();
@@ -26733,7 +26738,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         }
         if (this.chatSetupInFlight) await this.chatSetupInFlight;
         if (!this.managedWorktreePreferences().enabled) {
-          throw new Error(this.l10n("Worktrees are unavailable for this conversation right now."));
+          throw new Error(this.l10n("Worktrees are unavailable for this chat right now."));
         }
       }
       await this.pickerFor(session);
@@ -26783,7 +26788,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       if (msg.action === "continue" && msg.moveChanges && preview) {
         if ([...this.pool].some(other => other !== session && !other.worktree && sessionHasWorkInFlight(other)
           && pathsEqual(gitRootForPath(this.sessionCwd(other), defaultFs) ?? "", preview.root))) {
-          throw new Error(this.l10n("Wait for the other conversation in the project folder to finish."));
+          throw new Error(this.l10n("Wait for the other chat in the project folder to finish."));
         }
         if (!pathsEqual(preview.root, created.sourceRepo) || !this.gitRunGate.tryAcquire(preview.root)) {
           throw new Error(this.l10n("Wait for the other Git operation to finish."));
@@ -26814,10 +26819,10 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           if (tab) this.persistEditorChat(tab);
           this.postChips(session);
         }
-        const windowStatus = result === "started" ? this.l10n("Session started in a new window.")
+        const windowStatus = result === "started" ? this.l10n("Chat started in a new window.")
           : result === "draft" ? this.l10n("The message is in the new window's composer.")
             : unconfirmed ? this.l10n("The new window didn't confirm your message, so it is still here. Check that window before you send it again.")
-              : this.l10n("The new window is still starting the session.");
+              : this.l10n("The new window is still starting the chat.");
         post({ type: "desktopWorktreeState", sessionId: id, state: "done", windowStatus,
           ...(msg.action === "send" && !unconfirmed ? { sent: true } : {}) });
         this.postSessionsList();
@@ -26979,7 +26984,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       target.deepseekHarness = meta.deepseekHarness;
       target.cwd = project;
       const buffer = held?.buffer ?? [];
-      const title = meta.customName || meta.autoName || this.sessionCache.get(id)?.entry.displayName || this.l10n("Conversation");
+      const title = meta.customName || meta.autoName || this.sessionCache.get(id)?.entry.displayName || this.l10n("Chat");
       const name = forkDisplayName(title);
       const pending = meta.sentAt === undefined && meta.promptHandoff && meta.continuationFile ? meta.continuationFile : undefined;
       const file = await writeContinuationTranscript(this.context.globalStorageUri.fsPath, {
@@ -26998,7 +27003,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           agyRemoteClientId: remoteOwner(),
         });
         if (!client || !target.activeSessionId) {
-          throw new Error(this.l10n("Could not resume this conversation in the project folder."));
+          throw new Error(this.l10n("Could not resume this chat in the project folder."));
         }
         if (!current()) return;
         recovered = true;
@@ -29459,7 +29464,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         for (const message of this.buildRemoteSnapshot(clientId)) this.sendRemoteClient(clientId, message);
         this.sendRemoteClient(clientId, {
           type: "error",
-          text: "This session was unloaded to keep the live session pool bounded. It will reload automatically when you next send.",
+          text: "This chat was unloaded to free up space. It will reload when you send a message.",
         });
       }
       // A phone already showing this chat gets its usual final snapshot, even
@@ -30433,7 +30438,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     this.host.appendLine(`[remote] refused session-bound message (tab has no active conversation)`);
     this.sendRemoteClient(clientId, {
       type: "error",
-      text: "This conversation is open in another tab. Continue here to take it back.",
+      text: "This chat is open in another tab. Continue here to take it back.",
       ...(id ? { resumeFailed: { id } } : {}),
       code: SESSION_SUPERSEDED_CODE,
     });
@@ -30472,7 +30477,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
   private notifyRemoteSessionSuperseded(clientId: string, id: string, selectedCwd: string): void {
     this.sendRemoteClient(clientId, {
       type: "error",
-      text: "This conversation is now open in another tab. Continue here to take it back.",
+      text: "This chat is now open in another tab. Continue here to take it back.",
       resumeFailed: { id },
       code: SESSION_SUPERSEDED_CODE,
     });
@@ -30586,7 +30591,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     explicitClaim = false,
   ): Promise<void> {
     if (this.isHelperSession(id)) {
-      this.sendRemoteClient(clientId, { type: "error", text: "That conversation is unavailable." });
+      this.sendRemoteClient(clientId, { type: "error", text: "That chat is unavailable." });
       return;
     }
     // Same reason the local open owns its clock: a phone tapping a conversation
@@ -30624,7 +30629,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.refuseRemoteResume(
         clientId,
         id,
-        "Could not restore this conversation because it is already being opened in another tab or the VS Code view.",
+        "Could not restore this chat because it is already being opened in another tab or the VS Code view.",
         selectedCwd,
       );
       return;
@@ -30746,7 +30751,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         this.refuseRemoteResume(
           clientId,
           id,
-          "Could not restore this conversation because it is already open in another tab.",
+          "Could not restore this chat because it is already open in another tab.",
           target.selectedCwd,
           SESSION_SUPERSEDED_CODE,
         );
@@ -30762,7 +30767,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.refuseRemoteResume(
         clientId,
         id,
-        "Could not restore this tab's conversation because its repository is no longer selected or available.",
+        "Could not restore this tab's chat because its repository is no longer selected or available.",
         target.selectedCwd,
       );
       return;
@@ -30779,7 +30784,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.refuseRemoteResume(
         clientId,
         id,
-        "Could not restore this tab's previous conversation. It may have been deleted, or its repository may no longer be available. Start a new session explicitly to continue.",
+        "Could not restore this tab's previous chat. It may have been deleted, or its repository may no longer be available. Start a new chat to continue.",
         target.selectedCwd,
       );
       return;
@@ -30861,7 +30866,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       this.host.appendLine(`[sessions] refused local resume (session load is reserved by another view)`);
       this.postLocal({ type: "sessionOpening", sessionId: id, failed: true });
       void this.host.showInformationMessage(
-        "This conversation is already being opened in another tab or view.",
+        "This chat is already being opened in another tab or view.",
       );
       return;
     }
@@ -31038,7 +31043,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
           `[sessions] refused held-session adopt (cwd not authorized): ${held.cwd}`,
         );
         void this.host.showInformationMessage(
-          "Could not restore this conversation — its project folder is no longer open.",
+          "Could not restore this chat — its project folder is no longer open.",
         );
         await this.startSession();
         this.postRepoCatalog();
@@ -31063,7 +31068,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         `[sessions] refused resumeSession (session ${id} not found under any trusted catalog cwd)`,
       );
       void this.host.showInformationMessage(
-        "Could not restore this conversation. It may have been deleted. Starting a new session.",
+        "Could not restore this chat. It may have been deleted. Starting a new chat.",
       );
       await this.startSession();
       this.postRepoCatalog();
@@ -31323,7 +31328,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     this.oauthShadowWarningShown = true;
     void this.state.update(OAUTH_SHADOW_WARNING_KEY, true);
     void this.host.showWarningMessage(
-      "Grok is using its cached OAuth session, so XAI_API_KEY is currently ignored. To use the API key, run `grok logout`, then start a new session.",
+      "Grok is using its cached OAuth session, so XAI_API_KEY is currently ignored. To use the API key, run `grok logout`, then start a new chat.",
     );
   }
 
@@ -31579,7 +31584,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
         } else if (m.type === "resumeSession") {
           this.sendRemoteClient(clientId, {
             type: "error",
-            text: "That conversation's project folder is no longer open on the desktop. Select another project to continue.",
+            text: "That chat's project folder is no longer open on the desktop. Select another project to continue.",
             resumeFailed: { id: m.id },
           });
         }
@@ -32215,7 +32220,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       ? named : this.resolveLocalRepoTarget(cwd);
     if (!repo || (repoCwd && repo !== named)) return undefined;
     const title = live ? this.sessionDisplayName(live) : cached?.displayName;
-    return { id, repoCwd: repo.cwd, cwd, title: title || "this conversation" };
+    return { id, repoCwd: repo.cwd, cwd, title: title || "this chat" };
   }
 
   private async replyRemoteHandoff(msg: Extract<WebviewMsg, { type: "remoteHandoff" }>, tab?: EditorChatTab): Promise<void> {
@@ -32236,7 +32241,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
     if (url) {
       try { qrSvg = remoteHandoffQr(url); } catch { /* Oversized link: Copy/Open still work. */ }
     }
-    const reply: HostMsg = { type: "remoteHandoff", requestId: msg.requestId, url, qrSvg, title: session?.title || "this conversation" };
+    const reply: HostMsg = { type: "remoteHandoff", requestId: msg.requestId, url, qrSvg, title: session?.title || "this chat" };
     if (bound) this.emitEditorSession(bound, reply);
     else this.postLocal(reply);
   }
@@ -32360,7 +32365,7 @@ ${many ? `${working.length} conversations are` : "A conversation is"} still work
       const supersededId = this.remoteClients.supersededSessionId(clientId);
       snap.push({
         type: "error",
-        text: "This conversation is now open in another tab. Continue here to take it back.",
+        text: "This chat is now open in another tab. Continue here to take it back.",
         ...(supersededId ? { resumeFailed: { id: supersededId } } : {}),
         code: SESSION_SUPERSEDED_CODE,
       });
@@ -32835,8 +32840,8 @@ ${openMain}
     </div>
     <button id="repo-btn" class="repo-chip" type="button" title="${l10n("Choose repository")}"></button>
     <button id="remote-btn" class="icon-btn remote-btn" title="${l10n("Remote control")}" hidden></button>
-    <button id="history-btn" class="icon-btn" title="${l10n("Session history")}"></button>
-    <button id="new-btn" class="icon-btn" title="${l10n("New session")}"></button>
+    <button id="history-btn" class="icon-btn" title="${l10n("Chats in this project")}"></button>
+    <button id="new-btn" class="icon-btn" title="${l10n("New chat")}"></button>
     ${desktopChat ? `<div id="session-head-actions"></div>` : `<div id="vscode-session-actions"></div>`}
     ${splitChat ? `<button id="desk-conversation-close" class="icon-btn" type="button" title="${l10n("Close chat pane")}" aria-label="${l10n("Close chat pane")}" hidden></button>` : ""}
     <div id="repo-popover" class="toolbar-popover repo-popover" hidden></div>

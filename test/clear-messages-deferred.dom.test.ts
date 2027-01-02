@@ -56,7 +56,7 @@ const shownText = (doc: Document) => {
   }
   return parts.join("\n");
 };
-const EMPTY_STATE_STRINGS = ["Starting", "Loading conversation", "Connected"];
+const EMPTY_STATE_STRINGS = ["Starting", "Loading chat", "Connected"];
 const showsEmptyState = (doc: Document) =>
   EMPTY_STATE_STRINGS.some((s) => shownText(doc).includes(s));
 
@@ -136,7 +136,7 @@ describe("clearMessages defers destroying the transcript", () => {
     // The previous conversation is still in the tree; do not stamp empty-state
     // copy onto the hidden welcome either — a later unhide would show it.
     expect(welcomeStatus(doc)).not.toBe("Starting");
-    expect(welcomeStatus(doc)).not.toBe("Loading conversation");
+    expect(welcomeStatus(doc)).not.toBe("Loading chat");
 
     dispatch(window, { type: "historyReplay", active: true });
     dispatch(window, { type: "onboarding", state: "provider-connected", provider: "codex" });
@@ -230,7 +230,7 @@ describe("clearMessages defers destroying the transcript", () => {
     expect(doc.querySelector(".msg.user")).toBeNull();
   });
 
-  it("a rail-transition open still shows Loading conversation, not Starting", () => {
+  it("a rail-transition open still shows Loading chat, not Starting", () => {
     const withRail = (win: Window) => {
       const el = win.document.createElement("aside");
       el.id = "projects-rail";
@@ -266,11 +266,11 @@ describe("clearMessages defers destroying the transcript", () => {
 
     const section = doc.querySelectorAll(".rail-repo")[0];
     click(window, section.querySelectorAll(".rail-session")[1] as HTMLElement);
-    expect(welcomeStatus(doc)).toBe("Loading conversation");
+    expect(welcomeStatus(doc)).toBe("Loading chat");
     expect(welcome(doc).hidden).toBe(false);
 
     dispatch(window, { type: "clearMessages" });
-    expect(welcomeStatus(doc)).toBe("Loading conversation");
+    expect(welcomeStatus(doc)).toBe("Loading chat");
     expect(welcomeStatus(doc)).not.toBe("Starting");
     expect(welcome(doc).hidden).toBe(false);
   });
@@ -465,7 +465,7 @@ describe("cold load identity-restoring", () => {
       if (!welcome(doc).hidden) sawWelcomeUnhidden = true;
       if (showsEmptyState(doc)) sawEmptyState = true;
       const stamped = stampedStatus(doc);
-      if (stamped === "Starting" || stamped === "Loading conversation") sawStamp = true;
+      if (stamped === "Starting" || stamped === "Loading chat") sawStamp = true;
     };
     const obs = new window.MutationObserver(check);
     obs.observe(messages(doc), {
@@ -492,7 +492,7 @@ describe("cold load identity-restoring", () => {
     };
   }
 
-  it("never reveals the welcome or stamps Starting / Loading conversation", () => {
+  it("never reveals the welcome or stamps Starting / Loading chat", () => {
     const { window, doc } = bootRestoring();
     expect(welcome(doc).hidden).toBe(true);
     expect(showsEmptyState(doc)).toBe(false);
@@ -512,7 +512,7 @@ describe("cold load identity-restoring", () => {
     expect(watch.sawStamp).toBe(false);
     expect(showsEmptyState(doc)).toBe(false);
     expect(stampedStatus(doc)).not.toBe("Starting");
-    expect(stampedStatus(doc)).not.toBe("Loading conversation");
+    expect(stampedStatus(doc)).not.toBe("Loading chat");
   });
 
   it("keeps the welcome hidden when the class is removed with content present", async () => {

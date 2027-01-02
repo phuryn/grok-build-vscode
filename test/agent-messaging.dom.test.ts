@@ -104,7 +104,7 @@ it("separates a Claude send from adjacent tool batches, and updates the running 
     toolCallId: "send", kind: "other", title: "mcp__afkpilot__send_message", status: "pending", rawInput: {},
   } });
   const row = doc.querySelector(".agent-message-sent")!;
-  expect(expectClosed(row).textContent).toContain("Messaging a conversation");
+  expect(expectClosed(row).textContent).toContain("Messaging a chat");
   expect(row.querySelector(".tool-dots")?.hasAttribute("hidden")).toBe(false);
   tool("after1");
   tool("after2");
@@ -141,7 +141,7 @@ it("splits a settled batch at a late MCP name without moving another tool's outp
     rawInput: { handle: senderHandle, text: "Message" }, rawOutput: queued,
   } });
   const row = doc.querySelector(".agent-message-sent")!;
-  expect(expectClosed(row).querySelector(".agent-message-label")?.textContent).toBe("Messaged a conversation");
+  expect(expectClosed(row).querySelector(".agent-message-label")?.textContent).toBe("Messaged a chat");
   expect(row.previousElementSibling?.querySelector(".cmd-out")).toBeNull();
   expect(row.nextElementSibling?.querySelector(".cmd-out pre")?.textContent).toBe("After's output");
   expect(row.querySelector(".provider-logo")).toBeNull();
@@ -169,7 +169,7 @@ it("finds a Codex send target on replay from an earlier list result and keeps re
   expect(expectClosed(row).querySelector(".agent-message-label")?.textContent).toBe("Messaged Build log");
   expect(row.closest(".tool-group")).toBeNull();
   expect([...doc.querySelectorAll(".tool-item-label")].map(el => el.textContent))
-    .toEqual(["List live conversations", "Check a sent message"]);
+    .toEqual(["List live chats", "Check a sent message"]);
   expect(doc.querySelector(".tool-group-label")?.textContent).toBe("Tool calls");
   click(window, row.querySelector("button")!);
   expect(row.querySelector(".agent-message-meta")?.textContent).toBe("To Muse Code · App · Desk");
@@ -193,7 +193,7 @@ it("finds earlier targets beyond the rendered history window and resets them on 
   expect(doc.querySelector(".agent-message-sent .agent-message-title")?.textContent).toBe("API · Follow-up");
   dispatch(window, { type: "clearMessages" });
   send("new-session-send");
-  expect(doc.querySelector(".agent-message-sent .agent-message-label")?.textContent).toBe("Messaged a conversation");
+  expect(doc.querySelector(".agent-message-sent .agent-message-label")?.textContent).toBe("Messaged a chat");
 });
 
 it("uses the existing flat tool details when Claude reveals receipt-only args after the initial call", () => {
@@ -208,7 +208,7 @@ it("uses the existing flat tool details when Claude reveals receipt-only args af
 });
 
 it.each([
-  ["waiting for approval: please run it", "Waiting for a person in that conversation", "held"],
+  ["waiting for approval: please run it", "Waiting for a person in that chat", "held"],
   ["unavailable", "Not delivered", "failed"],
 ])("shows the %s status on a closed send row, even with Expand tool details enabled", (output, status, mark) => {
   const { window, doc } = bootWebview();

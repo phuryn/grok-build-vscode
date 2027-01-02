@@ -46,6 +46,6 @@ Since v1.4.0 the extension **renders the result inline** — `/imagine` output s
 
 A few things look like slash commands but are surfaced through the extension UI, not the CLI:
 
-- **New chat** — the pencil button in the conversation header (`AFK Pilot: New Session` from the command palette)
+- **New chat** — the pencil button in the chat header (`AFK Pilot: New Chat` from the command palette)
 - **Plan mode** — Mode page of the composer's model picker; native CLI verdicts drive plan review, while the extension's safety gate blocks workspace writes and non-read-only commands until approval (see [src/plan-gate.ts](../src/plan-gate.ts)); Plan is unavailable when the CLI is below the required version; when its version cannot be verified, picking Plan checks again
 - **Auto accept (YOLO)** — Model → Mode; toggles auto-approval on the client side

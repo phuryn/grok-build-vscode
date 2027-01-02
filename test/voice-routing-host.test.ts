@@ -370,7 +370,7 @@ describe("a main-chat recording finishing after another conversation opened", ()
     const posted = s.postLocal.mock.calls.map((call: [Posted]) => call[0]);
     expect(posted).toContainEqual({ type: "voiceState", status: "idle" });
     expect(posted.some((m: Posted) => m.type === "voiceSubmit" || m.type === "voiceTranscript")).toBe(false);
-    expect(s.host.showInformationMessage).toHaveBeenCalledWith(expect.stringContaining("another conversation was opened"));
+    expect(s.host.showInformationMessage).toHaveBeenCalledWith(expect.stringContaining("another chat was opened"));
   });
 
   it("still sends when the conversation it was spoken in is on screen", async () => {

@@ -76,7 +76,7 @@ describe("a conversation that continued in another", () => {
     const h = bootWebview();
     dispatch(h.window, continued);
     const card = h.doc.getElementById("session-superseded-banner")!;
-    expect(card.textContent).toContain("This conversation continued in another");
+    expect(card.textContent).toContain("This chat continued in another");
     expect(card.textContent).toContain("open Fix login 2");
     expect(h.doc.body.classList.contains("session-superseded")).toBe(true);
     const input = h.doc.getElementById("input") as HTMLTextAreaElement;

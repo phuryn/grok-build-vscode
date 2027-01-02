@@ -16,7 +16,7 @@ const DEEPSEEK_DEFAULT_MAX_OUTPUT = 256_000;
 export const DEEPSEEK_IMAGE_REFUSAL = "This DeepSeek model cannot read images. Choose a model that can, or remove the image to send this message.";
 
 export type DeepSeekHarness = "default" | "minimal";
-export const DEEPSEEK_COLD_REOPEN = "Conversation resumed. DeepSeek retains its context, but earlier messages are unavailable in this view.";
+export const DEEPSEEK_COLD_REOPEN = "Chat resumed. DeepSeek retains its context, but earlier messages are unavailable in this view.";
 export const DEEPSEEK_FULL_ACCESS = "Minimal runs with full access to files and shell commands, without approval prompts.";
 export function deepseekShellUnsandboxed(harness: DeepSeekHarness = "default", platform: NodeJS.Platform = process.platform): boolean {
   return harness === "default" && platform === "win32";

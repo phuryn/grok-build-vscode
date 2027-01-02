@@ -26,7 +26,7 @@ There is never more than one, and there is none once nothing is left to say.
 | Mention a file with `@` | Always |
 | Turn on worktrees | A new chat for a Git project in Coding mode with Worktrees off. Opens Settings → General → Coding at the Worktrees switch |
 | Start it in a worktree | A new chat for a Git project in Coding mode with Worktrees enabled. Selects **New worktree** in the composer |
-| Open two conversations side by side | VS Code, the desktop app and computer browsers over Remote control (fine pointer); hidden on phones |
+| Open two chats side by side | VS Code, the desktop app and computer browsers over Remote control (fine pointer); hidden on phones |
 | Hold Shift when dragging from the Explorer | VS Code only |
 | Paste a screenshot | Fine-pointer devices |
 
@@ -46,7 +46,7 @@ you are already running.
 
 **Once a day, at most.** A tip that has appeared today does not appear again
 until tomorrow. The list is short, so without this the same two or three lines
-would come round every time a conversation ended.
+would come round every time a chat ended.
 
 **✕ means not today.** It hides that tip until tomorrow. It is not a permanent
 refusal, and there is nothing to undo.

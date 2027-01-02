@@ -63,7 +63,7 @@ it.each(["codex", "claude", "muse"] as const)(
     expect(host.reportRequester).toHaveBeenCalledWith(
       requester,
       "info",
-      expect.stringMatching(/^(Codex|Claude|Muse Code) can't continue a conversation in a new chat yet\.$/),
+      expect.stringMatching(/^(Codex|Claude|Muse Code) can't branch a chat yet\.$/),
     );
   },
 );

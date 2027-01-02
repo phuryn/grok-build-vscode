@@ -89,7 +89,7 @@ it.each([false, true])("names the slow starter on desk and linked devices (remot
   dispatch(h.window, { type: "startupStatus", provider: "vibe", stage: "starting", elapsedMs: 6500 });
   expect(h.doc.querySelector(".startup-stage")?.textContent).toBe("Starting Mistral Vibe");
   dispatch(h.window, { type: "startupStatus", provider: "vibe", stage: "opening", elapsedMs: 9500 });
-  expect(h.doc.querySelector(".startup-stage")?.textContent).toBe("Opening the conversation");
+  expect(h.doc.querySelector(".startup-stage")?.textContent).toBe("Opening the chat");
   dispatch(h.window, { type: "startupStatus", provider: "vibe", stage: null, elapsedMs: 10500 });
   expect((h.doc.getElementById("startup-strip") as HTMLElement).hidden).toBe(true);
 });

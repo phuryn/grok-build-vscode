@@ -644,7 +644,7 @@ export type SessionStartIntent = "ensure" | "replace";
 export type SessionStartDecision = "proceed" | "reuse" | "refuse-turn" | "refuse-mismatch";
 
 export const INTERRUPTED_SEND_TEXT =
-  "The session restarted while this message was being sent, so delivery is uncertain. Check the conversation and send it again if needed.";
+  "The chat restarted while this message was being sent, so delivery is uncertain. Check the chat and send it again if needed.";
 
 /**
  * One history load at a time per session. A second caller joins the in-flight

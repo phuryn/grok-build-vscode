@@ -103,7 +103,7 @@ describe("continuation transcript", () => {
 
   it("refuses a handover with neither a provider record nor any loaded messages", async () => {
     await expect(writeContinuationTranscript(dir, { id: "absent", cwd: dir, provider: "muse", buffer: [] }))
-      .rejects.toThrow("Could not read the conversation");
+      .rejects.toThrow("Could not read the chat");
     expect(await fs.readdir(dir)).toEqual([]);
   });
 
@@ -199,7 +199,7 @@ describe("provider picker host continuation", () => {
     const handBack = vi.fn();
     await host.handleAdmittedSend("one more thing", false, source, "local", undefined, undefined, undefined, undefined, handBack);
     expect(handBack).toHaveBeenCalledTimes(1);
-    expect(host.emit).toHaveBeenCalledWith(source, { type: "error", text: "This conversation continued in Fix login 3." });
+    expect(host.emit).toHaveBeenCalledWith(source, { type: "error", text: "This chat continued in Fix login 3." });
     expect(source.buffer.some((m: HostMsg) => m.type === "userMessage" && m.text === "one more thing")).toBe(false);
   });
 

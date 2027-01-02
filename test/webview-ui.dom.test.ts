@@ -91,6 +91,28 @@ describe("focused conversation name chip", () => {
     ]);
   });
 
+  it("displays an old host’s placeholder without saving it as a custom name", () => {
+    const { window, doc, posted } = bootWebview({ remote: true });
+    dispatch(window, { type: "sessions", entries: [row("s1", "New session")], activeId: "s1", dots: {} });
+    dispatch(window, { type: "sessionName", sessionId: "s1", name: "New session", cwd: "/work/repo" });
+    const label = () => doc.getElementById("session-head-title")!;
+    expect(label().textContent).toBe("New chat");
+    expect(label().title).toBe("New chat");
+    click(window, label());
+    expect((label() as HTMLInputElement).value).toBe("New chat");
+    label().dispatchEvent(new (window as any).KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(label().textContent).toBe("New chat");
+    click(window, doc.getElementById("history-btn")!);
+    expect(doc.querySelector(".history-row-name")!.textContent).toBe("New chat");
+    click(window, doc.querySelector(".history-row .history-action-btn") as HTMLElement);
+    const input = doc.querySelector(".history-rename") as HTMLInputElement;
+    expect(input.value).toBe("New chat");
+    input.dispatchEvent(new (window as any).KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(posted.filter(m => m.type === "renameSession")).toEqual([]);
+    dispatch(window, { type: "sessionName", sessionId: "s1", name: "New session notes", cwd: "/work/repo" });
+    expect(label().textContent).toBe("New session notes");
+  });
+
   it("adds the remote affordance only after sessionName arrives, and carries cwd", () => {
     const { window, doc, posted } = bootWebview({ remote: true });
     dispatch(window, { type: "sessions", entries: [row("s1", "Remote title", "/work/remote")], activeId: "s1", dots: {} });
@@ -182,7 +204,7 @@ describe("history popover (regression: popover that never closed)", () => {
     dispatch(window, { ...empty, historyPending: true });
     expect(doc.querySelector(".history-empty")?.textContent).toBe("Loading…");
     dispatch(window, empty);
-    expect(doc.querySelector(".history-empty")?.textContent).toBe("No sessions yet.");
+    expect(doc.querySelector(".history-empty")?.textContent).toBe("No chats yet.");
   });
 
   it("opens on the history button and requests the session list", () => {
@@ -514,7 +536,7 @@ describe("session rows (regression: only the label was clickable)", () => {
     // so the dialog says what happens rather than only "cannot be undone".
     click(h.window, rows[0].querySelector(".history-action-danger") as HTMLElement);
     const body = h.doc.querySelector(".confirm-overlay")?.textContent || "";
-    expect(body).toContain("conversation you have open");
+    expect(body).toContain("This chat will close");
     expect(body).toContain("a new one will start");
 
     click(h.window, h.doc.querySelector(".confirm-overlay .confirm-danger") as HTMLElement);
@@ -574,7 +596,7 @@ describe("session rows (regression: only the label was clickable)", () => {
     expect((doc.querySelector(".msg.user") as HTMLElement).hidden).toBe(true);
     expect(doc.getElementById("welcome")!.hidden).toBe(false);
     const ver = doc.getElementById("welcome-version") as HTMLElement;
-    expect(ver.dataset.status).toBe("Loading conversation");
+    expect(ver.dataset.status).toBe("Loading chat");
 
     dispatch(window, { type: "clearMessages" });
     expect(doc.getElementById("session-name-label")!.textContent).toBe("Refactor parser");
@@ -618,7 +640,7 @@ describe("session rows (regression: only the label was clickable)", () => {
     expect(okBtn).not.toBeNull();
     expect(doc.querySelector(".confirm-title")?.textContent).toContain("project");
     expect(doc.querySelector(".confirm-body")?.textContent).toContain("/work/project");
-    expect(doc.querySelector(".confirm-body")?.textContent).toContain("Deletes Grok, Codex, Claude conversations");
+    expect(doc.querySelector(".confirm-body")?.textContent).toContain("Deletes Grok, Codex, Claude chats");
     expect(doc.querySelector(".confirm-body")?.textContent).toContain("This includes chats older than 30 days.");
     expect(doc.querySelector(".confirm-body")?.textContent).not.toContain("every session");
     click(window, okBtn);
@@ -801,7 +823,7 @@ describe("session history pagination", () => {
 
     expect(h.doc.querySelector(".history-empty")).toBeNull();
     expect(h.doc.querySelector(".history-more")).not.toBeNull();
-    expect(h.doc.body.textContent).not.toContain("No sessions yet");
+    expect(h.doc.body.textContent).not.toContain("No chats yet");
     expect(h.posted).toContainEqual({
       type: "listSessions",
       offset: 100,
@@ -827,7 +849,7 @@ describe("session history pagination", () => {
       query: "",
       providerCursor: { grokOffset: 200 },
     });
-    expect(h.doc.body.textContent).not.toContain("No sessions yet");
+    expect(h.doc.body.textContent).not.toContain("No chats yet");
 
     dispatch(h.window, {
       type: "sessions",
@@ -1577,7 +1599,7 @@ describe("provider onboarding", () => {
     dispatch(window, { type: "onboarding", state: "no-project" });
     const onboarding = doc.getElementById("welcome-onboarding")!;
     expect(onboarding.textContent).toContain("No project folder");
-    expect(onboarding.textContent).toContain("Add one to continue");
+    expect(onboarding.textContent).toContain("Add a project folder to start a chat.");
     expect(welcome.textContent).toContain("No project folder");
     expect(welcome.classList.contains("welcome-status-busy")).toBe(false);
     expect(send.disabled).toBe(true);
@@ -2408,14 +2430,14 @@ describe("welcome version line (session-start lifecycle)", () => {
     dispatch(window, { type: "initialized", info: { version: "0.2.40" } });
     dispatch(window, { type: "historyReplay", active: true });
 
-    expect(ver(doc)).toBe("Loading conversation");
+    expect(ver(doc)).toBe("Loading chat");
     expect(animating(doc)).toBe(true);
     // Exactly ONE indicator. A second banner above the transcript used to say
     // the same thing at the same moment, which is what the owner saw as
     // "double loading conversation".
     expect(doc.querySelector("#conversation-loading")).toBeNull();
     expect(doc.querySelectorAll("#running-work #welcome-progress .grokking-icon svg").length).toBe(1);
-    expect(doc.querySelector("#welcome-progress .running-work-label")?.textContent).toBe("Loading conversation");
+    expect(doc.querySelector("#welcome-progress .running-work-label")?.textContent).toBe("Loading chat");
 
     dispatch(window, { type: "historyReplay", active: false });
     expect(animating(doc)).toBe(false);
@@ -3054,7 +3076,7 @@ describe("VS Code session overflow + gear worktree gating", () => {
     dispatch(window, { type: "sessionName", sessionId: "s1", name: "Session one", cwd: "/work/repo" });
     const labels = openOverflow(window, doc);
     expect(labels.some((text) => text.includes("Continue in a new chat"))).toBe(false);
-    expect(labels.some((text) => text.includes("Export conversation as Markdown"))).toBe(true);
+    expect(labels.some((text) => text.includes("Export chat as Markdown"))).toBe(true);
     expect(posted.some((message) => message.type === "forkSession")).toBe(false);
   });
 
@@ -3961,10 +3983,10 @@ describe("context popover — usage breakdown (#53)", () => {
     // An older CLI sends no `usage` — show the context row alone rather than a
     // wall of zeros ("cache fields only when the CLI reports them", #53).
     expect(txt).not.toContain("Last turn");
-    expect(txt).not.toContain("Session total");
+    expect(txt).not.toContain("Chat total");
   });
 
-  it("leads with Session total and never shows a cache-creation row", () => {
+  it("leads with Chat total and never shows a cache-creation row", () => {
     const { window, doc } = bootWebview();
     // The breakdown is a CODING-mode surface: knowledge work shows the number
     // and Compact and stops, because the rows below are exactly the "tool
@@ -3979,8 +4001,8 @@ describe("context popover — usage breakdown (#53)", () => {
     click(window, $(doc, "donut"));
     const txt = $(doc, "context-popover").textContent!;
     // Session total is the number you act on, so it leads; Last turn is detail.
-    expect(txt.indexOf("Session total")).toBeGreaterThan(-1);
-    expect(txt.indexOf("Session total")).toBeLessThan(txt.indexOf("Last turn"));
+    expect(txt.indexOf("Chat total")).toBeGreaterThan(-1);
+    expect(txt.indexOf("Chat total")).toBeLessThan(txt.indexOf("Last turn"));
     // Thousands read as thousands here too: the ledger is one column of
     // figures, and 32,722 beside 32.26K would be two different scales.
     expect(txt.replace(/[,\s\u00a0\u202f]/g, "")).toContain("32.72K");
@@ -4015,7 +4037,7 @@ describe("context popover — usage breakdown (#53)", () => {
     expect(body.textContent).toContain("3");
   });
 
-  it("folds Session total too, closed by default and remembered independently", () => {
+  it("folds Chat total too, closed by default and remembered independently", () => {
     const { window, doc } = bootWebview();
     dispatch(window, { type: "initialState", appPurpose: "coding", capabilities: {} } as never);
     dispatch(window, {
@@ -4089,7 +4111,7 @@ describe("context popover — usage breakdown (#53)", () => {
     dispatch(window, { type: "usage", session: { inputTokens: 500, outputTokens: 40 } });
     click(window, $(doc, "donut"));
     const txt = $(doc, "context-popover").textContent!;
-    expect(txt).toContain("Session total");
+    expect(txt).toContain("Chat total");
     expect(txt).not.toContain("Last turn");
   });
 
@@ -4129,7 +4151,7 @@ describe("context popover — usage breakdown (#53)", () => {
     click(window, $(doc, "donut"));
     const pop = $(doc, "context-popover");
     const sessionSection = pop.querySelector('[data-fold="session"]') as HTMLElement;
-    expect(sessionSection.textContent).toBe("Session total");
+    expect(sessionSection.textContent).toBe("Chat total");
     expect(sessionSection.nextElementSibling?.textContent).toContain("Input");
 
     const hdr = pop.querySelector('[data-fold="lastTurn"]') as HTMLElement;
@@ -4159,7 +4181,7 @@ describe("context popover — usage breakdown (#53)", () => {
     click(window, $(doc, "donut"));
 
     const text = $(doc, "context-popover").textContent!;
-    expect(text).not.toContain("Session total");
+    expect(text).not.toContain("Chat total");
     expect(text).not.toContain("Last turn");
     expect(text).not.toContain("Cost");
   });

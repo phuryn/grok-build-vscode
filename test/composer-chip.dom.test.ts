@@ -199,7 +199,7 @@ describe("composer chip", () => {
     expect(title([])).toBe("Model and effort \u00b7 Agent mode");
     expect(title(["low"])).toBe("Low \u00b7 Model and effort \u00b7 Agent mode");
     dispatch(h.window, { type: "setBusy", value: true, locked: true });
-    expect(title([])).toContain("selection available once the session is ready");
+    expect(title([])).toContain("selection available once the chat is ready");
   });
 
   it("moves the active model row and its check on preview", () => {

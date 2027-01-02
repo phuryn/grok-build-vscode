@@ -298,7 +298,7 @@ describe("account limit ring", () => {
   it.each(["USAGE_PERIOD_TYPE_WEEKLY", "weekly", "secondary_10080m", "primary_10080m", "window_10080m"])("recognizes %s on a phone", periodType => {
     const { h, show, ring, label } = meter(true);
     show([{ ...week, periodType }]);
-    expect(label()).toBe("42");
+    expect(label()).toBe("42%");
     expect(ring.getAttribute("aria-label")).toContain("Week 42%");
     expect(parseFloat(h.doc.getElementById("donut-arc")!.getAttribute("stroke-dasharray")!)).toBeCloseTo(0.42 * Math.PI * 12);
     dispatch(h.window, { type: "contextUsage", used: 90, window: 100 });
@@ -307,7 +307,7 @@ describe("account limit ring", () => {
     expect(ring.classList.contains("context-warning")).toBe(true);
     expect(ring.title).toContain("91%");
     show([]);
-    expect(label()).toBe("91");
+    expect(label()).toBe("91%");
     expect(ring.classList.contains("context-warning")).toBe(false);
     h.window.close();
   });
@@ -370,7 +370,7 @@ describe("account limit ring", () => {
   it("opens the highlighted window from the phone ring with the keyboard", () => {
     const { h, show, ring, label } = meter(true);
     show([week, five]);
-    expect(label()).toBe("80");
+    expect(label()).toBe("80%");
     expect(ring.getAttribute("role")).toBe("button");
     expect(ring.getAttribute("aria-label")).toContain("5 hours 80%");
     for (const key of ["Enter", " "]) {

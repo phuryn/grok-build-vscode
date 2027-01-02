@@ -1,7 +1,7 @@
 # AFK Pilot desktop app
 
 Standalone Electron host for the same agent UI that the VS Code extension uses.
-It runs on Electron 45. The main chat, conversation panes, dialogs and
+It runs on Electron 45. The main chat, chat panes, dialogs and
 standalone file previews use sandboxed renderers with context isolation.
 
 In the first empty chat with a connected agent, choose an app purpose and, for
@@ -95,7 +95,7 @@ menu-bar item, and that is a separate change this release does not make.
 
 Use **Open to the side** in a Projects row menu, Ctrl/Cmd-click the row, or
 middle-click it. A plain click or Enter on a row opens it in the chat you used
-last. If the conversation is already open, Projects focuses that chat. The
+last. If the chat is already open, Projects focuses that chat. The
 destination for new opens has the stronger highlight. Other open chats have
 the lighter highlight. Desktop `config.json` supports `grok.openConversationIn`
 with `lastUsed` (the default), `sidebar` (the first chat), or `editor` (an added
@@ -128,9 +128,9 @@ When the number of rows per column changes, the window returns to automatic
 sizing.
 
 While multiple chats are open, **Close chat pane** removes any chat from
-the window. Its agent keeps running, and reopening the conversation recovers
+the window. Its agent keeps running, and reopening the chat recovers
 its draft. [Other agents that the chat started as subagents](guides/run-another-agent.md)
-stop. For a chat with no saved history, the next **New session** in its
+stop. For a chat with no saved history, the next **New chat** in its
 project recovers the draft. The window restores open chats in order, with
 their drafts and Files dock preferences. File tabs and their edit buffers
 live in memory while the app is running.

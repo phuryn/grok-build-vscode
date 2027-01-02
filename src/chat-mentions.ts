@@ -3,6 +3,8 @@ import type { AgentSessionRow } from "./agent-session-directory";
 import type { HostMsg } from "./protocol";
 import type { SessionListEntry } from "./sessions";
 
+const { chatDisplayName } = require("../media/webview-helpers.js") as { chatDisplayName(name: string): string };
+
 export interface ChatMentionRow {
   handle: string;
   title: string;
@@ -19,7 +21,7 @@ export function matchChatMentions(
 ): ChatMentionRow[] {
   const search = query.toLowerCase();
   return [...local.map(row => ({ row, remote: false })), ...peers.map(row => ({ row, remote: true }))]
-    .filter(({ row }) => row.title.toLowerCase().includes(search))
+    .filter(({ row }) => chatDisplayName(row.title).toLowerCase().includes(search))
     .slice(0, 8)
     .map(({ row, remote }) => ({
       handle: typeof row.handle === "function" ? row.handle() : row.handle,

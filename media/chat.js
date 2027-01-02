@@ -1,6 +1,6 @@
 (function () {
   if (document.documentElement.hasAttribute("data-invalid-browser-pane")) return;
-  const { l10n, l10nHostDialog, formatWorktreeTooltip, railProjectCwd, recentRailGroups,
+  const { l10n, l10nHostDialog, chatDisplayName, formatWorktreeTooltip, railProjectCwd, recentRailGroups,
     USER_PREVIEW_COLLAPSED_LINES, USER_PREVIEW_MIN_HIDDEN_LINES, shouldCollapseUserMessage,
     paintRailTabs, paintSessionState, appendSessionIdentity, sessionAgentId, menuItemsWithDividers, isPageHostMessage } = globalThis.GrokWebviewHelpers;
   const hostApi = acquireVsCodeApi();
@@ -1768,8 +1768,8 @@
     if (id === "acceptEdits") return l10n("{0} edits files without asking; other actions follow its approval rules", name);
     if (state.activeProvider === "muse") {
       if (state.hostCaps && state.hostCaps.museNativeModes) {
-        if (id === "agent") return l10n("{0} asks for approval. Sandbox and trust change on reopen or in a new conversation", name);
-        if (id === "yolo") return l10n("{0} runs everything without asking ({1}). Sandbox and trust change on reopen or in a new conversation", name, "Allow all");
+        if (id === "agent") return l10n("{0} asks for approval. Sandbox and trust change on reopen or in a new chat", name);
+        if (id === "yolo") return l10n("{0} runs everything without asking ({1}). Sandbox and trust change on reopen or in a new chat", name, "Allow all");
       }
       if (id === "agent") return l10n("Follows {0}'s own approval rules", name);
       if (id === "yolo") return l10n("Answers every approval {0} raises. This may look the same as Agent, because {0} asks rarely by default", name);
@@ -3203,8 +3203,8 @@
     act.type = "button";
     act.className = "context-compact";
     act.disabled = !used;
-    act.textContent = l10n("Compact conversation");
-    act.title = l10n(used ? "Summarize the conversation so far to free up context" : "Nothing to compact yet");
+    act.textContent = l10n("Compact chat");
+    act.title = l10n(used ? "Summarize the chat so far to free up context" : "Nothing to compact yet");
     if (used) {
       act.onclick = (e) => {
         e.stopPropagation();
@@ -3385,7 +3385,7 @@
     // figure, and a popover that unrolls two ledgers every time buries it.
     // Each remembers its own state, so opening one costs one click, once.
     if (sess) {
-      const body = foldSection(l10n("Session total"), "session", "sessionTotalOpen");
+      const body = foldSection(l10n("Chat total"), "session", "sessionTotalOpen");
       row(sess, l10n("Input"), "inputTokens", null, body);
       row(sess, "↳ " + l10n("cache read"), "cachedReadTokens", null, body);
       row(sess, "↳ " + l10n("cache write"), "cachedWriteTokens", null, body);
@@ -3410,7 +3410,7 @@
     const fine = document.createElement("div");
     fine.className = "popover-fineprint";
     fine.textContent = turn || sess
-      ? l10n("Context is how full the window is. Token counts are billed usage tracked here — each model call re-sends the conversation, so a turn bills far more than the context it holds.")
+      ? l10n("Context is how full the window is. Token counts are billed usage tracked here — each model call re-sends the chat, so a turn bills far more than the context it holds.")
       : l10n("Counted by the CLI at the end of each turn.");
     if (turn || sess || !["deepseek", "claude"].includes(state.activeProvider)) contextPopover.appendChild(fine);
 
@@ -4891,7 +4891,7 @@
     // you're already in one, so the controls must stay reachable). Never from a
     // remote: the host acts on its own focused session, not the requester's.
     if (state.isWorktree && !IS_REMOTE && !desktopWorktreeOptions()?.managed) {
-      addSection(l10n("Session"));
+      addSection(l10n("Chat"));
       addGearItem(`<span class="gear-lead">${ICON.gitBranch}<span>${escapeHtml(l10n("Apply worktree"))}</span></span>`, () => {
         closePopovers();
         // Bind the conversation at dialog-OPEN time. Confirmation overlays
@@ -5097,7 +5097,7 @@
     const label = options.where === "worktree" ? l10n("New worktree") : l10n("Project folder");
     whereBtn.innerHTML = `${options.where === "worktree" ? ICON.gitBranch : ICON.folder}<span class="btn-label">${escapeHtml(label)}</span>${pickerChevron()}`;
     whereBtn.setAttribute("aria-label", l10n("Where: {0}", label));
-    whereBtn.title = whereBtn.disabled ? l10n("Available once the conversation has finished opening") : l10n("Where");
+    whereBtn.title = whereBtn.disabled ? l10n("Available when the chat opens") : l10n("Where");
   }
 
   function chooseWorktreeWhere(where, options = desktopWorktreeOptions(), keepMenu = false) {
@@ -5409,8 +5409,8 @@
     uiConfirm({
       title: `Switch to ${target}?`,
       body: risk === "will"
-        ? `This conversation no longer fits in ${target}, so switching will trigger auto-compact on your next message.`
-        : `This conversation already fills more than 70% of ${target}, so switching may trigger auto-compact on your next message.`,
+        ? `This chat no longer fits in ${target}, so switching will trigger auto-compact on your next message.`
+        : `This chat already fills more than 70% of ${target}, so switching may trigger auto-compact on your next message.`,
       confirmLabel: `Switch to ${target}`,
     }).then((ok) => (ok ? proceed() : declined()));
   }
@@ -5478,7 +5478,7 @@
     select.onchange = () => { const next = select.value; select.value = value; choose(next); };
     row.append(label, select); wrap.append(row);
     const note = document.createElement("div"); note.className = "popover-fineprint";
-    note.textContent = l10n(locked ? "Start a new session to use a different DeepSeek harness."
+    note.textContent = l10n(locked ? "Start a new chat to use a different DeepSeek harness."
       : busy ? "Waiting for the harness to be ready."
         : "Choose before your first message.");
     wrap.append(note);
@@ -5497,7 +5497,7 @@
       wrap.appendChild(el);
     };
     if (!selection.available) {
-      note(selection.reason || l10n("Native selection is unavailable in this session."));
+      note(selection.reason || l10n("Native selection is unavailable in this chat."));
       wrap.dataset.key = JSON.stringify([selection.sessionId, selection.modelId, selection.generation, false, selection.reason || ""]);
       return wrap;
     }
@@ -5515,7 +5515,7 @@
     select.id = "context-window-select";
     select.className = "settings-select context-window-select";
     select.disabled = contextWindowLocked(selection);
-    select.title = l10n("Applies to this session; server access limits still apply.");
+    select.title = l10n("Applies to this chat; server access limits still apply.");
     // A size nothing has confirmed, or one the model does not offer, gets a
     // placeholder rather than letting the first choice claim to be the window.
     const offered = selection.sizes.includes(shown);
@@ -5732,7 +5732,7 @@
         uiConfirm({
           // A row standing in for a list still loading ("Codex default") is the agent itself.
           title: l10n("Continue with {0}?", m.modelId ? label : providerDisplayName(modelProvider)),
-          body: l10n("{0} picks up this conversation in a new chat. This chat becomes read-only.", providerDisplayName(modelProvider)),
+          body: l10n("{0} will continue in a new chat. This one becomes read-only.", providerDisplayName(modelProvider)),
           confirmLabel: l10n("Continue"),
         }).then((ok) => {
           if (!ok || state.activeSessionId !== from || modelSelectionLocked()) return;
@@ -6333,7 +6333,7 @@
     body.className = "rail-update-body";
     body.textContent = ready
       ? "Finish any in-flight agent turn first — a restart does not keep it. The update also installs on the next normal quit, even if you choose Not now."
-      : "Download the new installer and run it over the top of this app. Your settings and conversations are kept.";
+      : "Download the new installer and run it over the top of this app. Your settings and chats are kept.";
     const actions = document.createElement("div");
     actions.className = "rail-update-actions";
     const primary = document.createElement("button");
@@ -6736,10 +6736,10 @@
     const detail = [name, effort].filter(Boolean);
     gearBtn.title = loading ? l10n("Loading models…")
       : detail.length > 1
-        ? l10n(locked ? "{0} · {1} · Model and effort — selection available once the session is ready" : "{0} · {1} · Model and effort", name, effort)
+        ? l10n(locked ? "{0} · {1} · Model and effort — selection available once the chat is ready" : "{0} · {1} · Model and effort", name, effort)
         : detail.length
-          ? l10n(locked ? "{0} · Model and effort — selection available once the session is ready" : "{0} · Model and effort", detail[0])
-          : l10n(locked ? "Model and effort — selection available once the session is ready" : "Model and effort");
+          ? l10n(locked ? "{0} · Model and effort — selection available once the chat is ready" : "{0} · Model and effort", detail[0])
+          : l10n(locked ? "Model and effort — selection available once the chat is ready" : "Model and effort");
     gearBtn.dataset.baseTitle = gearBtn.title;
     syncModelChipModeTitle();
     fitCompactModelChip();
@@ -7404,6 +7404,10 @@
   }
 
   function sessionRowName(s) {
+    return chatDisplayName(rawSessionRowName(s));
+  }
+
+  function rawSessionRowName(s) {
     const painted = s && pendingRename.valueFor(s.id);
     if (painted !== undefined) return painted || "Untitled";
     return (s && s.displayName) || "Untitled";
@@ -7518,9 +7522,9 @@
     else delete repoBtn.dataset.repoColor;
     repoBtn.querySelector(".repo-chip-label").textContent = label;
     repoBtn.title = locked
-      ? "Loading conversation... repository switching is disabled until it finishes."
+      ? "Loading chat… repository switching is disabled until it opens."
       : browsing
-        ? `Browsing ${state.selectedRepoCwd}; live session is in ${state.activeRepoCwd}`
+        ? `Browsing ${state.selectedRepoCwd}; live chat is in ${state.activeRepoCwd}`
         : (state.selectedRepoCwd || "Choose repository");
   }
 
@@ -7529,7 +7533,7 @@
     if (!state.repos.length) {
       const empty = document.createElement("div");
       empty.className = "history-empty";
-      empty.textContent = "No repositories with AFK Pilot sessions.";
+      empty.textContent = "No repositories with AFK Pilot chats.";
       repoPopover.appendChild(empty);
       return;
     }
@@ -7635,7 +7639,7 @@
     const search = document.createElement("input");
     search.type = "text";
     search.className = "history-search";
-    search.placeholder = l10n("Search sessions…");
+    search.placeholder = l10n("Search chats…");
     search.value = state.sessionSearch;
     search.oninput = () => {
       state.sessionSearch = search.value;
@@ -7671,7 +7675,7 @@
     const clearBtn = document.createElement("button");
     clearBtn.className = "history-clear-all";
     clearBtn.innerHTML = ICON.trash + `<span>${escapeHtml(l10n("Clear all history"))}</span>`;
-    clearBtn.title = l10n("Delete supported providers' conversations in this repository");
+    clearBtn.title = l10n("Delete supported providers' chats in this repository");
     clearBtn.onclick = (e) => {
       e.stopPropagation();
       // The list follows a project switch, so read the project at the press.
@@ -7718,7 +7722,7 @@
     if (state.sessions.length === 0 && !state.sessionHasMore) {
       const empty = document.createElement("div");
       empty.className = "history-empty";
-      empty.textContent = state.sessionLoading || state.historyPending ? l10n("Loading…") : state.sessionSearch.trim() ? l10n("No matches.") : l10n("No sessions yet.");
+      empty.textContent = state.sessionLoading || state.historyPending ? l10n("Loading…") : state.sessionSearch.trim() ? l10n("No matches.") : l10n("No chats yet.");
       list.appendChild(empty);
     } else if (state.sessions.length > 0) {
       for (const s of state.sessions) list.appendChild(renderSessionRow(s));
@@ -7759,7 +7763,8 @@
         const inp = document.createElement("input");
         inp.type = "text";
         inp.className = "history-rename";
-        inp.value = s.displayName;
+        const original = sessionRowName(s);
+        inp.value = original;
         inp.onclick = (e) => e.stopPropagation();
         const commit = () => {
           if (state.renamingSessionId !== s.id) return;
@@ -7768,7 +7773,7 @@
           // the custom name, which is the only way back to the title grok gives
           // the conversation. Escape is the cancel; clearing the field is a
           // deliberate act.
-          if (next !== s.displayName) {
+          if (next !== original) {
             vscode.postMessage({ type: "renameSession", id: s.id, name: next });
             paintPendingRename(s.id, next);
           }
@@ -7842,7 +7847,7 @@
           actions.appendChild(check);
         }
         const repo = state.repos.find(r => sameCwd(r.cwd, s.cwd || state.selectedRepoCwd)) || { cwd: s.cwd || state.selectedRepoCwd };
-        const button = railMenuButton(l10n("Session actions"), () => {
+        const button = railMenuButton(l10n("Chat actions"), () => {
           const items = railSessionMenuItems(s, repo, active);
           items[0].onSelect = () => { state.renamingSessionId = s.id; renderSessionRows(); };
           // Items that need the open conversation act on what is behind this page.
@@ -7892,7 +7897,7 @@
       delBtn.onclick = (e) => {
         e.stopPropagation();
         uiConfirm({
-          title: s.displayName ? l10n("Delete \"{0}\"?", s.displayName) : l10n("Delete this session?"),
+          title: s.displayName ? l10n("Delete \"{0}\"?", sessionRowName(s)) : l10n("Delete this chat?"),
           body: deleteSessionWarning(active),
           confirmLabel: l10n("Delete"),
           danger: true,
@@ -7928,7 +7933,7 @@
       historyPopover.style.removeProperty("min-width");
       historyPopover.hidden = false;
       state.sessionLoading = true;
-      openTouchPage(l10n("History"), anchor, historyPopover, () => {
+      openTouchPage(l10n("Chats in this project"), anchor, historyPopover, () => {
         historyPopover.hidden = true;
         historyPopover.classList.remove("history-touch-content");
         delete historyPopover.dataset.historyCwd;
@@ -8125,7 +8130,7 @@
     panelToggle.before(toggle);
     input.type = "search";
     input.maxLength = 512;
-    input.placeholder = l10n("Search projects and sessions");
+    input.placeholder = l10n("Search projects and chats");
     input.setAttribute("aria-label", input.placeholder);
     const clear = document.createElement("button");
     clear.type = "button";
@@ -8782,7 +8787,7 @@
 
   function addNewSessionFilter(menu, choices, anchor) {
     menu.setAttribute("role", "dialog");
-    menu.setAttribute("aria-label", menu.dataset.anchorId === "new-project" ? l10n("Switch project") : l10n("New session"));
+    menu.setAttribute("aria-label", menu.dataset.anchorId === "new-project" ? l10n("Switch project") : l10n("New chat"));
     anchor.setAttribute("aria-expanded", "true");
     choices.className = "rail-project-choices";
     const rows = [...choices.children];
@@ -10772,7 +10777,7 @@
     title.setAttribute("aria-keyshortcuts", "Shift+F10");
     const action = document.createElement("button");
     action.className = "chat-row-actions rail-icon-btn";
-    action.setAttribute("aria-label", l10n("Session actions"));
+    action.setAttribute("aria-label", l10n("Chat actions"));
     action.setAttribute("aria-haspopup", "menu");
     action.setAttribute("aria-description", row.title);
     action.dataset.railMenuKey = menuKey;
@@ -10860,7 +10865,7 @@
     const arrow = touchPageHeader("", null).firstElementChild.innerHTML;
     if (!open.dataset.originalIcon) open.dataset.originalIcon = open.innerHTML;
     open.innerHTML = phone ? arrow : open.dataset.originalIcon;
-    $("session-head").dataset.loading = l10n("Opening the conversation…");
+    $("session-head").dataset.loading = l10n("Opening the chat…");
     open.title = phone ? l10n("Back to chats") : l10n("Show projects");
     open.setAttribute("aria-label", open.title);
     title.hidden = !phone;
@@ -10966,7 +10971,7 @@
           pinnedList.appendChild(renderRailSessionRow(s, { cwd: recentProjectCwd(s), available: true }, { recent: true }));
         }
         root.appendChild(pinnedList);
-        if (entries.some((s) => !pinnedIds.has(s.id))) root.appendChild(railStaticGroupHead(l10n("Recent sessions")));
+        if (entries.some((s) => !pinnedIds.has(s.id))) root.appendChild(railStaticGroupHead(l10n("Recent chats")));
       }
       const list = document.createElement("div");
       list.className = "rail-list rail-recent";
@@ -10991,7 +10996,7 @@
     const groups = recentView ? recentRailGroups(recent, pins,
       (s) => railMatches(sessionRowName(s)) || railMatches(railRepoLabelFor(recentProjectCwd(s)))) : null;
     const pinned = groups?.pinned ?? pins.filter(
-      (s) => railMatches(s.displayName) || railMatches(railRepoLabelFor(s.cwd)));
+      (s) => railMatches(sessionRowName(s)) || railMatches(railRepoLabelFor(s.cwd)));
     if (pinned.length) {
       root.appendChild(railStaticGroupHead(l10n("Pinned")));
       const pinList = document.createElement("div");
@@ -11005,14 +11010,14 @@
     }
 
     if (groups) {
-      if (!phonePage() && pinned.length && groups.recent.length) root.appendChild(railStaticGroupHead(l10n("Recent sessions")));
+      if (!phonePage() && pinned.length && groups.recent.length) root.appendChild(railStaticGroupHead(l10n("Recent chats")));
       const list = document.createElement("div");
       list.className = "rail-list rail-recent";
       let group;
       const today = new Date().setHours(0, 0, 0, 0);
       for (const s of groups.recent) {
         if (chatList()) {
-          const label = !s.updatedAt ? l10n("Recent sessions") : new Date(s.updatedAt).getTime() >= today ? l10n("Today") : l10n("Earlier");
+          const label = !s.updatedAt ? l10n("Recent chats") : new Date(s.updatedAt).getTime() >= today ? l10n("Today") : l10n("Earlier");
           if (group !== label) list.appendChild(railStaticGroupHead(label));
           group = label;
         }
@@ -11023,7 +11028,7 @@
       else if (!shownAnything && q && !groups.recent.length) {
         root.appendChild(railNote(l10n("No matches.")));
       } else if (chatList() && !shownAnything && !groups.recent.length && window.grokPhoneNavigation.online()) {
-        root.appendChild(railNote(l10n("No sessions yet")));
+        root.appendChild(railNote(l10n("No chats yet")));
       }
     } else {
       renderProjectTree(root, q, shownAnything);
@@ -11314,7 +11319,7 @@
       button.dataset.railMenuKey = "new-session";
       button.className = "rail-add-project-wide rail-new-session";
       button.innerHTML = `<span class="rail-new-session-icon" aria-hidden="true">${ICON.squarePen}</span>`;
-      button.appendChild(document.createTextNode(l10n("New session")));
+      button.appendChild(document.createTextNode(l10n("New chat")));
       button.onclick = event => {
         if (touchRailLayout()) event.stopPropagation();
         const project = newSessionProject();
@@ -11446,7 +11451,7 @@
     button.hidden = false;
     const locked = newChatControlsLocked();
     button.disabled = locked || !actionable;
-    button.title = locked ? l10n("Available once the conversation has finished opening") : label;
+    button.title = locked ? l10n("Available when the chat opens") : label;
     if (railMenuEl?.dataset.anchorId === "new-project") {
       if (locked || !actionable || !!where !== railMenuEl.classList.contains("rail-menu-project-where")) closeRailMenu();
       else if (where) {
@@ -11530,7 +11535,7 @@
     button.hidden = false;
     const locked = newChatControlsLocked() || !!pendingNewOpen || !!newComposerHold;
     button.disabled = locked || !actionable;
-    button.title = locked ? l10n("Available once the conversation has finished opening") : label;
+    button.title = locked ? l10n("Available when the chat opens") : label;
     button.classList.toggle("project-entry-static", !actionable);
     button.setAttribute("aria-haspopup", actionable ? "dialog" : "false");
     button.setAttribute("aria-label", [label, location].filter(Boolean).join(", "));
@@ -12153,7 +12158,7 @@
   function railRepoHasMatch(repo) {
     if (railMatches(repo.label || cwdLeaf(repo.cwd))) return true;
     const rows = railRowsFor(repo);
-    return !!rows && rows.entries.some((s) => railMatches(s.displayName));
+    return !!rows && rows.entries.some((s) => railMatches(sessionRowName(s)));
   }
 
   // ---------- the conversation header ----------
@@ -12187,6 +12192,10 @@
   }
 
   function displayedSessionName(record) {
+    return chatDisplayName(rawSessionName(record));
+  }
+
+  function rawSessionName(record) {
     const t = state.railTransition;
     const displayId = (t && t.kind === "resume" && t.sessionId)
       || record?.id
@@ -12208,7 +12217,7 @@
   }
 
   function exportConversationTitle() {
-    return displayedSessionName(activeSessionRecord());
+    return rawSessionName(activeSessionRecord());
   }
 
   function shouldRecordExportEvent(msg) {
@@ -12228,7 +12237,7 @@
   function exportCurrentSession() {
     const title = exportConversationTitle();
     const markdown = exportSessionMarkdown(state.exportEvents, {
-      title,
+      title: chatDisplayName(title),
       windowed: !!state.exportWindowed,
     });
     const filename = exportSessionFilename(title);
@@ -12290,7 +12299,7 @@
     inputEl.className = "session-name-input";
     inputEl.id = labelEl.id;
     inputEl.value = displayedSessionName(activeSessionRecord());
-    inputEl.setAttribute("aria-label", l10n("Conversation name"));
+    inputEl.setAttribute("aria-label", l10n("Chat name"));
     inputEl.onclick = (e) => e.stopPropagation();
     inputEl.onkeydown = (e) => {
       e.stopPropagation();
@@ -12398,8 +12407,8 @@
     btn.dataset.railWired = "1";
     btn.hidden = false;
     btn.type = "button";
-    btn.title = l10n("New session");
-    btn.setAttribute("aria-label", l10n("New session"));
+    btn.title = l10n("New chat");
+    btn.setAttribute("aria-label", l10n("New chat"));
     btn.innerHTML = ICON.squarePen;
     btn.onclick = (e) => {
       e.stopPropagation();
@@ -12412,7 +12421,7 @@
   function ensureVisibleNewSession() {
     if (newBtn) {
       newBtn.hidden = false;
-      newBtn.title = l10n("New session");
+      newBtn.title = l10n("New chat");
     }
     const history = document.getElementById("session-history");
     let sessionNew = document.getElementById("session-new");
@@ -12443,7 +12452,7 @@
     // Built when the menu opens, so it follows the agent of the conversation
     // on screen rather than the one at the last repaint.
     menuSlot.appendChild(railMenuButton(
-      l10n("Session actions"),
+      l10n("Chat actions"),
       () => {
         const sessionId = state.activeSessionId;
         const sameSession = () => state.activeSessionId === sessionId && railIdlessActionsAllowed();
@@ -12455,13 +12464,13 @@
             onSelect: () => beginContinueInNewChat(sessionId),
           }] : []),
           {
-            label: l10n("Export conversation as Markdown"),
+            label: l10n("Export chat as Markdown"),
             icon: ICON.download,
             allowed: sameSession,
             onSelect: () => exportCurrentSession(),
           },
           {
-            label: l10n("Find in conversation"),
+            label: l10n("Find in chat"),
             icon: ICON.search,
             allowed: sameSession,
             onSelect: () => openFind(),
@@ -12522,7 +12531,7 @@
     // that window rather than this call site withholding them.
     if (!record && !menuSlot.closest("#session-head")) return;
     const menuButton = railMenuButton(
-      "Session actions",
+      l10n("Chat actions"),
       () => {
         const compact = compactSessionHead();
         const touch = touchRailLayout();
@@ -12532,8 +12541,8 @@
         if (!compact) return items;
         const edit = $("session-head-edit");
         return [
-          { label: l10n("New session"), icon: ICON.squarePen, allowed: () => state.railTransition?.kind !== "new", onSelect: () => beginNewSession() },
-          { label: l10n("History"), icon: ICON.clock, navigate: true, onSelect: openHistoryPopover },
+          { label: l10n("New chat"), icon: ICON.squarePen, allowed: () => state.railTransition?.kind !== "new", onSelect: () => beginNewSession() },
+          { label: l10n("Chats in this project"), icon: ICON.clock, navigate: true, onSelect: openHistoryPopover },
           { label: l10n("Rename"), icon: ICON.pencil, disabled: !edit || edit.hidden, allowed: () => sessionNameTarget()?.id === record?.id, onSelect: () => $("session-head-edit")?.click() },
           ...(items.length ? [null, ...items] : []),
         ];
@@ -12566,9 +12575,9 @@
     // (the host confirmation), same as an older host that never sent the frame.
     editBtn.hidden = !data;
     if (!data) return;
-    label.setAttribute("aria-label", l10n("Conversation: {0}. Activate to rename.", name));
-    editBtn.title = l10n("Rename conversation");
-    editBtn.setAttribute("aria-label", l10n("Rename conversation"));
+    label.setAttribute("aria-label", l10n("Chat: {0}. Activate to rename.", name));
+    editBtn.title = l10n("Rename chat");
+    editBtn.setAttribute("aria-label", l10n("Rename chat"));
     editBtn.innerHTML = ICON.pencil;
     wireSessionNameLabel(label, editBtn, "local");
     editBtn.onclick = (e) => { e.stopPropagation(); beginSessionNameEdit("local", label, editBtn); };
@@ -12633,9 +12642,14 @@
     const record = activeSessionRecord();
     // A brand-new conversation has no stored name until its first turn is
     // summarised, so say what it is rather than showing an empty bar.
-    const name = pendingNewOpen ? "New session" : displayedSessionName(record);
+    const rawName = pendingNewOpen ? "New session" : rawSessionName(record);
+    const name = chatDisplayName(rawName);
     const editingRemote = state.sessionNameEditing?.surface === "remote";
-    if (!editingRemote) titleEl.textContent = name;
+    if (!editingRemote) {
+      titleEl.textContent = name;
+      if (name !== rawName) titleEl.dataset.rawName = rawName;
+      else delete titleEl.dataset.rawName;
+    }
     titleEl.title = name;
 
     const cwd = pendingNewOpen?.repoCwd || record?.cwd || state.selectedRepoCwd;
@@ -12657,8 +12671,8 @@
     }
     if (editBtn) {
       editBtn.hidden = !canRename;
-      editBtn.title = "Rename conversation";
-      editBtn.setAttribute("aria-label", "Rename conversation");
+      editBtn.title = l10n("Rename chat");
+      editBtn.setAttribute("aria-label", l10n("Rename chat"));
       editBtn.innerHTML = ICON.pencil;
       editBtn.onclick = (e) => { e.stopPropagation(); beginSessionNameEdit("remote", titleEl, editBtn); };
     }
@@ -12666,7 +12680,7 @@
       titleEl.classList.add("session-name-label");
       titleEl.setAttribute("role", "button");
       titleEl.tabIndex = 0;
-      titleEl.setAttribute("aria-label", `Conversation: ${name}. Activate to rename.`);
+      titleEl.setAttribute("aria-label", l10n("Chat: {0}. Activate to rename.", name));
       if (!state.sessionNameEditing || state.sessionNameEditing.surface !== "remote") {
         wireSessionNameLabel(titleEl, editBtn || { hidden: true }, "remote");
       }
@@ -12685,7 +12699,7 @@
     if (history && !history.dataset.railWired) {
       history.dataset.railWired = "1";
       history.innerHTML = ICON.clock;
-      history.title = history.title || "Session history";
+      history.title = l10n("Chats in this project");
       history.onclick = (e) => { e.stopPropagation(); openHistoryPopover(); };
     }
     ensureVisibleNewSession();
@@ -12810,7 +12824,7 @@
     add.type = "button";
     add.className = "rail-action-btn";
     add.innerHTML = ICON.squarePen;
-    add.title = selected ? l10n("New session here") : l10n("Switch to this project and start a new session");
+    add.title = selected ? l10n("New chat here") : l10n("Switch to this project and start a new chat");
     // Deliberately NOT gated on repoSwitcherLocked(). Starting a conversation is
     // the one thing that should always be available, and a lock that disables it
     // in EVERY project at once is indistinguishable from the app being broken —
@@ -12864,7 +12878,7 @@
         icon: inArchive ? ICON.archiveRestore : ICON.archive,
         title: inArchive
           ? l10n("Show this project under Projects again")
-          : l10n("Move this project out of the way. Its conversations stay, and working here brings it back."),
+          : l10n("Move this project out of the way. Its chats stay, and working here brings it back."),
         onSelect: () => postPreference({
           type: "setRepoArchived",
           cwd: repo.cwd,
@@ -12927,7 +12941,7 @@
           ? l10n("Update {0} on your computer to clear another project's history from here", "AFK Pilot")
           : knownEmpty
             ? l10n("This project has no history")
-            : l10n("Delete supported providers' conversations in this repository"),
+            : l10n("Delete supported providers' chats in this repository"),
         onSelect: () => {
           const repoLabel = repo.label || cwdLeaf(repo.cwd);
           uiConfirm({
@@ -12984,7 +12998,7 @@
       }
       const previewError = state.repoPreviewErrors[key];
       if (previewError) {
-        const note = railNote("Couldn't load these conversations. ");
+        const note = railNote("Couldn't load these chats. ");
         const retry = document.createElement("button");
         retry.type = "button";
         retry.className = "rail-note-retry";
@@ -13005,7 +13019,7 @@
 
     // Selected project: empty `railSelectedRows` before the first unfiltered
     // `sessions` frame means "list not received yet", not "zero conversations".
-    // Without this the rail permanently said "No sessions yet" when the host
+    // Without this the rail permanently said "No chats yet" when the host
     // delayed or omitted that frame (desktop cold start used to only push
     // sibling `repoSessions` previews).
     if (
@@ -13027,13 +13041,13 @@
     const q = railFilterText();
     const nameMatched = !q || railMatches(repo.label || cwdLeaf(repo.cwd));
     if (q && !nameMatched) {
-      const hits = entries.filter((s) => railMatches(s.displayName)).slice(0, RAIL_EXPANDED);
+      const hits = entries.filter((s) => railMatches(sessionRowName(s))).slice(0, RAIL_EXPANDED);
       for (const s of hits) body.appendChild(renderRailSessionRow(s, repo));
       return body;
     }
 
     if (!entries.length) {
-      body.appendChild(railNote(state.historyPending ? l10n("Loading…") : l10n("No sessions yet")));
+      body.appendChild(railNote(state.historyPending ? l10n("Loading…") : l10n("No chats yet")));
       return body;
     }
 
@@ -13186,7 +13200,7 @@
       };
       if (phonePage()) wireChatHold(row, menuItems, menuKey);
       else {
-        const menuBtn = railMenuButton(l10n("Session actions"), menuItems, menuKey);
+        const menuBtn = railMenuButton(l10n("Chat actions"), menuItems, menuKey);
         actions.appendChild(menuBtn);
         row.appendChild(actions);
         wireRailRowContextMenu(row, () => menuBtn, menuItems, menuKey);
@@ -13251,7 +13265,7 @@
       // contents reshuffle mid-open is its own kind of wrong.
       const pending = !railIdlessActionsAllowed();
       const waiting = pending
-        ? { disabled: true, title: l10n("Available once the conversation has finished opening") }
+        ? { disabled: true, title: l10n("Available when the chat opens") }
         : null;
       if (continueChatDestinations().length) items.push({
         label: l10n("Continue in a new chat"),
@@ -13280,7 +13294,7 @@
         onSelect: () => exportCurrentSession(),
       });
       items.push({
-        label: l10n("Find in conversation"),
+        label: l10n("Find in chat"),
         icon: ICON.search,
         allowed: sameSession,
         onSelect: () => openFind(),
@@ -13338,7 +13352,7 @@
     // in every remote snapshot, empty included, so a capable host always says so.
     if (state.pinnedSessionsKnown && !opts?.compactHeader) {
       items.push({
-        label: isPinned ? l10n("Unpin conversation") : l10n("Pin conversation"),
+        label: isPinned ? l10n("Unpin chat") : l10n("Pin chat"),
         icon: ICON.pin,
         allowed: confirmedHere,
         onSelect: () => togglePinnedRow(s, cwd),
@@ -13357,12 +13371,12 @@
       danger: true,
       disabled: activeUndeletable,
       title: activeUndeletable
-        ? l10n("Update {0} on your computer to delete the conversation you have open", "AFK Pilot")
+        ? l10n("Update {0} on your computer to delete the chat you have open", "AFK Pilot")
         : l10n("Delete"),
       allowed: confirmedHere,
       onSelect: () => {
         uiConfirm({
-          title: s.displayName ? l10n("Delete \"{0}\"?", s.displayName) : l10n("Delete this session?"),
+          title: s.displayName ? l10n("Delete \"{0}\"?", sessionRowName(s)) : l10n("Delete this chat?"),
           body: deleteSessionWarning(active),
           confirmLabel: l10n("Delete"),
           danger: true,
@@ -13396,23 +13410,24 @@
    *  to it, and says the extra part out loud when a turn is still running. */
   function deleteSessionWarning(active) {
     if (!active) return l10n("This cannot be undone.");
-    if (!state.busy) return l10n("This is the conversation you have open. It will close and a new one will start in the same project. This cannot be undone.");
+    if (!state.busy) return l10n("This chat will close and a new one will start in the same project. This cannot be undone.");
     return state.activeProviderNamed
-      ? l10n("This is the conversation you have open. It will close and a new one will start in the same project. {0} is still working; that stops. This cannot be undone.", agentName(true))
-      : l10n("This is the conversation you have open. It will close and a new one will start in the same project. The agent is still working; that stops. This cannot be undone.");
+      ? l10n("This chat will close and a new one will start in the same project. {0} will stop working. This cannot be undone.", agentName(true))
+      : l10n("This chat will close and a new one will start in the same project. The agent will stop working. This cannot be undone.");
   }
 
   /** Rename from the rail. The history popover renames inline in its own row;
    *  out here there is no row to hand over to, so ask for the name directly. */
   function railRenameSession(s, cwd) {
+    const original = sessionRowName(s);
     uiPrompt({
-      title: l10n("Rename session"),
-      value: s.displayName || "",
-      placeholder: l10n("Session name"),
+      title: l10n("Rename chat"),
+      value: original,
+      placeholder: l10n("Chat name"),
       confirmLabel: l10n("Rename"),
     }).then((name) => {
       const next = (name || "").trim();
-      if (!next || next === s.displayName) return;
+      if (!next || next === original) return;
       vscode.postMessage({ type: "renameSession", id: s.id, name: next, ...(cwd ? { cwd } : {}) });
       paintPendingRename(s.id, next);
     });
@@ -13428,7 +13443,7 @@
         window.grokPhoneNavigation.chat();
       }
       if (browserChat) {
-        const target = { id: s.id, cwd: s.cwd || repo.cwd, repoCwd: repo.cwd, displayName: sessionRowName(s) };
+        const target = { id: s.id, cwd: s.cwd || repo.cwd, repoCwd: repo.cwd, displayName: rawSessionRowName(s) };
         const modified = (event?.ctrlKey || event?.metaKey) && !event.target?.closest?.("button");
         if (((beside || modified) && browserChat.openBeside?.(target)) ||
             browserChat.focusOpen(target) || browserChat.openInLastUsed?.(target)) {
@@ -13570,7 +13585,7 @@
     // Actionable onboarding and errors always stay.
     // An on-demand CLI update sets no startup stage, so its line stays unless
     // the strip is showing one right now.
-    ver.hidden = !text || state.startupStatusSeen && (/^(Starting|Connecting|Loading conversation|Connected(?: · v.*)?)$/.test(text)
+    ver.hidden = !text || state.startupStatusSeen && (/^(Starting|Connecting|Loading (?:chat|conversation)|Connected(?: · v.*)?)$/.test(text)
       || text === "Updating Grok Build CLI" && !!state.startupStatus);
     ver.classList.toggle("welcome-status-busy", !!busy);
     ver.dataset.status = busy ? text : "";
@@ -13641,11 +13656,11 @@
     if (welcomeHoldActive()) return;
     if (active) {
       // Older hosts keep this fallback until a startupStatus frame arrives.
-      setWelcomeStatus("Loading conversation", true);
+      setWelcomeStatus("Loading chat", true);
       return;
     }
     const ver = $("welcome-version");
-    if (ver && ver.dataset.status === "Loading conversation") {
+    if (ver && ver.dataset.status === "Loading chat") {
       setWelcomeStatus(state.cliVersion ? `Connected \u00b7 v${state.cliVersion}` : "Connected", false);
     }
   }
@@ -14092,7 +14107,7 @@
       button.onclick = async () => {
         const ok = await uiConfirm({
           title: l10n("Update Codex CLI?"),
-          body: l10n("This runs Codex’s updater on the connected machine. Running Codex sessions will stop, then visible conversations will resume."),
+          body: l10n("This runs Codex’s updater on the connected machine. Running Codex chats will stop, then visible chats will resume."),
           confirmLabel: l10n("Update Codex CLI"),
         });
         if (ok) vscode.postMessage({ type: "updateCodex" });
@@ -15373,7 +15388,7 @@
   function renderContinuationLinks(cwd, from, into) {
     for (const [link, direction] of [[from, "from"], [into, "in"]]) {
       const previous = messagesEl.querySelector(".continuation-link." + direction);
-      const label = link && (direction === "from" ? l10n("Continued from {0}", link.title) : l10n("Continued in {0}", link.title));
+      const label = link && (direction === "from" ? l10n("Continued from {0}", chatDisplayName(link.title)) : l10n("Continued in {0}", chatDisplayName(link.title)));
       if (link && previous?.dataset.sessionId === link.id && previous.dataset.cwd === cwd
           && previous.textContent === label && !isPendingClearNode(previous)) continue;
       previous?.remove();
@@ -16488,7 +16503,7 @@
         onb.innerHTML =
           `<div class="onb">` +
             `<p class="onb-heading">No project folder</p>` +
-            `<p class="onb-desc">Add a project folder on the computer running this workspace, then start a conversation there.</p>` +
+            `<p class="onb-desc">Add a project folder on the computer running this workspace, then start a chat there.</p>` +
           `</div>`;
         updateSendButton();
         return;
@@ -16496,7 +16511,7 @@
       onb.innerHTML =
         `<div class="onb">` +
           `<p class="onb-heading">${escapeHtml(l10n("No project folder"))}</p>` +
-          `<p class="onb-desc">${escapeHtml(l10n("A conversation needs a project folder before it can start. Add one to continue."))}</p>` +
+          `<p class="onb-desc">${escapeHtml(l10n("Add a project folder to start a chat."))}</p>` +
           `<button class="onb-action" type="button" data-act="addProjectFolder">${escapeHtml(l10n("Add project folder"))}</button>` +
         `</div>`;
       updateSendButton();
@@ -16526,7 +16541,7 @@
       onb.innerHTML =
         `<div class="onb onb-connect">` +
           `<p class="onb-heading">${escapeHtml(l10n("Connect an agent"))}</p>` +
-          `<p class="onb-desc">${escapeHtml(l10n("Choose the command-line agent that will own this conversation."))}</p>` +
+          `<p class="onb-desc">${escapeHtml(l10n("Choose the command-line agent for this chat."))}</p>` +
           `<div class="onb-agent-grid">` +
             // One row each, not a grid: three side-by-side tiles squeezed the
             // name and the CLI into a column too narrow to read either, and the
@@ -17595,7 +17610,7 @@
       const note = document.createElement("div");
       note.className = "turn-diff-summary-note";
       note.textContent =
-        "File diffs aren't available for this turn — they're kept only while the session stays open.";
+        "File diffs aren't available for this turn — they're kept only while the chat stays open.";
       foot.appendChild(note);
     }
 
@@ -17833,7 +17848,7 @@
 
   function agentMessagingToolLabel(call) {
     const tool = agentMessagingTool(call);
-    if (tool === "list_sessions") return l10n("List live conversations");
+    if (tool === "list_sessions") return l10n("List live chats");
     if (tool === "send_message" && isAgentMessageReceiptCheck(call)) return l10n("Check a sent message");
     return "";
   }
@@ -20002,7 +20017,7 @@ ${fullText}`
     if (existing) existing.remove();
     const el = document.createElement("div");
     el.className = "session-context-banner";
-    el.textContent = "Context from previous session applied";
+    el.textContent = "Earlier context restored";
     appendTranscriptChild(el);
     scrollToBottom();
   }
@@ -20094,19 +20109,19 @@ ${fullText}`
     if (continued) {
       // The handoff row stays the last thing in the transcript, because
       // nothing can be added after it; this card says why the composer went.
-      title.textContent = l10n("This conversation continued in another");
+      title.textContent = l10n("This chat continued in another");
       const body = document.createElement("p");
       body.className = "session-superseded-body";
-      body.textContent = l10n("It stays here to read. To carry on, open {0}.", continued.title);
+      body.textContent = l10n("It stays here to read. To carry on, open {0}.", chatDisplayName(continued.title));
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "session-superseded-btn";
-      btn.textContent = l10n("Open the new conversation");
+      btn.textContent = l10n("Open the new chat");
       btn.onclick = () => postResumeSession(continued.id, continued.cwd, { claim: true, title: continued.title });
       el.append(title, body, btn);
       return;
     }
-    title.textContent = "This conversation moved to another tab";
+    title.textContent = "This chat moved to another tab";
     const body = document.createElement("p");
     body.className = "session-superseded-body";
     // Says the thing a person actually wants to know first: nothing is lost.
@@ -24147,7 +24162,7 @@ ${fullText}`
 
   function agentMessageStatusWord(status) {
     if (status === "delivered") return l10n("Sent: runs as its next turn");
-    if (status === "held") return l10n("Waiting for a person in that conversation");
+    if (status === "held") return l10n("Waiting for a person in that chat");
     if (status === "failed") return l10n("Not delivered");
     return "";
   }
@@ -24201,12 +24216,13 @@ ${fullText}`
 
   function paintAgentMessageRow(row, message) {
     row._message = message;
-    const { harness, title, running, status } = message;
+    const { harness, running, status } = message;
+    const title = chatDisplayName(message.title);
     const button = row.querySelector("button");
     const received = row.classList.contains("agent-message-received");
     const phrase = received ? l10n("Received a message from {0}") :
-      running ? (title ? l10n("Messaging {0}") : l10n("Messaging a conversation")) :
-        (title ? l10n("Messaged {0}") : l10n("Messaged a conversation"));
+      running ? (title ? l10n("Messaging {0}") : l10n("Messaging a chat")) :
+        (title ? l10n("Messaged {0}") : l10n("Messaged a chat"));
     appendAgentMessageLabel(button.querySelector(".agent-message-label"), phrase, harness, title);
     const name = phrase.replace("{0}", () => [harness, title].filter(Boolean).join(AGENT_MESSAGE_SEPARATOR));
     const mark = button.querySelector(".agent-message-mark");
@@ -24366,7 +24382,9 @@ ${fullText}`
     const isCommandCard = toolKind(call) === "execute" || (!!command && isShellToolCall(call));
     // The provider can title an actionable approval with its purpose. Use the
     // command itself, and retain the host's audit title on an automatic grant.
-    const auditTitle = req.options?.length === 0 && call.title === `${command} — auto-approved for this session` ? call.title : "";
+    const approved = `${command} — auto-approved for this chat`;
+    const auditTitle = req.options?.length === 0 &&
+      (call.title === approved || call.title === `${command} — auto-approved for this session`) ? approved : "";
     const helperConsent = req._meta?.helperConsent;
     let cardTitle = call.title || `permission: ${call.kind || "tool"}`;
     if (isCommandCard && command) cardTitle = auditTitle || command;
@@ -25258,16 +25276,16 @@ ${fullText}`
     el.className = "card plan plan-history";
     const title = document.createElement("div");
     title.className = "card-title";
-    title.textContent = l10n("Plan from this session");
+    title.textContent = l10n("Plan from this chat");
     el.appendChild(title);
 
     const sub = document.createElement("div");
     sub.className = "card-subtitle";
     const verdictLabel = VERDICT_LABEL[verdict];
-    sub.textContent = l10n(verdict === "approved" ? "Restored from the previous session — you approved this plan."
-      : verdict === "rejected" ? "Restored from the previous session — you rejected this plan."
-        : verdict === "abandoned" ? "Restored from the previous session — you cancelled this plan."
-          : "Restored from the previous session.");
+    sub.textContent = l10n(verdict === "approved" ? "Restored from earlier in this chat — you approved this plan."
+      : verdict === "rejected" ? "Restored from earlier in this chat — you rejected this plan."
+        : verdict === "abandoned" ? "Restored from earlier in this chat — you cancelled this plan."
+          : "Restored from earlier in this chat.");
     el.appendChild(sub);
 
     addPlanFileLink(el, planPath, planName);
@@ -25745,7 +25763,7 @@ ${fullText}`
     donutArc.setAttribute("stroke", contextFullnessColor(pct));
     const label = !limit ? `${toK(used)}/${toK(max)}`
       : windowRank(limit) === 0 ? l10n("Week {0}%", pct) : l10n("5 hours {0}%", pct);
-    donutLabel.textContent = compactComposer ? String(pct) : label;
+    donutLabel.textContent = compactComposer ? (pct === 100 ? "100" : `${pct}%`) : label;
     const reading = l10n("{0} / {1} tokens ({2}%)", used.toLocaleString(), max.toLocaleString(), context);
     const warning = !!limit && context > 90;
     donutEl.classList.toggle("context-warning", warning);
@@ -26026,7 +26044,7 @@ ${fullText}`
     const restoring = $("identity-restoring-note");
     if (restoring) {
       const row = runningWorkRow(restoring.id);
-      setRunningWorkLabel(row, "Restoring conversation");
+      setRunningWorkLabel(row, "Restoring chat");
       setRunningWorkVisible(row, document.body.classList.contains("identity-restore-veil"));
     }
   }
@@ -26079,11 +26097,11 @@ ${fullText}`
     const label = {
       updating: l10n("Updating the {0} CLI", provider),
       starting: l10n("Starting {0}", provider),
-      opening: l10n("Opening the conversation"),
+      opening: l10n("Opening the chat"),
       loading: count == null ? l10n("Loading messages") : l10n("Loading {0} messages", count),
     }[startup.stage];
     strip.classList.toggle("startup-slow", slow);
-    setRunningWorkLabel(strip, localOpening?.send ? l10n("Sends when the conversation opens")
+    setRunningWorkLabel(strip, localOpening?.send ? l10n("Sends when the chat opens")
       : slow ? l10n("{0} is taking longer than usual.", label) : label);
     const detail = strip.querySelector(".startup-detail");
     const detailText = !slow && startup.detail ? "· " + startup.detail : "";
@@ -26151,7 +26169,7 @@ ${fullText}`
     syncModelChipModeTitle();
     if (editorChatRestoreBlocked && !state.busyLocked) {
       sendBtn.innerHTML = ICON.arrowUp;
-      sendBtn.title = l10n("Could not open this conversation.");
+      sendBtn.title = l10n("Could not open this chat.");
       sendBtn.disabled = true;
     } else if (continuationCarry) {
       sendBtn.innerHTML = ICON.spinner;
@@ -26160,12 +26178,12 @@ ${fullText}`
       sendBtn.disabled = true;
     } else if (composerClosed()) {
       sendBtn.innerHTML = ICON.arrowUp;
-      sendBtn.title = state.sessionSuperseded ? l10n("This conversation is open in another tab")
-        : l10n("This conversation continued in another");
+      sendBtn.title = state.sessionSuperseded ? l10n("This chat is open in another tab")
+        : l10n("This chat continued in another");
       sendBtn.disabled = true;
       if (newBtn) {
         newBtn.disabled = false;
-        newBtn.title = l10n("New session");
+        newBtn.title = l10n("New chat");
       }
     } else if (state.onboardingMode === "no-project") {
       sendBtn.innerHTML = ICON.arrowUp;
@@ -26180,7 +26198,7 @@ ${fullText}`
       sendBtn.innerHTML = ICON.spinner;
       const canHold = canHoldOpeningSend();
       sendBtn.title = localOpening?.send ? l10n("Your message will be sent when this chat opens.")
-        : canHold ? l10n("Send when this chat opens") : l10n("Opening the conversation…");
+        : canHold ? l10n("Send when this chat opens") : l10n("Opening the chat…");
       canStopWithDraft = !linkedNewPending() && state.busy && !state.busyLocked;
       initializing = true;
       sendBtn.disabled = !canHold || !!localOpening.send;
@@ -26208,7 +26226,7 @@ ${fullText}`
       sendBtn.disabled = false;
       if (newBtn) {
         newBtn.disabled = false;
-        newBtn.title = l10n("New session");
+        newBtn.title = l10n("New chat");
       }
     } else if (state.busyLocked) {
       sendBtn.innerHTML = ICON.spinner;
@@ -26402,7 +26420,7 @@ ${fullText}`
         qr.setAttribute("aria-label", "Scan to continue on your phone");
         qr.innerHTML = result.qrSvg; // SVG generated by the local host's pinned encoder.
         popover.appendChild(qr);
-        text.textContent = `Scan with your phone camera to open ${result.title} there.`;
+        text.textContent = `Scan with your phone camera to open ${chatDisplayName(result.title)} there.`;
       } else if (result?.url) {
         text.textContent = "The code could not be displayed. Copy the link or open it in your browser.";
       } else if (state.remoteHeldElsewhere) {
@@ -26805,7 +26823,7 @@ ${fullText}`
     }
     if (unconfirmedQueueSends.delete(id)) {
       if (!quiet) hostWait.showReturnedSend(delivered
-        ? "The conversation shows that the message was sent."
+        ? "The chat shows that the message was sent."
         : "The queue shows that the message was received.");
     }
   }
@@ -26881,7 +26899,7 @@ ${fullText}`
         saveComposerDrafts();
       } else restoreRemoteSendText(pending.text, sessionId, pending.chips, followTab);
       hostWait.showReturnedSend(uncertain
-        ? "Delivery wasn’t confirmed. Check the conversation before sending again."
+        ? "Delivery wasn’t confirmed. Check the chat before sending again."
         : pending.text ? "Your unsent message is back in the input." : "Check your attachments before sending again.");
     };
     if (defer) setTimeout(restore, 0);
@@ -27586,7 +27604,7 @@ ${fullText}`
           id,
           cwd: remembered?.cwd || record?.cwd || state.activeRepoCwd || state.cwd,
           repoCwd: remembered?.repoCwd || record?.repoCwd || state.selectedRepoCwd || state.cwd,
-          displayName: displayedSessionName(record),
+          displayName: rawSessionName(record),
           restorable: !!remembered,
         };
       },
@@ -27681,7 +27699,7 @@ ${fullText}`
     const steer = state.steerByDefault && state.steerSupported && steerableProvider() && state.busy && !state.busyLocked;
     if (queueSubmitAvailable()) {
       if (!state.activeSessionId) {
-        hostWait.showReturnedSend("Wait for the conversation to start, then send again.");
+        hostWait.showReturnedSend("Wait for the chat to start, then send again.");
         return false;
       }
       const chipIds = [...new Set(visibleChipIds(attachments))];
@@ -27695,11 +27713,11 @@ ${fullText}`
       if (vscode.postMessage({ type: "queueSubmit", text, chipIds,
         submissionId, sessionId: state.activeSessionId, ...(steer && !state.queuePaused ? { steerNow: true } : {}) }) !== false) return true;
       finishRemoteSendWait(pending);
-      hostWait.showReturnedSend("Wait for the conversation to reconnect, then send again.");
+      hostWait.showReturnedSend("Wait for the chat to reconnect, then send again.");
       return false;
     }
     if (IS_REMOTE && state.hostCaps?.queueSubmit) {
-      hostWait.showReturnedSend("Wait for the conversation to reconnect, then send again.");
+      hostWait.showReturnedSend("Wait for the chat to reconnect, then send again.");
       return false;
     }
     const msg = { type: steer ? "steerSend" : "queueSend", text };
@@ -27920,7 +27938,7 @@ ${fullText}`
         resume.innerHTML = `${ICON.arrowUp}<span>${escapeHtml(l10n("Send"))}</span>`;
         queueAction(resume, () => {
           if ((IS_REMOTE && !queueSubmitAvailable()) || vscode.postMessage({ type: "resumeQueuedSends", queueId }) === false) {
-            hostWait.showReturnedSend("Wait for the conversation to reconnect, then send again.");
+            hostWait.showReturnedSend("Wait for the chat to reconnect, then send again.");
           }
         });
         actions.appendChild(resume);
@@ -28665,7 +28683,7 @@ ${fullText}`
     bar.className = "find-bar";
     bar.hidden = true;
     bar.setAttribute("role", "search");
-    bar.setAttribute("aria-label", l10n("Find in this conversation"));
+    bar.setAttribute("aria-label", l10n("Find in this chat"));
 
     const row = document.createElement("div");
     row.className = "find-bar-row";
@@ -28676,7 +28694,7 @@ ${fullText}`
     const field = document.createElement("input");
     field.id = "find-input";
     field.type = "search";
-    field.placeholder = l10n("Find in this conversation");
+    field.placeholder = l10n("Find in this chat");
     field.autocomplete = "off";
     field.spellcheck = false;
     field.setAttribute("enterkeyhint", "search");
@@ -30513,7 +30531,8 @@ ${fullText}`
             || (msg.chatQueryId !== undefined && msg.chatQueryId !== mentionQueryId)) break;
         if (!msg.historyPending || msg.chats?.length) mentionPendingUntil = 0;
         const active = mentionPopover.hidden ? undefined : state.mentionFiles[state.mentionActive];
-        const chats = chatMentions && Array.isArray(msg.chats) ? [...msg.chats] : [];
+        const chats = chatMentions && Array.isArray(msg.chats)
+          ? msg.chats.map(row => ({ ...row, title: chatDisplayName(row.title) })) : [];
         // Enter already targets the highlighted chat, even before an arrow
         // key. Keep it when history pushes it out of the newest eight.
         if (active?.handle && !chats.some(row => row.handle === active.handle)) {
@@ -31430,7 +31449,7 @@ ${fullText}`
         // nothing real. welcomeVisible is the empty-transcript flag — it stays
         // true until any conversation content (or an error) calls clearWelcome.
         if (!(msg.code === 0 && state.welcomeVisible)) {
-          addError(`${agentName(true)} exited (code ${msg.code}). Send a message to restart this session, or start a new one.`);
+          addError(`${agentName(true)} exited (code ${msg.code}). Send a message to restart this chat, or start a new one.`);
         }
         // Only a legacy host discards its queue on exit.
         if (IS_REMOTE && state.sendQueue.length && !state.queueId) {
@@ -31824,7 +31843,7 @@ ${fullText}`
         // pending sends above, then let the restart banner speak once.
         if (msg.text === serverUpdateRefusal && state.cloudHostUpdate?.server &&
             state.cloudHostUpdate.state === "updating") break;
-        if (msg.restoreFallback) addError(l10n("Couldn't reopen your last conversation. Showing the current one."), msg.code);
+        if (msg.restoreFallback) addError(l10n("Couldn't reopen your last chat. Showing the current one."), msg.code);
         else addError(msg.text, msg.code);
         break;
       case "continuationCarry":
@@ -32414,7 +32433,7 @@ ${fullText}`
     const notice = document.createElement("div");
     notice.className = "gfp-notice";
     const description = document.createElement("p");
-    description.textContent = entry.name + " reads this file at startup. Saved changes apply after restarting a session. Other running sessions keep their current settings.";
+    description.textContent = entry.name + " reads this file at startup. Saved changes apply after restarting a chat. Other running chats keep their current settings.";
     notice.appendChild(description);
     if (tab.missing) {
       const missing = document.createElement("p");
@@ -32424,14 +32443,14 @@ ${fullText}`
     const restart = document.createElement("button");
     restart.type = "button";
     restart.className = "gfp-action";
-    restart.textContent = "Restart current " + entry.name + " session";
+    restart.textContent = "Restart current " + entry.name + " chat";
     const sessionId = state.activeSessionId;
     restart.disabled = !providerConfigFilesAvailable() || state.activeProvider !== entry.provider
       || !sessionId || state.busy || tab.dirty || tab.saving;
     restart.title = state.activeProvider !== entry.provider || !sessionId
-      ? "Open a " + entry.name + " conversation to restart it."
+      ? "Open a " + entry.name + " chat to restart it."
       : tab.dirty || tab.saving ? "Save your edits before restarting."
-        : state.busy ? "Wait for the current turn to finish." : "Restart the CLI and reload this conversation.";
+        : state.busy ? "Wait for the current turn to finish." : "Restart the CLI and reload this chat.";
     if (restart.disabled) {
       const hint = document.createElement("p");
       hint.textContent = restart.title;
@@ -33808,7 +33827,7 @@ ${fullText}`
         input.setRangeText(pastedText, input.selectionStart, input.selectionEnd, "end");
         renderInputHighlight();
       }
-      addError(l10n("Wait for the conversation to finish opening. Try pasting it again."));
+      addError(l10n("Wait for the chat to open, then paste it again."));
       return;
     }
     if (pasteId) {

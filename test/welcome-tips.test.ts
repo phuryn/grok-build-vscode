@@ -311,13 +311,13 @@ describe("eligibility", () => {
     const tip = welcomeTipById("providers");
     expect(ids({ ...FRESH, unconnectedProviders: ["deepseek"] })).toContain("providers");
     expect(welcomeTipCopy(tip, { unconnectedProviders: ["deepseek"] }))
-      .toBe("AFK Pilot works with more agents. {Connect DeepSeek} and pick one per conversation.");
+      .toBe("AFK Pilot works with more agents. {Connect DeepSeek} and pick one per chat.");
     expect(welcomeTipCopy(tip, { unconnectedProviders: ["codex", "claude"] }))
-      .toBe("AFK Pilot works with more agents. {Connect Codex or Claude Code} and pick one per conversation.");
+      .toBe("AFK Pilot works with more agents. {Connect Codex or Claude Code} and pick one per chat.");
     expect(welcomeTipCopy(tip, { unconnectedProviders: ["codex", "claude", "agy"] }))
-      .toBe("AFK Pilot works with more agents. {Connect Codex, Claude Code or Antigravity} and pick one per conversation.");
+      .toBe("AFK Pilot works with more agents. {Connect Codex, Claude Code or Antigravity} and pick one per chat.");
     expect(welcomeTipCopy(tip, { unconnectedProviders: ["codex", "claude", "agy", "deepseek", "muse"] }))
-      .toBe("AFK Pilot works with more agents. {Connect Codex, Claude Code, Antigravity and more} and pick one per conversation.");
+      .toBe("AFK Pilot works with more agents. {Connect Codex, Claude Code, Antigravity and more} and pick one per chat.");
     expect(ids({ ...FRESH, unconnectedProviders: [] })).not.toContain("providers");
   });
 
@@ -329,8 +329,8 @@ describe("eligibility", () => {
     const unlinked = welcomeTipCopy(tip, { remoteLinked: false, isRemote: false });
     expect(unlinked).not.toContain("machines");
     expect(welcomeTipCopy(tip, { remoteLinked: null, isRemote: false })).not.toContain("machines");
-    expect(welcomeTipCopy(tip, { remoteLinked: true, isRemote: false })).toContain("across agents and machines");
-    expect(welcomeTipCopy(tip, { remoteLinked: false, isRemote: true })).toContain("across agents and machines");
+    expect(welcomeTipCopy(tip, { remoteLinked: true, isRemote: false })).toContain("Agents can message each other across machines.");
+    expect(welcomeTipCopy(tip, { remoteLinked: false, isRemote: true })).toContain("Agents can message each other across machines.");
   });
 
   it("offers continueWithAgent only when two or more agents are connected and the host supports it", () => {

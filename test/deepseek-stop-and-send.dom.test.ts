@@ -92,7 +92,7 @@ it("keeps a failed replacement marked unconfirmed and the queue editable", () =>
   expect(view.doc.querySelector(".msg.user:not(.queued) .queued-reason")?.textContent).toBe("Sending…");
   expect(view.doc.querySelector(".queued-text")?.textContent).not.toContain("Correction");
   post({ type: "agentError", text: "Could not send" });
-  post({ ...snapshot, paused: true, stopAndSendError: "Couldn't confirm the new message. Check the conversation before sending again." });
+  post({ ...snapshot, paused: true, stopAndSendError: "Couldn't confirm the new message. Check the chat before sending again." });
   expect(view.doc.querySelector(".msg.user:not(.queued) .queued-reason")?.textContent).toBe("Delivery unconfirmed");
   expect(view.doc.querySelector(".msg.queued .queued-reason")?.textContent).toContain("Couldn't confirm");
   expect(view.doc.querySelector(".msg.queued .queued-text")?.textContent).toContain("Correction");

@@ -64,7 +64,7 @@ describe("a command allowed for the session arrives answered, not asked", () => 
   it("says nothing aloud, while a card that does need an answer still speaks", () => {
     const { window, spoken } = bootWithSpeech();
 
-    autoApproved(window, 1, "npm test — auto-approved for this session");
+    autoApproved(window, 1, "npm test — auto-approved for this chat");
     expect(spoken.join(" ")).not.toContain(WAIT_PHRASE);
 
     // The same session, a command that was never granted: unchanged behaviour.
@@ -74,7 +74,7 @@ describe("a command allowed for the session arrives answered, not asked", () => 
 
   it("is not a button, and does not take the keyboard", () => {
     const { window, doc } = bootWithSpeech();
-    autoApproved(window, 3, "npm run build — auto-approved for this session");
+    autoApproved(window, 3, "npm run build — auto-approved for this chat");
 
     const card = doc.querySelector(".card.permission")!;
     expect(card).not.toBeNull();
@@ -87,12 +87,12 @@ describe("a command allowed for the session arrives answered, not asked", () => 
     // auditable: "it stopped asking" must not become "I could not see what it
     // did". If this assertion ever goes, the feature stops being safe to have.
     const { window, doc } = bootWithSpeech();
-    autoApproved(window, 4, "npm ci — auto-approved for this session");
+    autoApproved(window, 4, "npm ci — auto-approved for this chat");
 
     const line = doc.querySelector(".perm-resolved-line")!;
     expect(line).not.toBeNull();
     expect(line.textContent).toContain("npm ci");
-    expect(line.textContent).toContain("auto-approved for this session");
+    expect(line.textContent).toContain("auto-approved for this chat");
     expect(line.className).toContain("perm-allowed");
     // And it says ALLOWED, not the neutral "Answered". A host-answered card
     // carries no options, so the renderer cannot look the kind up — and a

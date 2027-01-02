@@ -185,7 +185,7 @@ describe("managed Git worktrees", () => {
   it("refuses a dirty or in-use worktree, then removes only the folder and recreates from the branch", async () => {
     await fs.writeFile(path.join(source, ".env"), "first");
     const wt = await manager.create(source, "Recover this");
-    await expect(manager.remove(wt.id, () => true)).rejects.toThrow("Close the conversation");
+    await expect(manager.remove(wt.id, () => true)).rejects.toThrow("Close the chat");
     const dirty = path.join(wt.cwd, "app", "tracked.txt");
     await fs.writeFile(dirty, "dirty");
     await expect(manager.remove(wt.id)).rejects.toThrow();

@@ -136,12 +136,12 @@ describe.each(surfaces)("provider config files on %s", (surface) => {
     await read(h);
     const panel = h.doc.getElementById("provider-config-panel")!;
     expect(panel.textContent).toContain("reads this file at startup");
-    expect(panel.textContent).toContain("Saved changes apply after restarting a session");
+    expect(panel.textContent).toContain("Saved changes apply after restarting a chat");
     click(h.window, button(h, "Edit file", panel));
     const editor = panel.querySelector("textarea")!;
     editor.value = "edited = true\n";
     editor.dispatchEvent(new (h.window as any).Event("input", { bubbles: true }));
-    expect(button(h, "Restart current Grok session", panel).disabled).toBe(true);
+    expect(button(h, "Restart current Grok chat", panel).disabled).toBe(true);
     click(h.window, button(h, "Save", panel));
     await settle();
     const save = latest(h, "writeProviderConfig");
@@ -151,8 +151,8 @@ describe.each(surfaces)("provider config files on %s", (surface) => {
       ok: true, stamp: { mtimeMs: 2, size: 14 } });
     await settle();
     expect(h.posted.some((m) => m.type === "restartProviderSession")).toBe(false);
-    expect(button(h, "Restart current Grok session", panel).disabled).toBe(false);
-    click(h.window, button(h, "Restart current Grok session", panel));
+    expect(button(h, "Restart current Grok chat", panel).disabled).toBe(false);
+    click(h.window, button(h, "Restart current Grok chat", panel));
     expect(latest(h, "restartProviderSession")).toEqual({ type: "restartProviderSession", provider: "grok", sessionId: "session-1" });
     expect(panel.hidden).toBe(true); // Show the conversation's restart progress/errors.
     h.window.happyDOM.abort();
@@ -267,13 +267,13 @@ describe("config editor decisions", () => {
       session(h, provider, "same-session");
       await open(h);
       await read(h, provider, relPath);
-      const label = "Restart current " + name + " session";
+      const label = "Restart current " + name + " chat";
       expect(button(h, label).disabled).toBe(false);
       dispatch(h.window, { type: "setBusy", value: true });
       expect(button(h, label).disabled).toBe(true);
       session(h, provider === "grok" ? "codex" : "grok", "other-session");
       expect(button(h, label).disabled).toBe(true);
-      expect(h.doc.getElementById("provider-config-panel")?.textContent).toContain("Open a " + name + " conversation to restart it.");
+      expect(h.doc.getElementById("provider-config-panel")?.textContent).toContain("Open a " + name + " chat to restart it.");
       expect(h.posted.some((m) => m.type === "restartProviderSession")).toBe(false);
       h.window.happyDOM.abort();
     },

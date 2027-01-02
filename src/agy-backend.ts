@@ -828,7 +828,7 @@ export class AgyBackend implements AcpBackend<"agy"> {
   }
 
   setMode(sessionId: string, modeId: string): { method: string; params: any } {
-    if (!this.pickerModes?.some(mode => mode === modeId)) throw new Error("This session does not offer that mode.");
+    if (!this.pickerModes?.some(mode => mode === modeId)) throw new Error("This chat does not offer that mode.");
     return { method: "session/set_config_option", params: { sessionId, configId: "mode", value: AGY_CLI_MODE_IDS[modeId as keyof typeof AGY_CLI_MODE_IDS] } };
   }
 

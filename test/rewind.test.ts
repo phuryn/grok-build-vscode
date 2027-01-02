@@ -383,7 +383,7 @@ describe.each(["editLastMessage", "rewindSession"] as const)("%s lifecycle", (ty
       expect(sidebar.reportRequester).toHaveBeenCalledOnce();
       expect(sidebar.reportRequester).toHaveBeenCalledWith(
         expect.objectContaining({ clientId: "browser-view" }), "warning",
-        expect.stringMatching(/(?:Edit|Rewind) cancelled because the conversation changed or another turn started/),
+        expect.stringMatching(/(?:Edit|Rewind) cancelled because the chat changed or another turn started/),
       );
       expect(sidebar.sendRemoteClient).toHaveBeenCalledWith("browser-view", expect.objectContaining({
         type: "hostNotice", level: "warning", text: expect.stringContaining("Nothing was rewound."),
@@ -773,7 +773,7 @@ describe("rewindConfirmMessage matches the wire's discard semantics", () => {
   });
 
   it("files-only still leaves the conversation alone", () => {
-    expect(rewindConfirmMessage(p, "files_only")).toContain("conversation stays");
+    expect(rewindConfirmMessage(p, "files_only")).toContain("chat stays");
   });
 });
 

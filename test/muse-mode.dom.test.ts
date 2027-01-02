@@ -199,7 +199,7 @@ describe("Muse Agent / Auto accept", () => {
     expect(descsOf(h.doc)[0]).toContain("asks for approval");
     expect(descsOf(h.doc)[1]).toContain("runs everything without asking (Allow all)");
     expect(descsOf(h.doc).join(" ")).not.toContain("YOLO");
-    expect(descsOf(h.doc)[1]).toContain("on reopen or in a new conversation");
+    expect(descsOf(h.doc)[1]).toContain("on reopen or in a new chat");
     expect(labelsOf(h.doc)).toEqual(["Agent mode", "Auto accept"]);
   });
   it("lists only Agent and Auto accept, and names Muse, when modes is present", () => {

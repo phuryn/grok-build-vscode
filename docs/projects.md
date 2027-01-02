@@ -60,11 +60,11 @@ list.
 
 What happens next differs by app, and deliberately:
 
-- **Desktop** switches to the folder you added and starts a conversation there.
+- **Desktop** switches to the folder you added and starts a chat there.
 - **VS Code** adds it to Projects and nothing else moves. Adding a
   second folder to a single-folder VS Code window converts it to a multi-root
-  workspace, which restarts the extension host and takes running conversations
-  with it — so the Explorer, the open folder and every live session stay exactly
+  workspace, which restarts the extension host and takes running chats
+  with it — so the Explorer, the open folder and every live chat stay exactly
   where they were.
 
 ## Clone from GitHub
@@ -170,9 +170,9 @@ Recent shows up to 50 chats active in the last 30 days across folders the host
 can list, newest first. A chat sent through AFK Pilot moves up immediately.
 Chats started in a terminal appear after the next 45-second poll and provider
 listing. Recent excludes automated runs and shows eligible pinned chats first,
-followed by **Recent sessions**, a single newest-first list. With nothing pinned
+followed by **Recent chats**, a single newest-first list. With nothing pinned
 the list has no heading.
-Projects and History, including History search, hide runs marked as automated by
+Projects and **Chats in this project**, including search results, hide runs marked as automated by
 Claude Code, Codex or Grok. You can still open a hidden run from a link. It
 appears in those lists while open, or for as long as you keep it pinned or
 renamed. Recent skips marked runs even when pinned. If the host cannot read
@@ -194,8 +194,8 @@ received. Projects keeps the folder tree and filters its
 visible chats. Both tabs share the same search text. Clear it to close the
 field and restore the usual list.
 
-On desktop, phones and browsers, **New session** starts in the open
-conversation's project. The project button above the message box lets you
+On desktop, phones and browsers, **New chat** starts in the open
+chat's project. The project button above the message box lets you
 switch before the first send. The text you typed moves with you; attachments stay
 with the chat you left. On a phone, tap a project in the sheet to switch and
 close it. The current project comes first, followed by up to three recent
@@ -229,7 +229,7 @@ The `⋯` on a project row offers **Remove**, which takes it out of the list and
 leaves the folder alone. Nothing on disk is deleted, ever, by removing a project.
 
 Projects you have finished with can be **archived** instead: they drop out of the
-main list but keep their conversations, and routines scheduled against them keep
+main list but keep their chats, and routines scheduled against them keep
 running.
 
 ## Where projects come from
@@ -246,11 +246,11 @@ days. After that a folder joins Projects only when you say so:
 
 - **Add, create or clone** a project as above.
 - **"Add notes to Projects?"** — the first time you send a message in a
-  conversation whose folder is not a project, a small strip above the message
-  box asks. **Add**, **Not now** (for this conversation), or **Never for this
+  chat whose folder is not a project, a small strip above the message
+  box asks. **Add**, **Not now** (for this chat), or **Never for this
   folder**. You can answer from your phone too. The setting
   `grok.askToAddProjects` stops the question altogether.
-- **Recent** — a conversation's `⋯` offers **Add to Projects** when its folder
+- **Recent** — a chat's `⋯` offers **Add to Projects** when its folder
   is not one (not on a row found through Recent's search).
 
 **AFK Pilot: Rebuild Projects from recent activity** (command palette) forgets

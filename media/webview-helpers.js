@@ -12,6 +12,11 @@
       ? text.replace(/\{(\d+)\}/g, (match, index) => (index in args ? String(args[index]) : match))
       : text;
   }
+  // Hosts (including older ones) use this English placeholder in stored names
+  // and messages. Translate it only when presenting a name to the user.
+  function chatDisplayName(name, unnamed = l10n("New chat")) {
+    return name === "New session" ? unnamed : name;
+  }
   // Names a key for a later lookup. l10n:extract collects both calls.
   const l10nKey = (key) => key;
   // The English behind a translated text, so search finds it by either word.
@@ -32,7 +37,7 @@
   const HOST_DIALOG_LINES = new Set([
     l10nKey("Edit this message?"),
     l10nKey("Edit your last message?"),
-    l10nKey("It will be removed from the conversation and put back in the composer so you can change it and send again."),
+    l10nKey("It will be removed from the chat and put back in the composer so you can change it and send again."),
     l10nKey("Grok's reply to it will be discarded and any files it changed in that turn will be restored."),
     l10nKey("Edit"),
     l10nKey("Rewind past this message?"),
@@ -43,7 +48,12 @@
   ]);
   function l10nHostDialog(text) {
     return typeof text !== "string" ? text
-      : text.split("\n").map(line => (HOST_DIALOG_LINES.has(line) ? l10n(line) : line)).join("\n");
+      : text.split("\n").map(line => {
+        if (line === "It will be removed from the conversation and put back in the composer so you can change it and send again.") {
+          return l10n("It will be removed from the chat and put back in the composer so you can change it and send again.");
+        }
+        return HOST_DIALOG_LINES.has(line) ? l10n(line) : line;
+      }).join("\n");
   }
 
   // Kept set-equal to INTERNAL_PROVIDERS by provider-enumerations.test.ts.
@@ -67,7 +77,7 @@
   }
   function clearHistoryConfirmation(cwd, vibeAdvertised = false) {
     const names = Object.entries(PROVIDER_ACTIONS).filter(([id, p]) => p.deleteHistory && (id !== "vibe" || vibeAdvertised)).map(([, p]) => p.label);
-    return l10n("Deletes {0} conversations for:\n{1}\n\nThis includes chats older than 30 days. Open conversations are kept. This cannot be undone.", names.join(", "), cwd);
+    return l10n("Deletes {0} chats for:\n{1}\n\nThis includes chats older than 30 days. Open chats are kept. This cannot be undone.", names.join(", "), cwd);
   }
   // Both the standalone VS Code Settings webview and the chat mount this
   // catalog extension. Rows stay hidden until the host supplies availability.
@@ -2438,7 +2448,7 @@
 
   function exportSessionMarkdown(events, opts) {
     const options = opts || {};
-    const title = String(options.title || "Conversation").trim() || "Conversation";
+    const title = String(options.title || "Chat").trim() || "Chat";
     const windowed = !!options.windowed;
     const sections = [];
     let userText = "";
@@ -2705,20 +2715,20 @@
   const WELCOME_TIPS = [
     {
       id: "providers",
-      copy: l10n("AFK Pilot works with more agents. {Connect another agent} and pick one per conversation."),
+      copy: l10n("AFK Pilot works with more agents. {Connect another agent} and pick one per chat."),
       copyWhen: (f) => {
         const names = unconnectedProviderNames(f.unconnectedProviders);
         if (names.length === 1) {
-          return l10n("AFK Pilot works with more agents. {Connect {0}} and pick one per conversation.", names[0]);
+          return l10n("AFK Pilot works with more agents. {Connect {0}} and pick one per chat.", names[0]);
         }
         if (names.length === 2) {
-          return l10n("AFK Pilot works with more agents. {Connect {0} or {1}} and pick one per conversation.", names[0], names[1]);
+          return l10n("AFK Pilot works with more agents. {Connect {0} or {1}} and pick one per chat.", names[0], names[1]);
         }
         if (names.length === 3) {
-          return l10n("AFK Pilot works with more agents. {Connect {0}, {1} or {2}} and pick one per conversation.", names[0], names[1], names[2]);
+          return l10n("AFK Pilot works with more agents. {Connect {0}, {1} or {2}} and pick one per chat.", names[0], names[1], names[2]);
         }
         if (names.length >= 4) {
-          return l10n("AFK Pilot works with more agents. {Connect {0}, {1}, {2} and more} and pick one per conversation.", names[0], names[1], names[2]);
+          return l10n("AFK Pilot works with more agents. {Connect {0}, {1}, {2} and more} and pick one per chat.", names[0], names[1], names[2]);
         }
         return undefined;
       },
@@ -2732,11 +2742,11 @@
     },
     {
       id: "agentMessaging",
-      copy: l10n("Your agents can message each other across live conversations. {Ask yours to contact another conversation by its name.}"),
+      copy: l10n("Agents can message each other in live chats. {Ask yours to contact another chat by name.}"),
       // Only mention other machines when the host is linked for Remote control
       // (or when reading remotely, which implies a linked host).
       copyWhen: (f) => (f.remoteLinked === true || f.isRemote
-        ? l10n("Your agents can message each other across agents and machines. {Ask yours to contact another conversation by its name.}")
+        ? l10n("Agents can message each other across machines. {Ask yours to contact another chat by name.}")
         : undefined),
       target: null,
       requiresLocalSurface: false,
@@ -2786,14 +2796,14 @@
     },
     {
       id: "continueWithAgent",
-      copy: l10n("Want to switch agents mid-chat? {Pick another agent’s model in the model picker} to continue the conversation there."),
+      copy: l10n("Want to switch agents mid-chat? {Pick another agent’s model in the model picker} to continue with that agent."),
       target: null,
       requiresLocalSurface: false,
       eligible: (f) => f.connectedProviderCount >= 2 && f.providerContinuation,
     },
     {
       id: "routines",
-      copy: l10n("Work that repeats can run itself. {Set up a routine} and it opens a session on schedule."),
+      copy: l10n("Work that repeats can run itself. {Set up a routine} and it opens a chat on schedule."),
       target: "settings:routines",
       requiresLocalSurface: false,
       eligible: (f) => f.routineCount === 0,
@@ -2839,7 +2849,7 @@
       // Dropping a file works in the host's own webview only: the browser's
       // drop handler reads file:// URIs and posts HOST paths, which a phone
       // does not have. Advising it there is advice that cannot be taken.
-      copyWhen: (f) => (f.isRemote ? "{Mention a file with @} to bring it into the conversation." : undefined),
+      copyWhen: (f) => (f.isRemote ? "{Mention a file with @} to bring it into the chat." : undefined),
       target: "mention",
       requiresLocalSurface: false,
       eligible: () => true,
@@ -2860,9 +2870,9 @@
     },
     {
       id: "splitView",
-      copy: l10n("Two conversations at once: {Ctrl-click one in Projects} (or choose Open to the side) to open it beside this one."),
+      copy: l10n("Two chats at once: {Ctrl-click one in Projects} (or choose Open to the side) to open it beside this one."),
       copyWhen: (f) => (f.isMac
-        ? l10n("Two conversations at once: {Cmd-click one in Projects} (or choose Open to the side) to open it beside this one.")
+        ? l10n("Two chats at once: {Cmd-click one in Projects} (or choose Open to the side) to open it beside this one.")
         : undefined),
       target: null,
       requiresLocalSurface: false,
@@ -4060,7 +4070,7 @@
     return !event.isTrusted && event.source === null;
   }
 
-  Object.assign(api, { collapseDiffHunks, PROVIDER_ACTIONS, providerSupports, clearHistoryConfirmation, formatWorktreeTooltip, l10n, l10nKey, l10nSource, l10nHostDialog, projectIconLabel, railProjectCwd, recentRailGroups, paintRailTabs, paintSessionState, appendSessionIdentity, sessionAgentId, menuItemsWithDividers, isPageHostMessage });
+  Object.assign(api, { collapseDiffHunks, PROVIDER_ACTIONS, providerSupports, clearHistoryConfirmation, formatWorktreeTooltip, chatDisplayName, l10n, l10nKey, l10nSource, l10nHostDialog, projectIconLabel, railProjectCwd, recentRailGroups, paintRailTabs, paintSessionState, appendSessionIdentity, sessionAgentId, menuItemsWithDividers, isPageHostMessage });
 
   Object.assign(api, { USER_PREVIEW_COLLAPSED_LINES, USER_PREVIEW_MIN_HIDDEN_LINES, shouldCollapseUserMessage });
 

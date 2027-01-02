@@ -205,7 +205,7 @@ describe("composer paste handler", () => {
     doc.getElementById("input")!.dispatchEvent(pasteEvent(window, [{ kind: "file", type: "image/png", file: pngFile(window) }]));
     await new Promise(resolve => setTimeout(resolve, 50));
     expect(posted.filter(m => m.type === "pasteImage")).toEqual([]);
-    expect(doc.querySelector(".msg.error")?.textContent).toContain("Try pasting it again");
+    expect(doc.querySelector(".msg.error")?.textContent).toContain("then paste it again");
   });
 
   it.each(["new", "resume", "host resume", "worktree window"])("reopens paste after a definitive refused %s", async action => {
@@ -238,7 +238,7 @@ describe("composer paste handler", () => {
     click(h.window, h.doc.querySelector('[data-mode="autoReview"]')!);
     expect(h.posted.findLast(m => m.type === "setMode")?.draftId).toBeTruthy();
     h.doc.getElementById("input")!.dispatchEvent(pasteEvent(h.window, [{ kind: "file", type: "image/png", file: pngFile(h.window) }]));
-    expect(h.doc.querySelector(".msg.error")?.textContent).toContain("Try pasting it again");
+    expect(h.doc.querySelector(".msg.error")?.textContent).toContain("then paste it again");
     await new Promise(resolve => setTimeout(resolve, 50));
     expect(h.posted.filter(m => m.type === "pasteImage")).toEqual([]);
   });

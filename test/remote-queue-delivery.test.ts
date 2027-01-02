@@ -152,7 +152,7 @@ describe("remote queue delivery", () => {
     expect(h.session.queuedSendPaused).toBe(true);
     const copy = reason === "unreadable image" ? "Couldn't read an attachment for Codex. Your queued messages are paused."
       : reason === "missing pasted text" ? "Couldn't read an attachment for Codex. Check your message before sending again."
-      : "The conversation with Codex changed. Your queued messages are paused.";
+      : "The chat with Codex changed. Your queued messages are paused.";
     expect(h.sidebar.reportRequester).toHaveBeenCalledWith(expect.objectContaining({ clientId: "viewer" }), "warning", copy);
   });
 

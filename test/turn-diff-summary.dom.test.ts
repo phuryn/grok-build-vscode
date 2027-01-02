@@ -862,7 +862,7 @@ describe("a turn whose diffs are gone says so", () => {
     const foot = doc.querySelector(".turn-diff-summary-foot")!;
     expect(note(doc)).not.toBeNull();
     expect(note(doc)!.textContent).toMatch(NOTE);
-    expect(note(doc)!.textContent).toMatch(/only while the session stays open/);
+    expect(note(doc)!.textContent).toMatch(/only while the chat stays open/);
     // In the foot, below the file list — not floating above the rows it is
     // about, and first in the foot so it reads before the button.
     expect(foot.contains(note(doc)!)).toBe(true);
@@ -920,7 +920,7 @@ describe("a turn whose diffs are gone says so", () => {
   // The card shipped in v4.4.0 and baselines only landed in 4.9.0, and a
   // remote is served the current chat.js against whatever extension its desk
   // has installed. So on every RELEASED host no baseline ever arrives — and
-  // "kept only while the session stays open" would be a flat lie to a phone
+  // "kept only while the chat stays open" would be a flat lie to a phone
   // whose session never left. There the reveal is the only thing the card has
   // ever had, and it keeps it.
   it("keeps the old reveal, and stays quiet, on a host without baselines", () => {

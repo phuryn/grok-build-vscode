@@ -280,7 +280,7 @@ describe("DeepSeek desk boundary and credentials", () => {
     await s.onMessage(msg, origin, "phone"); // An older renderer cannot bypass the lock.
     expect(s.newFocusedSession).not.toHaveBeenCalled(); expect(s.newRemoteSession).not.toHaveBeenCalled();
     expect(s.startSession).not.toHaveBeenCalled();
-    expect(s.emit).toHaveBeenCalledWith(session, { type: "error", text: "Start a new session to use a different DeepSeek harness." });
+    expect(s.emit).toHaveBeenCalledWith(session, { type: "error", text: "Start a new chat to use a different DeepSeek harness." });
   });
   it("correlates an untouched conversation's draft with its replacement id, or its old id on refusal", async () => {
     const s = host(), session = s.focused;
@@ -303,7 +303,7 @@ describe("the Compact command on a DeepSeek conversation", () => {
     s.host.showInformationMessage = vi.fn(async () => undefined);
     s.compactCurrentSession();
     expect(s.host.showInformationMessage).toHaveBeenCalledWith(
-      "DeepSeek compacts the conversation on its own as it fills. It has no /compact command.");
+      "DeepSeek compacts the chat on its own as it fills. It has no /compact command.");
   });
 
   it("keeps the /compact hint for agents that have the command", () => {
@@ -312,6 +312,6 @@ describe("the Compact command on a DeepSeek conversation", () => {
     s.host.showInformationMessage = vi.fn(async () => undefined);
     s.compactCurrentSession();
     expect(s.host.showInformationMessage).toHaveBeenCalledWith(
-      "Type /compact in the composer to compress the conversation.");
+      "Type /compact in the composer to compress the chat.");
   });
 });

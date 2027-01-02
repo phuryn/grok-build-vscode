@@ -193,7 +193,7 @@ describe("host <-> webview message contract (src/protocol.ts is the source of tr
   it("contributes find-in-conversation as a palette command and a Cmd/Ctrl+F fallback", () => {
     expect(packageJson.contributes.commands).toContainEqual({
       command: "grok.findInSession",
-      title: "Find in Conversation",
+      title: "Find in Chat",
       category: "AFK Pilot",
     });
     expect(packageJson.contributes.keybindings).toContainEqual({

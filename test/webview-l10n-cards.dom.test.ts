@@ -348,7 +348,7 @@ it("localizes all IDE welcome tips, including their action and dismiss affordanc
 });
 
 it("paints a translated welcome sentence even when it loses its action marker", () => {
-  const key = "AFK Pilot works with more agents. {Connect {0} or {1}} and pick one per conversation.";
+  const key = "AFK Pilot works with more agents. {Connect {0} or {1}} and pick one per chat.";
   const sentence = pseudo("Learn about agents <here> & keep working.");
   const h = boot({ ...strings, [key]: sentence });
   dispatch(h.window, { type: "providerState", providers: [{ id: "grok", connected: true }] });

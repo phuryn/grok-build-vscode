@@ -561,7 +561,7 @@ export class ManagedWorktrees {
     try {
       checkAccess();
       if (await inUse?.(wt.cwd)) {
-        throw new WorktreeRemovalError("in-use", "Close the conversation using this worktree before removing it.");
+        throw new WorktreeRemovalError("in-use", "Close the chat using this worktree before removing it.");
       }
       checkAccess();
       if (helper) {

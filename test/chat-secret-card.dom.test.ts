@@ -753,7 +753,7 @@ it("refuses a long protected paste while opening and accepts a clean retry", () 
   expect([input.selectionStart, input.selectionEnd]).toEqual([2, 6]);
   expect(doc.querySelector(".secret-strip")).toBeNull();
   expect(posted.some(message => message.type === "pasteText")).toBe(false);
-  expect(doc.body.textContent).toContain("Wait for the conversation to finish opening. Try pasting it again.");
+  expect(doc.body.textContent).toContain("Wait for the chat to open, then paste it again.");
   dispatch(window, { type: "clearMessages" });
   dispatch(window, { type: "sessionName", sessionId: "next", cwd: "/repo", name: "New session", newChat: true });
   dispatch(window, { type: "sessions", activeId: "next", entries: [{ id: "next", cwd: "/repo" }] });

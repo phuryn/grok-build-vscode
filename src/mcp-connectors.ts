@@ -971,7 +971,7 @@ export function connectFailureMessage(kind: ConnectFailureKind, detail?: string)
       // connector he had never connected, with no way forward from a red dot.
       // So: report the observation, cover both readings, and always end on
       // something the person can do.
-      return "This connector's sign-in port is already in use on this computer, usually by the same connector running in another conversation or editor window. If it is connected there, nothing needs doing. Otherwise close those windows and press Connect again.";
+      return "This connector's sign-in port is already in use on this computer, usually by the same connector running in another chat or editor window. If it is connected there, nothing needs doing. Otherwise close those windows and press Connect again.";
     case "endpoint-refused":
       return detail
         ? `The app refused the connection: ${detail}`

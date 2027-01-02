@@ -27,7 +27,7 @@ describe("clean exit on an empty session is not an error", () => {
     dispatch(window, { type: "userMessage", text: "hello" });
     dispatch(window, { type: "exit", code: 0 });
     expect(exitBanner(doc)).toEqual([
-      "Grok exited (code 0). Send a message to restart this session, or start a new one.",
+      "Grok exited (code 0). Send a message to restart this chat, or start a new one.",
     ]);
   });
 
@@ -35,7 +35,7 @@ describe("clean exit on an empty session is not an error", () => {
     const { window, doc } = bootWebview();
     dispatch(window, { type: "exit", code: 1 });
     expect(exitBanner(doc)).toEqual([
-      "The agent exited (code 1). Send a message to restart this session, or start a new one.",
+      "The agent exited (code 1). Send a message to restart this chat, or start a new one.",
     ]);
   });
 
@@ -52,7 +52,7 @@ describe("clean exit on an empty session is not an error", () => {
     dispatch(window, { type: "session", sessionId: "chat", provider });
     dispatch(window, { type: "exit", code: 1 });
     expect(exitBanner(doc)).toEqual([
-      `${name} exited (code 1). Send a message to restart this session, or start a new one.`,
+      `${name} exited (code 1). Send a message to restart this chat, or start a new one.`,
     ]);
   });
 

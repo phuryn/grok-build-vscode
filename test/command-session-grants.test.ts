@@ -94,7 +94,7 @@ describe("host-owned session command grants", () => {
     h.request();
     expect(h.reply(1)).toBeUndefined();
     expect(h.session.allowedCommandPrograms.size).toBe(0);
-    expect(h.grantOption()?.name).toBe('Yes, and allow "npm" this session');
+    expect(h.grantOption()?.name).toBe('Yes, and allow "npm" this chat');
     await h.answer(h.grantOption()!.optionId);
     expect(h.reply(1)).toEqual({ outcome: "selected", optionId: "cli-once" });
     h.clearSignals();
@@ -105,7 +105,7 @@ describe("host-owned session command grants", () => {
     expect(h.client.setHumanWaitActive).not.toHaveBeenCalledWith(true);
     h.request("npm test && rm -rf /", 3);
     expect(h.reply(3)).toBeUndefined();
-    expect(h.grantOption(3)?.name).toBe('Yes, and allow "rm" this session');
+    expect(h.grantOption(3)?.name).toBe('Yes, and allow "rm" this chat');
     expect(h.session.pendingPermissions.has(3)).toBe(true);
     h.request("cd a && npm t", 4);
     expect(h.reply(4)).toBeUndefined();
@@ -149,7 +149,7 @@ describe("host-owned session command grants", () => {
     expect(opts.some((o) => o.kind === "reject_always")).toBe(false);
     expect(opts.some((o) => o.optionId === "cli-always")).toBe(kind !== "execute");
     if (kind === "execute") {
-      const grant = opts.find((o) => o.name === 'Yes, and allow "npm" this session')!;
+      const grant = opts.find((o) => o.name === 'Yes, and allow "npm" this chat')!;
       expect(grant.kind).toBe("allow_always");
       expect(defaultPermissionIndex([grant])).toBe(-1);
     }
@@ -194,10 +194,10 @@ describe("host-owned session command grants", () => {
   it("offers at most three distinct new programs and names only the missing ones", () => {
     const h = harness();
     h.request("npm t && npm run build && cd a && dotnet test");
-    expect(h.grantOption()?.name).toBe('Yes, and allow "npm", "cd", "dotnet" this session');
+    expect(h.grantOption()?.name).toBe('Yes, and allow "npm", "cd", "dotnet" this chat');
     h.session.allowedCommandPrograms.add("npm");
     h.request("npm t && cd a && dotnet test && pwsh -c exit", 2);
-    expect(h.grantOption(2)?.name).toBe('Yes, and allow "cd", "dotnet", "pwsh" this session');
+    expect(h.grantOption(2)?.name).toBe('Yes, and allow "cd", "dotnet", "pwsh" this chat');
   });
 
   it("requires a real allow_once even for a granted program and ignores is_background", async () => {
@@ -294,7 +294,7 @@ describe("host-owned session command grants", () => {
     h.request();
     for (const msg of h.session.buffer) dispatch(window, msg);
     const buttons = [...doc.querySelectorAll(".card.permission .card-actions button")] as HTMLButtonElement[];
-    expect(buttons.map((b) => b.textContent)).toEqual(["Yes", 'Yes, and allow "npm" this session', "No"]);
+    expect(buttons.map((b) => b.textContent)).toEqual(["Yes", 'Yes, and allow "npm" this chat', "No"]);
     expect(doc.activeElement).toBe(buttons[0]);
     expect(buttons[1].tabIndex).toBe(-1);
     buttons[1].click();
@@ -316,7 +316,7 @@ describe("host-owned session command grants", () => {
     input.focus();
     for (const msg of h.session.buffer) dispatch(live.window, msg);
     const card = live.doc.querySelector(".card.permission.perm-resolved")!;
-    expect(card.textContent).toContain("npm run build --silent — auto-approved for this session");
+    expect(card.textContent).toContain("npm run build --silent — auto-approved for this chat");
     expect(card.querySelector("button")).toBeNull();
     expect(live.doc.querySelector(".card.permission:not(.perm-resolved)")).toBeNull();
     expect(live.doc.activeElement).toBe(input);
@@ -336,7 +336,7 @@ describe("host-owned session command grants", () => {
     // carries the audit distinction without a new protocol value or renderer.
     const saved = Object.values(h.data).flatMap((v: any) => v.s1?.permissions ?? []);
     expect(saved).toHaveLength(2);
-    expect(saved[1]).toMatchObject({ title: "npm run build --silent — auto-approved for this session", outcome: "allowed", toolCallId: "tool-2" });
+    expect(saved[1]).toMatchObject({ title: "npm run build --silent — auto-approved for this chat", outcome: "allowed", toolCallId: "tool-2" });
     const cold = bootWebview({ remote });
     dispatch(cold.window, { type: "permissionHistoryQueue", permissions: saved });
     dispatch(cold.window, { type: "historyReplay", active: true });

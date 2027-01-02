@@ -814,13 +814,13 @@ describe("context popover respects the app purpose", () => {
     expect((pop as HTMLElement).hidden).toBe(false);
     // What a person writing a document actually asked the donut.
     expect(text).toContain("Context used");
-    expect(text).toContain("Compact conversation");
+    expect(text).toContain("Compact chat");
     expect(text).toContain("No subscription usage reported yet.");
     // The technical account, all of it, absent.
     expect(text).not.toContain("In this window");
     expect(text).not.toContain("System");
     expect(text).not.toContain("Reasoning/overhead");
-    expect(text).not.toContain("Session total");
+    expect(text).not.toContain("Chat total");
   });
 
   it("still shows the full breakdown in coding mode", () => {

@@ -122,14 +122,14 @@ describe("projects rail", () => {
       const card = h.doc.querySelector(".rail-menu-card")!;
       expect(card).not.toBeNull();
       expect([...card.querySelectorAll(".rail-menu-label")].map(el => el.textContent)).toEqual([
-        "New session", "History", "Rename", "Continue in a new chat", "Export as Markdown", "Find in conversation", "Pin conversation", "Delete",
+        "New chat", "Chats in this project", "Rename", "Continue in a new chat", "Export as Markdown", "Find in chat", "Pin chat", "Delete",
       ]);
       expect(h.api.depth).toBe(1);
       dispatch(h.window, { type: "repos", entries: h.entries, selectedCwd: repos[0].cwd, activeCwd: repos[0].cwd });
       expect(h.doc.querySelector(".rail-menu-card")).toBe(card);
-      h.pick("History");
+      h.pick("Chats in this project");
       expect(h.api.depth).toBe(1);
-      expect(h.doc.querySelector('.rail-touch-page[aria-label="History"] .history-row.active .history-current-check')).not.toBeNull();
+      expect(h.doc.querySelector('.rail-touch-page[aria-label="Chats in this project"] .history-row.active .history-current-check')).not.toBeNull();
       click(h.window, h.doc.querySelector('.history-row[data-session-id="s2"] .rail-menu-btn')!);
       expect(h.api.depth).toBe(2);
       h.api.dismissTop();
@@ -206,7 +206,7 @@ describe("projects rail", () => {
       dispatch(h.window, { type: "sessionName", sessionId: "s2", name: "Alpha two", cwd: repos[0].cwd });
       dispatch(h.window, { ...sessionsFrame([row("s1", repos[0].cwd, "Alpha one"), row("s2", repos[0].cwd, "Alpha two")]), activeId: "s2" });
       expect(h.doc.querySelector(".rail-menu-card")).toBe(card);
-      for (const label of ["Rename", "Continue in a new chat", "Export as Markdown", "Find in conversation"]) expect(disabledItem(card, label)).toBe(true);
+      for (const label of ["Rename", "Continue in a new chat", "Export as Markdown", "Find in chat"]) expect(disabledItem(card, label)).toBe(true);
       click(h.window, h.doc.querySelector(".rail-menu-backdrop")!);
       expect(h.api.depth).toBe(0);
       expect(h.doc.activeElement).toBe(h.dots());
@@ -218,14 +218,14 @@ describe("projects rail", () => {
 
     const historyMenu = (h: ReturnType<typeof setup>, id: string) => {
       h.open();
-      h.pick("History");
+      h.pick("Chats in this project");
       click(h.window, h.doc.querySelector(`.history-row[data-session-id="${id}"] .rail-menu-btn`)!);
     };
 
     it("leaves History before Find opens in the conversation behind it", () => {
       const h = setup();
       historyMenu(h, "s1");
-      h.pick("Find in conversation");
+      h.pick("Find in chat");
       expect(h.doc.querySelector(".rail-touch-page")).toBeNull();
       expect((h.doc.activeElement as HTMLElement).closest(".find-bar, #find-bar")).not.toBeNull();
       h.window.happyDOM.abort();
@@ -248,18 +248,18 @@ describe("projects rail", () => {
     it("keeps New session and History while another conversation opens, but not Rename or Delete", () => {
       const h = setup();
       h.open();
-      h.pick("History");
+      h.pick("Chats in this project");
       click(h.window, h.doc.querySelector('.history-row[data-session-id="s2"]')!);
       h.open();
       const card = h.doc.querySelector(".rail-menu-card")!;
-      for (const label of ["New session", "History"]) expect(disabledItem(card, label)).toBe(false);
-      for (const label of ["Rename", "Pin conversation", "Delete"]) expect(disabledItem(card, label)).toBe(true);
+      for (const label of ["New chat", "Chats in this project"]) expect(disabledItem(card, label)).toBe(false);
+      for (const label of ["Rename", "Pin chat", "Delete"]) expect(disabledItem(card, label)).toBe(true);
       dispatch(h.window, { type: "error", text: "Not found", resumeFailed: { id: "s2" } });
       dispatch(h.window, { ...sessionsFrame([row("s1", repos[0].cwd, "Alpha one")]), activeId: "s1" });
       h.api.dismissTop();
       h.open();
       const after = h.doc.querySelector(".rail-menu-card")!;
-      for (const label of ["New session", "History", "Rename", "Delete"]) expect(disabledItem(after, label)).toBe(false);
+      for (const label of ["New chat", "Chats in this project", "Rename", "Delete"]) expect(disabledItem(after, label)).toBe(false);
       h.window.happyDOM.abort();
     });
 
@@ -672,17 +672,17 @@ describe("projects rail", () => {
   // sibling `repoSessions` previews filled in — because `railSelectedRows`
   // starts empty and was treated as a known-empty list. Empty + unknown must
   // read as loading; empty only after an unfiltered `sessions` frame is real.
-  it("shows Loading for the selected project until sessions arrives, not No sessions yet", () => {
+  it("shows Loading for the selected project until sessions arrives, not No chats yet", () => {
     const { doc, window } = boot("/work/alpha");
     const notes = () => {
       const alpha = doc.querySelectorAll(".rail-repo")[repoNames(doc).indexOf("alpha")];
       return [...alpha.querySelectorAll(".rail-note")].map((e) => e.textContent);
     };
     expect(notes()).toContain("Loading…");
-    expect(notes()).not.toContain("No sessions yet");
+    expect(notes()).not.toContain("No chats yet");
 
     dispatch(window, sessionsFrame([]));
-    expect(notes()).toContain("No sessions yet");
+    expect(notes()).toContain("No chats yet");
 
     dispatch(window, sessionsFrame([row("a1", "/work/alpha", "real history", 9)]));
     expect(sessionNames(doc, repoNames(doc).indexOf("alpha"))).toEqual(["real history"]);
@@ -884,10 +884,10 @@ describe("projects rail", () => {
     dispatch(h.window, { type: "repos", entries: repos, selectedCwd: "/work/alpha", activeCwd: "/work/alpha" });
     dispatch(h.window, sessionsFrame([row("a1", "/work/alpha", "alpha one", 9)]));
 
-    await untilRailNote(h.doc, "Couldn't load these conversations. Retry");
+    await untilRailNote(h.doc, "Couldn't load these chats. Retry");
 
     const notes = [...h.doc.querySelectorAll(".rail-note")].map((e) => e.textContent);
-    expect(notes.filter((t) => t === "Couldn't load these conversations. Retry")).toHaveLength(1);
+    expect(notes.filter((t) => t === "Couldn't load these chats. Retry")).toHaveLength(1);
     expect(notes).not.toContain("Sessions need a newer Grok Build");
     // The repo we ARE in still shows its sessions: that list needs no new frame.
     expect(sessionNames(h.doc, repoNames(h.doc).indexOf("alpha"))).toEqual(["alpha one"]);
@@ -931,9 +931,9 @@ describe("projects rail", () => {
     });
     dispatch(h.window, { type: "repos", entries: repos, selectedCwd: "/work/alpha", activeCwd: "/work/alpha" });
     dispatch(h.window, sessionsFrame([row("a1", "/work/alpha", "alpha one", 9)]));
-    await untilRailNote(h.doc, "Couldn't load these conversations. Retry");
+    await untilRailNote(h.doc, "Couldn't load these chats. Retry");
     expect([...h.doc.querySelectorAll(".rail-note")].map((e) => e.textContent))
-      .toContain("Couldn't load these conversations. Retry");
+      .toContain("Couldn't load these chats. Retry");
 
     // A reconnect: every remote snapshot opens with initialState.
     h.posted.length = 0;
@@ -947,7 +947,7 @@ describe("projects rail", () => {
     // It asks again rather than repeating a verdict about a host that is gone.
     expect(h.posted.some((m: any) => m.type === "listRepoSessions")).toBe(true);
     expect([...h.doc.querySelectorAll(".rail-note")].map((e) => e.textContent))
-      .not.toContain("Couldn't load these conversations. Retry");
+      .not.toContain("Couldn't load these chats. Retry");
   });
 
   it("never shows that hint to a host that does answer", async () => {
@@ -964,7 +964,7 @@ describe("projects rail", () => {
     await new Promise((r) => setTimeout(r, 40));
 
     const notes = [...h.doc.querySelectorAll(".rail-note")].map((e) => e.textContent);
-    expect(notes).not.toContain("Couldn't load these conversations. Retry");
+    expect(notes).not.toContain("Couldn't load these chats. Retry");
   });
 
   it("does not mark a transport-refused preview in flight and retries only on request", () => {
@@ -978,7 +978,7 @@ describe("projects rail", () => {
 
     expect(h.posted.filter((m) => m.type === "listRepoSessions")).toHaveLength(1);
     expect([...h.doc.querySelectorAll(".rail-note")].map((e) => e.textContent))
-      .toContain("Couldn't load these conversations. Retry");
+      .toContain("Couldn't load these chats. Retry");
 
     // A catalog repaint is not a background retry.
     dispatch(h.window, { type: "repos", entries: repos, selectedCwd: "/work/alpha", activeCwd: "/work/alpha" });
@@ -988,7 +988,7 @@ describe("projects rail", () => {
     click(h.window, h.doc.querySelector(".rail-note-retry") as HTMLElement);
     expect(h.posted.filter((m) => m.type === "listRepoSessions")).toHaveLength(2);
     expect([...h.doc.querySelectorAll(".rail-note")].map((e) => e.textContent))
-      .not.toContain("Couldn't load these conversations. Retry");
+      .not.toContain("Couldn't load these chats. Retry");
   });
 
   it("fans out to the remaining repos only once a preview comes back", () => {
@@ -1227,12 +1227,12 @@ describe("projects rail", () => {
       const a = row("a1", "/work/alpha", "alpha one", 9);
       dispatch(window, { ...pinnedFrame([]), pinRequests: true });
       dispatch(window, sessionsFrame([a]));
-      click(window, menuItem(openMenu(window, doc.querySelector('.rail-repo [data-session-id="a1"]')!), "Pin conversation")!);
+      click(window, menuItem(openMenu(window, doc.querySelector('.rail-repo [data-session-id="a1"]')!), "Pin chat")!);
       expect(doc.querySelector('.rail-pinned [data-session-id="a1"]')).not.toBeNull();
-      expect(menuItem(openMenu(window, doc.querySelector('.rail-repo [data-session-id="a1"]')!), "Unpin conversation")).toBeTruthy();
+      expect(menuItem(openMenu(window, doc.querySelector('.rail-repo [data-session-id="a1"]')!), "Unpin chat")).toBeTruthy();
       const pin = posted.find((m) => m.type === "toggleSessionPin")!;
       expect(pin.requestId).toEqual(expect.any(String));
-      click(window, menuItem(openMenu(window, doc.querySelector('.rail-pinned [data-session-id="a1"]')!), "Unpin conversation")!);
+      click(window, menuItem(openMenu(window, doc.querySelector('.rail-pinned [data-session-id="a1"]')!), "Unpin chat")!);
       const unpin = posted.filter((m) => m.type === "toggleSessionPin")[1];
       expect(unpin.pinned).toBe(false);
       expect(doc.querySelector(".rail-pinned")).toBeNull();
@@ -1240,14 +1240,14 @@ describe("projects rail", () => {
       expect(doc.querySelector(".rail-pinned")).toBeNull();
       dispatch(window, { ...pinnedFrame([]), pinRequests: true, requestId: unpin.requestId });
       dispatch(window, sessionsFrame([{ ...a, pinnedAt: 10 }]));
-      expect(menuItem(openMenu(window, doc.querySelector('.rail-repo [data-session-id="a1"]')!), "Pin conversation")).toBeTruthy();
+      expect(menuItem(openMenu(window, doc.querySelector('.rail-repo [data-session-id="a1"]')!), "Pin chat")).toBeTruthy();
     });
 
     it("does not resurrect a deleted conversation from a pending pin", () => {
       const { doc, window } = boot("/work/alpha");
       dispatch(window, { ...pinnedFrame([]), pinRequests: true });
       dispatch(window, sessionsFrame([row("a1", "/work/alpha", "one", 9)]));
-      click(window, menuItem(openMenu(window, doc.querySelector('.rail-repo [data-session-id="a1"]')!), "Pin conversation")!);
+      click(window, menuItem(openMenu(window, doc.querySelector('.rail-repo [data-session-id="a1"]')!), "Pin chat")!);
       dispatch(window, { type: "sessionRemoved", id: "a1" });
       expect(doc.querySelector('[data-session-id="a1"]')).toBeNull();
     });
@@ -1256,7 +1256,7 @@ describe("projects rail", () => {
       const { doc, window, posted } = boot("/work/alpha");
       dispatch(window, { ...pinnedFrame([]), pinRequests: true });
       dispatch(window, sessionsFrame([row("a1", "/work/alpha", "one", 9), row("a2", "/work/alpha", "two", 8)]));
-      for (const id of ["a1", "a2"]) click(window, menuItem(openMenu(window, doc.querySelector(`.rail-repo [data-session-id="${id}"]`)!), "Pin conversation")!);
+      for (const id of ["a1", "a2"]) click(window, menuItem(openMenu(window, doc.querySelector(`.rail-repo [data-session-id="${id}"]`)!), "Pin chat")!);
       const requests = posted.filter((m) => m.type === "toggleSessionPin");
       dispatch(window, { ...pinnedFrame([]), pinRequests: true, requestId: requests[0].requestId });
       expect(doc.querySelector('.rail-pinned [data-session-id="a1"]')).toBeNull();
@@ -1322,7 +1322,7 @@ describe("projects rail", () => {
       const { doc, window } = boot("/work/alpha");
       dispatch(window, sessionsFrame([row("a1", "/work/alpha", "alpha one", 9)]));
       const menu = openMenu(window, doc.querySelector(".rail-session") as HTMLElement);
-      expect(menuItem(menu, "Pin conversation")).toBe(undefined);
+      expect(menuItem(menu, "Pin chat")).toBe(undefined);
       expect(menuItem(menu, "Rename")).not.toBe(undefined);
       // The rows themselves still work — only the one affordance is withheld.
       expect(sessionNames(doc, repoNames(doc).indexOf("alpha"))).toEqual(["alpha one"]);
@@ -1335,7 +1335,7 @@ describe("projects rail", () => {
       dispatch(window, pinnedFrame([]));
       dispatch(window, sessionsFrame([row("a1", "/work/alpha", "alpha one", 9)]));
       const menu = openMenu(window, doc.querySelector(".rail-session") as HTMLElement);
-      expect(menuItem(menu, "Pin conversation")).not.toBe(undefined);
+      expect(menuItem(menu, "Pin chat")).not.toBe(undefined);
     });
 
     it("pins from an ordinary project row, naming that row's own repo", () => {
@@ -1344,7 +1344,7 @@ describe("projects rail", () => {
       dispatch(window, sessionsFrame([row("a1", "/work/alpha/wt", "alpha one", 9)]));
       const section = doc.querySelectorAll(".rail-repo")[repoNames(doc).indexOf("alpha")];
       const menu = openMenu(window, section.querySelector(".rail-session") as HTMLElement);
-      click(window, menuItem(menu, "Pin conversation")!);
+      click(window, menuItem(menu, "Pin chat")!);
       expect(posted.filter((p) => p.type === "toggleSessionPin")).toEqual([
         { type: "toggleSessionPin", id: "a1", cwd: "/work/alpha/wt", pinned: true },
       ]);
@@ -1357,7 +1357,7 @@ describe("projects rail", () => {
       const { doc, window, posted } = boot();
       dispatch(window, pinnedFrame([pinned("b1", "/work/beta", "beta thing", 20)]));
       const menu = openMenu(window, doc.querySelector(".rail-pinned .rail-session") as HTMLElement);
-      click(window, menuItem(menu, "Unpin conversation")!);
+      click(window, menuItem(menu, "Unpin chat")!);
       expect(posted.filter((p) => p.type === "toggleSessionPin")).toEqual([
         { type: "toggleSessionPin", id: "b1", cwd: "/work/beta", pinned: false },
       ]);
@@ -1368,7 +1368,7 @@ describe("projects rail", () => {
       dispatch(window, pinnedFrame([pinned("b1", "/work/beta", "beta thing", 20)]));
       dispatch(window, sessionsFrame([row("a1", "/work/alpha/wt", "alpha one", 9)]));
       for (const actions of doc.querySelectorAll(".rail-session-actions")) expect(actions.querySelectorAll("button")).toHaveLength(1);
-      click(window, menuItem(openMenu(window, doc.querySelector('.rail-repo [data-session-id="a1"]')!), "Pin conversation")!);
+      click(window, menuItem(openMenu(window, doc.querySelector('.rail-repo [data-session-id="a1"]')!), "Pin chat")!);
       expect(posted.filter((p) => p.type === "toggleSessionPin")).toEqual([
         { type: "toggleSessionPin", id: "a1", cwd: "/work/alpha/wt", pinned: true },
       ]);
@@ -1448,7 +1448,7 @@ describe("projects rail", () => {
   describe("new session", () => {
     const addFor = (doc: Document, label: string) =>
       doc.querySelectorAll(".rail-repo")[repoNames(doc).indexOf(label)]
-        .querySelector('.rail-action-btn[title="New session here"]');
+        .querySelector('.rail-action-btn[title="New chat here"]');
 
     it("starts directly in the repo already selected", () => {
       const { doc, window, posted } = boot("/work/alpha");
@@ -2655,7 +2655,7 @@ describe("rail transition (optimistic highlight)", () => {
       { type: "resumeSession", id: "a2", cwd: "/work/alpha", claim: true },
     ]);
     expect(activeName(doc, "alpha")).toBe("alpha two");
-    expect(welcomeStatus(doc)).toBe("Loading conversation");
+    expect(welcomeStatus(doc)).toBe("Loading chat");
   });
 
   it("opens a chat on a phone without the keyboard, the start screen or a changing status line", () => {
@@ -2713,7 +2713,7 @@ describe("rail transition (optimistic highlight)", () => {
     expect(doc.getElementById("session-head-title")!.textContent).toBe("alpha two");
     expect((doc.querySelector(".msg.user") as HTMLElement).hidden).toBe(true);
     expect([...doc.querySelectorAll(".scroll-bottom-btn.visible, .prompt-prev-btn.visible")]).toEqual([]);
-    expect(welcomeStatus(doc)).toBe("Loading conversation");
+    expect(welcomeStatus(doc)).toBe("Loading chat");
 
     dispatch(window, { type: "sessionName", sessionId: "a2", name: "alpha two", cwd: "/work/alpha" });
     expect(doc.getElementById("session-head-title")!.textContent).toBe("alpha two");
@@ -2853,7 +2853,7 @@ describe("rail transition (optimistic highlight)", () => {
       activeId: "a1",
     });
     expect(activeName(doc, "alpha")).toBe("alpha two");
-    expect(welcomeStatus(doc)).toBe("Loading conversation");
+    expect(welcomeStatus(doc)).toBe("Loading chat");
 
     // Matching activeId confirms; highlight remains (now host-owned).
     dispatch(window, {
@@ -2901,7 +2901,7 @@ describe("rail transition (optimistic highlight)", () => {
       activeId: "live-a",
     });
     const names = sessionNames(doc, repoNames(doc).indexOf("alpha"));
-    expect(names.filter((n) => n === "New session")).toHaveLength(2);
+    expect(names.filter((n) => n === "New chat")).toHaveLength(2);
     expect(names).toContain("Untitled (2026-08-17)");
     const rows = [...doc.querySelectorAll(".rail-session")] as HTMLElement[];
     expect(rows.map((el) => el.dataset.sessionId)).toEqual(["live-a", "live-b", "real"]);
@@ -2926,11 +2926,11 @@ describe("rail transition (optimistic highlight)", () => {
     expect(posted.some((p) => p.type === "newSession")).toBe(true);
 
     const namesBefore = sessionNames(doc, repoNames(doc).indexOf("alpha"));
-    expect(namesBefore[0]).toBe("New session");
+    expect(namesBefore[0]).toBe("New chat");
     expect(namesBefore).toContain("alpha one");
-    expect(activeName(doc, "alpha")).toBe("New session");
+    expect(activeName(doc, "alpha")).toBe("New chat");
     // Synthetic only — never inserted into the host-owned sessions list payload.
-    expect(namesBefore.filter((n) => n === "New session")).toHaveLength(1);
+    expect(namesBefore.filter((n) => n === "New chat")).toHaveLength(1);
 
     // Identity binds the real id; placeholder keeps the synthetic row until the
     // catalog actually lists that id (no double paint).
@@ -2941,7 +2941,7 @@ describe("rail transition (optimistic highlight)", () => {
       cwd: "/work/alpha",
     });
     // Still one row for the pending conversation (id resolved, not yet in catalog).
-    expect(sessionNames(doc, repoNames(doc).indexOf("alpha")).filter((n) => n === "New session"))
+    expect(sessionNames(doc, repoNames(doc).indexOf("alpha")).filter((n) => n === "New chat"))
       .toHaveLength(1);
 
     // Catalog carries the real row — placeholder drops, no duplicate.
@@ -2955,7 +2955,7 @@ describe("rail transition (optimistic highlight)", () => {
     const namesAfter = sessionNames(doc, repoNames(doc).indexOf("alpha"));
     expect(namesAfter).toEqual(["Fresh chat", "alpha one"]);
     expect(activeName(doc, "alpha")).toBe("Fresh chat");
-    expect(namesAfter.filter((n) => n === "New session")).toHaveLength(0);
+    expect(namesAfter.filter((n) => n === "New chat")).toHaveLength(0);
   });
 
   it("gives a pending New-session row the project's remembered provider glyph immediately", () => {
@@ -3640,7 +3640,7 @@ describe("Recent from the host", () => {
     });
     expect(sections()).toEqual([
       ["Pinned", "Pinned chat"],
-      ["Recent sessions", "Latest chat", "Start of today", "End of yesterday", "Start of yesterday", "Before yesterday"],
+      ["Recent chats", "Latest chat", "Start of today", "End of yesterday", "Start of yesterday", "Before yesterday"],
     ]);
     expect(recentNames(doc)).toEqual(["Latest chat", "Start of today", "End of yesterday", "Start of yesterday", "Before yesterday"]);
     expect(doc.querySelectorAll('[data-session-id="pin"]')).toHaveLength(1);
@@ -3770,7 +3770,7 @@ describe("Recent from the host", () => {
     vi.advanceTimersByTime(200);
     const request = posted.find(msg => msg.type === "searchRecentSessions")!;
     dispatch(window, { type: "recentSessionSearch", requestId: request.requestId, done: true, dots: {}, entries: [recent, pin] });
-    expect([...doc.querySelectorAll(".rail-head-title")].map((el) => el.textContent)).toEqual(["Pinned", "Recent sessions"]);
+    expect([...doc.querySelectorAll(".rail-head-title")].map((el) => el.textContent)).toEqual(["Pinned", "Recent chats"]);
     // A label, not a control: the group does not fold.
     expect(doc.querySelectorAll(".rail-head-quiet button")).toHaveLength(0);
     expect(doc.querySelectorAll('[data-session-id="pin"]')).toHaveLength(1);
@@ -3905,7 +3905,7 @@ describe("Recent from the host", () => {
     dispatch(window, sessionsFrame([row("a1", "/work/alpha", "Listed in the project", Date.now())]));
     expect(doc.querySelector(".rail-projects .rail-session-name")?.textContent).toBe("Listed in the project");
     expect(doc.querySelector("#rail-tab-recent")).toBeNull();
-    expect(doc.querySelector(".rail-new-session")?.textContent).toBe("New session");
+    expect(doc.querySelector(".rail-new-session")?.textContent).toBe("New chat");
 
     dispatch(window, { type: "recentSessions", entries: [], dots: {} });
     expect(doc.querySelector("#rail-tab-recent")?.getAttribute("aria-selected")).toBe("true");
@@ -3968,7 +3968,7 @@ describe("folded project lists", () => {
     // conversations the age rule would archive it, placeholder and all.
     dispatch(h.window, { type: "repoSessions", cwd: "/work/zeta", entries: [], dots: {}, total: 0 });
     expect(projects()).toContain("zeta");
-    expect(head(h.doc, "zeta").textContent).toContain("New session");
+    expect(head(h.doc, "zeta").textContent).toContain("New chat");
   });
 
   it("archives a quiet folded project, as the VS Code rail does", () => {
@@ -4045,8 +4045,8 @@ describe("desktop Projects rail", () => {
       openSessionIds: ["main", "pane"] });
     expect(session("pane").classList.contains("active")).toBe(true);
     expect(session("main").classList.contains("open")).toBe(true);
-    expect(!!menuItem(openMenu(window, session("pane")), "Find in conversation")).toBe(false);
-    expect(!!menuItem(openMenu(window, session("main")), "Find in conversation")).toBe(true);
+    expect(!!menuItem(openMenu(window, session("pane")), "Find in chat")).toBe(false);
+    expect(!!menuItem(openMenu(window, session("main")), "Find in chat")).toBe(true);
     session("pane").dispatchEvent(new window.Event("pointerdown", { bubbles: true }));
     session("pane").dispatchEvent(new window.KeyboardEvent("keydown", { key: "Tab", bubbles: true }));
     expect(posted.some(frame => frame.type === "localChatFocus")).toBe(false);

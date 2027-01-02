@@ -1723,7 +1723,7 @@ describe("settings overlay (chat.js)", () => {
     expect(input.value).toBe("");
     dispatch(h.window, { type: "mcpConnectors", remoteConnect: true, connectors: [{ ...row, connected: true, keySet: true }] });
     expect((overlay.querySelector(".settings-connector-action") as HTMLElement).title)
-      .toContain("Tools in already running sessions remain available");
+      .toContain("Tools in already running chats remain available");
     click(h.window, overlay.querySelector(".settings-connector-key-open")!);
     expect((overlay.querySelector(".settings-connector-key-input") as HTMLInputElement).value).toBe("");
     click(h.window, overlay.querySelector(".settings-connector-key-cancel")!);
@@ -3848,7 +3848,7 @@ describe("the connectors header speaks to the surface it is standing on", () => 
     // It moved to the button, which is where it is read at the moment it
     // applies. The other half of it -- "applies to new conversations and when
     // you reopen one" -- is already in every row's own description.
-    expect(header({}).disconnectTitle).toMatch(/already running sessions remain available/);
+    expect(header({}).disconnectTitle).toMatch(/already running chats remain available/);
   });
 });
 

@@ -75,7 +75,7 @@ The work is on a normal Git branch. Pick one way:
 ## Move a chat you already have
 
 Open the chat's **⋯** menu → **Continue in a new chat** → **Continue in a new
-worktree**. The new chat knows the earlier conversation, and you can move your
+worktree**. The new chat has the earlier messages, and you can move your
 uncommitted changes with it. This is on the computer only.
 
 ## Remove a worktree

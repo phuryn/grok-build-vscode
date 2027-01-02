@@ -1362,13 +1362,13 @@ describe("desktop rail: case-mismatched session catalog (selected project)", () 
         const rail = document.querySelector("#projects-rail");
         if (!rail) return false;
         const text = rail.textContent || "";
-        return text.includes(title) && !text.includes("No sessions yet");
+        return text.includes(title) && !text.includes("No chats yet");
       },
       sessionTitle,
       { timeout: 45_000 },
     );
     const railText = await page.locator("#projects-rail").innerText();
     expect(railText).toContain(sessionTitle);
-    expect(railText).not.toMatch(/No sessions yet/);
+    expect(railText).not.toMatch(/No chats yet/);
   });
 });

@@ -105,7 +105,7 @@ describe("provider logout real-entry wiring", () => {
     });
     expect(sent).toContainEqual({
       type: "error",
-      text: "Grok was disconnected, so that conversation ended. This tab has been reset to a fresh session.",
+      text: "Grok was disconnected, so that chat ended. This tab has been reset to a fresh chat.",
     });
     expect(sidebar.focused).toBe(codex);
     expect(codex.client).toBeDefined();
@@ -147,7 +147,7 @@ describe("provider logout real-entry wiring", () => {
     expect(focused.client).toBeUndefined();
     expect(sidebar.focused.provider).toBe("codex");
     expect(sidebar.host.showErrorMessage).toHaveBeenCalledWith(
-      expect.stringContaining("conversations were reset"),
+      expect.stringContaining("chats were reset"),
     );
     expect(sidebar.host.appendLine).toHaveBeenCalledWith(
       expect.stringContaining("memento unavailable"),

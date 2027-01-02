@@ -206,24 +206,24 @@ describe("find in conversation (#99)", () => {
     expect((window as unknown as { CSS?: { highlights?: unknown } }).CSS?.highlights).toBeUndefined();
   });
 
-  it("offers Find in conversation in the desktop/remote ⋯ menu beside Export", () => {
+  it("offers Find in chat in the desktop/remote ⋯ menu beside Export", () => {
     const h = bootWebview();
     dispatch(h.window, { type: "sessionName", sessionId: "s1", name: "Live", cwd: "/w" });
     const labels = openOverflow(h.window, h.doc, "session-head-actions");
     const exportAt = labels.indexOf("Export as Markdown");
-    const findAt = labels.indexOf("Find in conversation");
+    const findAt = labels.indexOf("Find in chat");
     expect(exportAt).toBeGreaterThanOrEqual(0);
     expect(findAt).toBe(exportAt + 1);
   });
 
-  it("offers Find in conversation in the VS Code session menu beside Export", () => {
+  it("offers Find in chat in the VS Code session menu beside Export", () => {
     const h = bootWebview({ vscode: true });
     dispatch(h.window, { type: "sessionName", sessionId: "s1", name: "Live", cwd: "/w" });
     const labels = openOverflow(h.window, h.doc, "vscode-session-actions");
     expect(labels).toEqual([
       "Continue in a new chat",
-      "Export conversation as Markdown",
-      "Find in conversation",
+      "Export chat as Markdown",
+      "Find in chat",
     ]);
   });
 
@@ -437,13 +437,13 @@ describe("find in conversation (#99)", () => {
     expect(messages.classList.contains("stick-to-bottom")).toBe(false);
   });
 
-  it("⋯ Find in conversation opens the bar", async () => {
+  it("⋯ Find in chat opens the bar", async () => {
     const h = bootWebview();
     dispatch(h.window, { type: "sessionName", sessionId: "s1", name: "Live", cwd: "/w" });
     await playTurn(h.window, "hi", "there");
     click(h.window, h.doc.querySelector("#session-head-actions .rail-menu-btn")!);
     const item = [...h.doc.querySelectorAll(".rail-menu-item")].find((el) =>
-      (el.textContent || "").includes("Find in conversation"),
+      (el.textContent || "").includes("Find in chat"),
     ) as HTMLElement;
     click(h.window, item);
     expect(api(h.window).isOpen()).toBe(true);

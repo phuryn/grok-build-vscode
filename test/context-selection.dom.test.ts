@@ -335,8 +335,8 @@ describe("switching to a smaller window asks first when it can cost an auto-comp
     expect(switches(h)).toEqual([switchTo256]);
   });
 
-  const may = "This conversation already fills more than 70% of 256K, so switching may trigger auto-compact on your next message.";
-  const will = "This conversation no longer fits in 256K, so switching will trigger auto-compact on your next message.";
+  const may = "This chat already fills more than 70% of 256K, so switching may trigger auto-compact on your next message.";
+  const will = "This chat no longer fits in 256K, so switching will trigger auto-compact on your next message.";
   it.each([
     ["just above 70%", 179201, may],
     ["exactly the smaller size", 256000, may],

@@ -492,7 +492,7 @@ export class AcpClient extends EventEmitter {
     return { sessionId: this.sessionId ?? "", modelId: this.currentModelId, generation: this.contextGeneration,
       sizes, defaultSize: sizes[0], selectedSize: this.selectedContextWindow, available,
       changing: this.contextWindowChanging, stale: this.contextSelectionStale,
-      reason: available ? undefined : "This CLI session does not expose native context-window selection." };
+      reason: available ? undefined : "This CLI chat does not expose native context-window selection." };
   }
 
   private publishContextWindowSelection(): void {
@@ -502,7 +502,7 @@ export class AcpClient extends EventEmitter {
   async setContextWindow(size: number, expected: Pick<ContextWindowSelection, "sessionId" | "modelId" | "generation">): Promise<void> {
     const current = this.contextWindowSelection;
     if (expected.sessionId !== current.sessionId || expected.modelId !== current.modelId || expected.generation !== current.generation)
-      throw new Error("The context selection belongs to an older session or model. Please choose again.");
+      throw new Error("The context selection belongs to an older chat or model. Please choose again.");
     if (!current.available || !current.sizes.includes(size)) throw new Error(current.reason ?? "This model does not offer that context size.");
     if (this.contextWindowChanging || [...this.pending.values()].some(p => p.isPrompt || p.method === "session/set_model" || p.method === "session/set_config_option" || p.method === "session/new" || p.method === "session/load" || p.method === "session/resume")) throw new Error("Wait for the current turn or context change to finish.");
     const previousUsed = this.lastContextUsed;
@@ -525,8 +525,8 @@ export class AcpClient extends EventEmitter {
       const raw = await this.request("_x.ai/session/info", { sessionId: current.sessionId });
       const info = parseSessionInfoRpcResult(raw);
       if (generation !== this.contextGeneration || current.sessionId !== this.sessionId || current.modelId !== this.currentModelId)
-        throw new Error("The session changed before the context-window update was confirmed.");
-      if (!info || info.window !== size) throw new Error("The CLI did not confirm the requested context window. Refresh the session before trying again.");
+        throw new Error("The chat changed before the context-window update was confirmed.");
+      if (!info || info.window !== size) throw new Error("The CLI did not confirm the requested context window. Refresh the chat before trying again.");
       this.selectedContextWindow = size;
       this.contextSelectionStale = false;
       this.lastContextUsed = info.used;
@@ -1667,7 +1667,7 @@ export class AcpClient extends EventEmitter {
           cwd, mcpServers: [], ...this.backend.emptyForkParams(cwd),
         });
         if (typeof r?.sessionId !== "string" || !r.sessionId || r.sessionId === this.sessionId) {
-          throw new Error("The agent did not return a new conversation.");
+          throw new Error("The agent did not return a new chat.");
         }
         return { newSessionId: r.sessionId };
       } finally {
@@ -1680,7 +1680,7 @@ export class AcpClient extends EventEmitter {
       try {
         const r = await this.request(call.method, call.params);
         if (typeof r?.sessionId !== "string" || !r.sessionId || r.sessionId === this.sessionId) {
-          throw new Error("The agent did not return a new conversation.");
+          throw new Error("The agent did not return a new chat.");
         }
         // Vibe opens the copy on the source connection. Release just that
         // attachment before the host reopens it in its own conversation process.
@@ -2269,12 +2269,12 @@ export class AcpClient extends EventEmitter {
           let error = ev.error;
           const credential = !this.deepseekConnectorStartAttempt && this.provider !== "grok" && this.backend.isCredentialError(error);
           if (this.deepseekConnectorDiagnosticsPrivate && (p.method === "session/new" || p.method === "session/resume")) {
-            error = { code: ev.error.code, message: credential ? "DeepSeek authentication failed." : "DeepSeek could not open this conversation." };
+            error = { code: ev.error.code, message: credential ? "DeepSeek authentication failed." : "DeepSeek could not open this chat." };
           }
           if (this.privateAgyFork) {
             error = credential ? { code: -32000, message: "Antigravity authentication required." }
               : { code: ev.error.code, message: p.method === "session/load"
-                ? "Antigravity could not load this conversation." : p.isPrompt
+                ? "Antigravity could not load this chat." : p.isPrompt
                   ? "Antigravity could not complete this message." : "The Antigravity request failed." };
           }
           if (credential) this.emit("credentialError", error);

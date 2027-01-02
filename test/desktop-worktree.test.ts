@@ -707,7 +707,7 @@ describe("VS Code managed worktree routing", () => {
     if (claimed) {
       // The window took the prompt and is starting it: keeping the text here too
       // would invite a second send of the same prompt.
-      expect(messages.at(-1)).toEqual({ ...done, sent: true, windowStatus: "The new window is still starting the session." });
+      expect(messages.at(-1)).toEqual({ ...done, sent: true, windowStatus: "The new window is still starting the chat." });
       expect(sidebar.managedWorktrees.remove).not.toHaveBeenCalled();
     } else {
       expect(messages.at(-1)).toEqual(done);
@@ -784,7 +784,7 @@ describe("VS Code managed worktree routing", () => {
     expect(sidebar.focused).toBe(source);
     expect(sidebar.startSession).not.toHaveBeenCalled();
     expect(messages.at(-1)).toEqual({ type: "desktopWorktreeState", state: "done", sessionId: "source",
-      windowStatus: "Session started in a new window." });
+      windowStatus: "Chat started in a new window." });
   });
   it.each(INTERNAL_PROVIDERS)("hands off %s and keeps the original session in the project", async (provider) => {
     const { sidebar, source, project, cwd, worktree, messages } = await desktop();
@@ -808,7 +808,7 @@ describe("VS Code managed worktree routing", () => {
     expect(sidebar.handleSend).not.toHaveBeenCalled();
     expect(sidebar.managedWorktrees.remove).not.toHaveBeenCalledWith(worktree.id);
     expect(sidebar.focused).toBe(source);
-    expect(messages.at(-1)).toMatchObject({ state: "done", sent: true, windowStatus: "Session started in a new window." });
+    expect(messages.at(-1)).toMatchObject({ state: "done", sent: true, windowStatus: "Chat started in a new window." });
   });
 
   it("binds the destination session to the checkout before admitting the first prompt", async () => {
@@ -934,7 +934,7 @@ describe("VS Code managed worktree routing", () => {
     for (const action of ["preview", "continue"] as const) {
       await sidebar.onAdmittedMessage({ type: "desktopWorktree", action, sessionId: "source", moveChanges: true }, "local");
       expect(messages.at(-1)).toEqual({ type: "desktopWorktreeState", sessionId: "source", state: "failed",
-        text: "Worktrees are unavailable for this conversation right now." });
+        text: "Worktrees are unavailable for this chat right now." });
     }
     expect(sidebar.managedWorktrees.create).not.toHaveBeenCalled();
   });

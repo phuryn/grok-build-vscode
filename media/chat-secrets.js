@@ -15,11 +15,11 @@
   };
   const l10nKey = key => key;
   const saveErrors = new Set([
-    l10nKey("Check the secret name and environment file in this conversation’s folder."),
+    l10nKey("Check the secret name and environment file in this chat’s folder."),
     l10nKey("This name appears more than once in the file. Choose a different name."),
     l10nKey("Could not verify the saved value. Try again."),
     l10nKey("Could not safely save the secret. Check the file and try again."),
-    l10nKey("This conversation changed. Check where the secret should go and try again."),
+    l10nKey("This chat changed. Check where the secret should go and try again."),
     l10nKey("This request has already closed."),
     l10nKey("Some lines could not be read safely. Open the file in your editor to make changes."),
     l10nKey("This value cannot be saved as typed in an environment file."),
@@ -105,7 +105,7 @@
     }
 
     function request(action, sessionId = id()) {
-      if (!sessionId) return Promise.resolve({ status: "failed", reason: l10n("Wait for the conversation to open, then try again.") });
+      if (!sessionId) return Promise.resolve({ status: "failed", reason: l10n("Wait for the chat to open, then try again.") });
       return new Promise(resolve => {
         const requestId = uid();
         const timeout = setTimeout(() => {
@@ -194,7 +194,10 @@
           })) return l10n("The key wasn’t replaced.");
           revision = result.revision;
         } else {
-          const key = result.reason;
+          const key = result.reason === "Check the secret name and environment file in this conversation’s folder."
+            ? "Check the secret name and environment file in this chat’s folder."
+            : result.reason === "This conversation changed. Check where the secret should go and try again."
+              ? "This chat changed. Check where the secret should go and try again." : result.reason;
           return saveErrors.has(key) ? l10n(key) : key || l10n("Could not save the key. Try again.");
         }
       }

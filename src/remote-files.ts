@@ -99,10 +99,10 @@ export function resolveRemoteFileRoot(opts: {
     if (!opts.selectedCwd || !opts.isKnownCwd(opts.selectedCwd) || !selectedGitRoot || !checkout
       || checkout.id !== managedId || !opts.sameCwd(checkout.sourceRepo, selectedGitRoot)
       || !sessionCwdBelongsToRepo(cwd, [checkout.cwd], opts.sameCwd)) {
-      return { ok: false, reason: "This conversation's worktree is unavailable." };
+      return { ok: false, reason: "This chat's worktree is unavailable." };
     }
     if (!opts.sameCwd(opts.claimedCwd, cwd)) {
-      return { ok: false, reason: "cwd is not this conversation's worktree" };
+      return { ok: false, reason: "cwd is not this chat's worktree" };
     }
     return { ok: true, root: checkout.cwd };
   }

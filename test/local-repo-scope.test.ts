@@ -40,7 +40,7 @@ function methodBody(name: string): string {
 }
 
 describe("local repo scope", () => {
-  it("scopes local history and New Session to the selection, not the open folder", () => {
+  it("scopes local history and New Chat to the selection, not the open folder", () => {
     const body = methodBody("private historyCwdFor(");
     expect(body).toMatch(/origin === "local"/);
     expect(body).toMatch(/this\.selectedHistoryCwd\(\)/);

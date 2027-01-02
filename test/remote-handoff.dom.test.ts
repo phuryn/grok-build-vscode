@@ -88,7 +88,7 @@ describe("phone code follows the displayed conversation", () => {
     const h = setup();
     h.resume("b");
     if (header) {
-      click(h.window, h.doc.querySelector('#session-head-actions [aria-label="Session actions"]')!);
+      click(h.window, h.doc.querySelector('#session-head-actions [aria-label="Chat actions"]')!);
       click(h.window, [...h.doc.querySelectorAll(".rail-menu-item")].find(el => el.textContent?.includes("Continue on phone"))!);
     } else h.open();
     h.waiting();
