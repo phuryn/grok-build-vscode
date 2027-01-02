@@ -95,7 +95,7 @@ Two things stay in the dashboard: connecting the production instance's Stripe ac
 
   A parse failure or any error is Free, and a Free that came from a failed read is never stored (`saas-authorization § Entitlements come from billing`).
 - **A worker on another runtime** (a Worker, a probe box) never gets `CLERK_SECRET_KEY`, which can impersonate any user (`environments`). When it must know a plan to route work, it reads the plan mirror the app writes (`saas-authorization § Entitlements come from billing`), and an allowance it needs comes from the app server.
-  - Clerk's Backend API reference (read `2026-10-25`) types an item's embedded `plan.features` and the plan list's `features` alike and says nothing of visibility, so the omission is observed behaviour, not documented. It does document that cancelling an item without `endNow` ends it at the end of the current billing period.
+  - Clerk's Backend API reference (read `2026-10-25`) types an item's embedded `plan.features` and the plan list's `features` alike and says nothing of visibility, so the omission is observed behavior, not documented. It does document that canceling an item without `endNow` ends it at the end of the current billing period.
 - **Checkout is Clerk's `<PricingTable for="organization" />`**, on `/pricing` and on the member billing screen, signed in or out.
   - **Signed out, it renders the cards with prices and zero buttons**, and can hide most features behind *See all features* (observed `2026-10-24`), so the page supplies its own call to action.
   - **It opens on annual billing, and the SDK has no prop to change that** (observed `2026-10-23`). Pin it in the browser suite rather than simulating a second selector.

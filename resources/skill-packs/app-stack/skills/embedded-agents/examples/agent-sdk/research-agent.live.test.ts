@@ -3,7 +3,7 @@ import { describe, test, expect, vi } from 'vitest';
 vi.mock('server-only', () => ({}));
 import { askAgent } from '@/lib/agent';
 
-// The example research-agent's own behaviour, against the real model (outside the gate).
+// The example research-agent's own behavior, against the real model (outside the gate).
 // Needs PERPLEXITY_API_KEY; the second test calls Perplexity and spends its credits.
 
 async function ask(prompt: string): Promise<{ text: string; done: boolean }> {

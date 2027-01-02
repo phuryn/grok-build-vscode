@@ -128,7 +128,7 @@ BROKEN = [
     ("credentials in the ZIP", {"manifest": manifest_with(lambda o: o["review"].update(test_credentials={"user": "u"}))}, "the ZIP rejects it"),
     ("missing support URL", {"manifest": manifest_with(lambda o: o["interface"].pop("supportURL"))}, "supportURL: required"),
     ("http privacy URL", {"manifest": manifest_with(lambda o: o["interface"].update(privacyPolicyURL="http://example.com/privacy"))}, "must be an HTTPS URL"),
-    ("pale brand colour", {"manifest": manifest_with(lambda o: o["interface"].update(brandColor="#FFD54F"))}, "at least 2:1 is required"),
+    ("pale brand color", {"manifest": manifest_with(lambda o: o["interface"].update(brandColor="#FFD54F"))}, "at least 2:1 is required"),
     ("name ends in Plugin", {"manifest": manifest_with(lambda o: o["interface"].update(displayName="Example Plugin"))}, "do not append"),
     ("long subtitle", {"manifest": manifest_with(lambda o: o["interface"].update(shortDescription="Uptime, status pages and incidents"))}, "at most 30"),
     ("prompt with a mention", {"manifest": manifest_with(lambda o: o["interface"].update(defaultPrompt=["@example check my apps"]))}, "must not @mention"),

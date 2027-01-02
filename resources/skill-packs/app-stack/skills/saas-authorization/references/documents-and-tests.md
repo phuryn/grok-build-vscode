@@ -43,7 +43,7 @@ Updated in the same change as any route, role or permission. Read it before addi
 The architecture doc documents what exists. What is planned is a backlog row, never a paragraph there.
 
 - **Stack and boundaries.** Say explicitly what is *not* there. On this stack: no browser database key, no identity token forwarded to the database, no realtime subscription. Also: all live reads dynamic and uncached, the CSP and how it is made, framing denied (and any surface that must be framed, with its own policy), and pages reached by an unguessable id `noindex`.
-- **Routes.** A table of route · behaviour and access: the permission it checks, or *public*. Missing and not-owned return the same 404. The health route is public and returns a count, never a row.
+- **Routes.** A table of route · behavior and access: the permission it checks, or *public*. Missing and not-owned return the same 404. The health route is public and returns a count, never a row.
 - **Ownership and authorization.** It covers:
   - the workspace table;
   - the three functions by their real names;

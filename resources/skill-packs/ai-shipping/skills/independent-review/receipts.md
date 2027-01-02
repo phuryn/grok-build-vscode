@@ -4,7 +4,7 @@ Each heading is a rule from `SKILL.md` or a reference, with the case that taught
 
 ## A change confined to wording, labels or links may skip the round, with the owner's agreement.
 
-- `2026-12-16`, an evals product, the owner: "if something is about copy, something is about changing or adding labels, then it's enough. We can have a simplified procedure ... Or at least the agent should suggest it to the owner." In the same phase, a review caught a misattributed method and a mislabelled count in copy. Claims keep their round.
+- `2026-12-16`, an evals product, the owner: "if something is about copy, something is about changing or adding labels, then it's enough. We can have a simplified procedure ... Or at least the agent should suggest it to the owner." In the same phase, a review caught a misattributed method and a mislabeled count in copy. Claims keep their round.
 
 ## A fresh session of the builder's own model is independent: it never saw the build.
 
@@ -28,7 +28,7 @@ Each heading is a rule from `SKILL.md` or a reference, with the case that taught
 
 ## A phase's first round uses two model families where two can run.
 
-- `2026-12-28`, the author's private benchmark: ten real code reviews from four products, three runs per setting, 45 serious bugs known (a bug no model found isn't counted). One GPT-6.3 Astra review at `high` found 52% of them, two found 57%, and one Astra plus one Claude Opus 5.6 review at `high` found 79%. Opus alone found 63%, twice 72%. Astra at `xhigh` found 56% alone, 80% beside Opus and 73% beside Gemini 4 Neon at `xhigh`. Follow-up rounds were not tested; one reviewer there is a judgement about cost.
+- `2026-12-28`, the author's private benchmark: ten real code reviews from four products, three runs per setting, 45 serious bugs known (a bug no model found isn't counted). One GPT-6.3 Astra review at `high` found 52% of them, two found 57%, and one Astra plus one Claude Opus 5.6 review at `high` found 79%. Opus alone found 63%, twice 72%. Astra at `xhigh` found 56% alone, 80% beside Opus and 73% beside Gemini 4 Neon at `xhigh`. Follow-up rounds were not tested; one reviewer there is a judgment about cost.
 - `2026-12-29`, the owner chose it for the end of each phase: Astra at `xhigh` with one Opus review at `high`, then Astra at `high` for later rounds.
 
 ## Choose the split and cadence, and state them before building.
@@ -85,13 +85,13 @@ Each heading is a rule from `SKILL.md` or a reference, with the case that taught
 ## A severe consequence is never Low, however rare its trigger.
 
 - `2026-09-03`, a costly fix was reverted after the owner rejected its claimed High severity.
-- `2026-11-30`, a release round on a remote-control product (a relay and a web client): seven findings labelled INTRODUCED. Triaged against this skill's examples, all seven came out Low, each needing a rare sequence. The round's own brief listed "a mode more permissive than the user chose" as serious, and one finding was exactly that. A chat continued in another agent kept its approval choice under the chat's id; reopened before its first send, the chat got a new id, the lookup still used the old one, and the agent silently started in its more permissive default. A one-identifier change and a regression test fixed it; the other six stayed Low.
+- `2026-11-30`, a release round on a remote-control product (a relay and a web client): seven findings labeled INTRODUCED. Triaged against this skill's examples, all seven came out Low, each needing a rare sequence. The round's own brief listed "a mode more permissive than the user chose" as serious, and one finding was exactly that. A chat continued in another agent kept its approval choice under the chat's id; reopened before its first send, the chat got a new id, the lookup still used the old one, and the agent silently started in its more permissive default. A one-identifier change and a regression test fixed it; the other six stayed Low.
 - `2026-12-11`, a live Q&A product's audit before it was published as open source: a finding was triaged Low on rarity alone, because it needed a self-hosted copy with an unrelated setting. There the server trusted a client-IP header anyone could forge, and with the ChatGPT plugin on, any caller could act as any ChatGPT user of that copy, reading their results and closing their rooms. The rule already said a rare trigger that crosses a line is not Low, but the list of rare preconditions came first and was read as the default. The owner asked whether a rare event exposing other customers' data would still be High, and it was fixed and reviewed the same morning. The owner then named the lines (personal data, legal, compliance, a whole account's data, severe harm to many customers): "Even one such event is too much." A rare loss of one form's edits, about 15 minutes to redo, "may be low". The consequence check moved ahead of the frequency rules.
 
 ## A layout or performance claim is settled on the running build, not by re-reading the file — in either direction.
 
 - `2026-09-20`, a reported overflow measured 16px clear at ten widths.
-- `2026-09-21`, a full-bleed card's edges matched its neighbours' while its text started at x=14 and theirs at 30.
+- `2026-09-21`, a full-bleed card's edges matched its neighbors' while its text started at x=14 and theirs at 30.
 - `2026-09-25`, a proposed layout-shift fix addressed 0.002 of shift while the real source was a poll.
 - `2026-12-11`, a reviewer cited a September measurement: a classifier vendor shed 22% of calls at five in parallel. Re-measured, 150 calls in flight drew no failure.
 
@@ -126,9 +126,9 @@ Each heading is a rule from `SKILL.md` or a reference, with the case that taught
 
 ## Read a clean round's argument, not only its verdict.
 
-- `2026-09-21`, a live Q&A product: a clean round's citation exposed a neighbouring reopen that left the opened timestamp alone.
+- `2026-09-21`, a live Q&A product: a clean round's citation exposed a neighboring reopen that left the opened timestamp alone.
 
-## When a round changes one user-facing sentence, read its neighbours and the assertions around its pin.
+## When a round changes one user-facing sentence, read its neighbors and the assertions around its pin.
 
 - `2026-09-17`, three consecutive rounds each found another false sentence beside the previous fix.
 
@@ -141,7 +141,7 @@ Each heading is a rule from `SKILL.md` or a reference, with the case that taught
 
 - `2026-09-21`, a live Q&A product, two rounds: rewriting both documents' versions of one rule made it wrong in a new way.
 
-## When a repair delegates behaviour to the platform, enumerate what the old code decided.
+## When a repair delegates behavior to the platform, enumerate what the old code decided.
 
 - `2026-09-17`, native dialog dismissal lost the guard against closing during an in-flight action.
 - `2026-09-20`, a live Q&A product: replacing an `aria-disabled` control with a disabled one lost the native dialog's focus return.
@@ -188,8 +188,8 @@ Each heading is a rule from `SKILL.md` or a reference, with the case that taught
 
 ## A trigger that needs a rare precondition is Low.
 
-- `2026-11-19`, a coordinator's report on one stage of an agent product (an editor extension, a desktop app and a web relay): one mechanism, what happens to a release approval when its conversation is restarted, deleted or fails to load, drew INTRODUCED Mediums by the reviewer's label six rounds running (4, 2, 2, 4, 1 and 2). The late triggers needed two apps acting on the same work at once, or a failure at the instant of a click. Each round's answer was a fuller rule, and its property test grew from 36 shapes to 20,952 cases. The owner: "Overall, remember to simplify assumptions where possible. We do not have to support every bizarre edge case." The product now says that two apps acting on one release at once is not supported, with one test documenting today's behaviour. The external-write exception is `test-harness`'s receipt of `2026-11-18`: recovery after a lost reply or a crash was 16 of 41 findings above Low for a tool that writes to an external API.
-- `2026-11-19`, the same coordinator, testing this rule against rounds 4 to 9: the 15 findings labelled INTRODUCED Medium became 6 to 8 that gate. Four of the 15 were the person's own act removing what running work stood on, and that class ended once a correction refused the act at the door while the work ran. "An older install" findings came back in rounds 4 to 8 for a feature in no released version. A chat start failing three times showed that failures last, not only strike at an instant. The first draft gated every irreversible external write; an approved release finishing after a restart in another window crosses no line, while a push after Stop does.
+- `2026-11-19`, a coordinator's report on one stage of an agent product (an editor extension, a desktop app and a web relay): one mechanism, what happens to a release approval when its conversation is restarted, deleted or fails to load, drew INTRODUCED Mediums by the reviewer's label six rounds running (4, 2, 2, 4, 1 and 2). The late triggers needed two apps acting on the same work at once, or a failure at the instant of a click. Each round's answer was a fuller rule, and its property test grew from 36 shapes to 20,952 cases. The owner: "Overall, remember to simplify assumptions where possible. We do not have to support every bizarre edge case." The product now says that two apps acting on one release at once is not supported, with one test documenting today's behavior. The external-write exception is `test-harness`'s receipt of `2026-11-18`: recovery after a lost reply or a crash was 16 of 41 findings above Low for a tool that writes to an external API.
+- `2026-11-19`, the same coordinator, testing this rule against rounds 4 to 9: the 15 findings labeled INTRODUCED Medium became 6 to 8 that gate. Four of the 15 were the person's own act removing what running work stood on, and that class ended once a correction refused the act at the door while the work ran. "An older install" findings came back in rounds 4 to 8 for a feature in no released version. A chat start failing three times showed that failures last, not only strike at an instant. The first draft gated every irreversible external write; an approved release finishing after a restart in another window crosses no line, while a push after Stop does.
 - `2026-12-05`, an e-signature product, two phases under this rule: they closed in three rounds and in two, with 8 of 23 findings fixed and 15 listed as Low. The one fix the bar required was a real silent failure: a signer's turn stalled after a provider error, and nothing showed it.
 
 ## Record each finding's harm, who hits it and how often, and the line it crosses.
@@ -200,3 +200,7 @@ Each heading is a rule from `SKILL.md` or a reference, with the case that taught
 ## Point reviewers to documented product limits and reassess those the change worsens.
 
 - `2026-12-03`, rounds 2 and 3 on an e-signature product repeated accepted Lows. Round 4 pointed to the product's documented limits and reported no repeats.
+
+## On Linux, a Codex round starts only where Codex's own sandbox does.
+
+- `2027-01-01`, Codex CLI 0.180.0 on Ubuntu 24.04.5, one run each: in a default Docker container and on plain Ubuntu every command of a read-only run was denied, while `codex exec` exited 0. With the system's profile loaded it worked. The quick check agreed all three times. A review there would have spent a round's usage before failing.

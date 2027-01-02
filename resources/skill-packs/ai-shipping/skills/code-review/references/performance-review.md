@@ -1,6 +1,6 @@
 # Sub-case: performance review
 
-A specialisation of the parent engine. The anchor changes; the refutation discipline and the report
+A specialization of the parent engine. The anchor changes; the refutation discipline and the report
 contract do not.
 
 **Anchor:** workload → resource demand → growth or contention → material consequence.
@@ -14,7 +14,7 @@ reasonable alone.
 
 Language- and stack-agnostic. Apply before any technology-specific checklist.
 
-- **Repeated work** — scans, parsing, serialisation, allocation, initialisation or I/O performed
+- **Repeated work** — scans, parsing, serialization, allocation, initialization or I/O performed
   again where a single pass, a hoist or a reuse would do.
 - **Growth relationships** — how does resource use scale with input size, with concurrency, and with
   elapsed time? Superlinear growth in any of the three is the finding; the constant factor is not.
@@ -22,12 +22,12 @@ Language- and stack-agnostic. Apply before any technology-specific checklist.
   policy or backpressure. Unbounded retention is a failure with a delay on it.
 - **Copying and conversion** — data copied or converted between representations on a hot path,
   especially at a boundary where both sides could have agreed on one representation.
-- **Serialisation and contention** — lock duration and scope, single-threaded chokepoints,
+- **Serialization and contention** — lock duration and scope, single-threaded chokepoints,
   head-of-line blocking, and work held inside a critical section that did not need to be.
 - **Amplification** — retries, polling, fan-out and cache misses that multiply one logical request
   into many real ones. Check the multiplier under failure, not under success.
 
-## Technology specialisations
+## Technology specializations
 
 Apply only where the underlying technology exists — do not report the absence of a database concept
 in a program that has no database. For data-backed applications (over-fetching, `SELECT *`, missing
@@ -46,7 +46,7 @@ All three, or it is not a finding:
 
 ## Refutation
 
-Refute against real bounds, amortisation, reuse, actual call frequency, and deliberate trade-offs. A
+Refute against real bounds, amortization, reuse, actual call frequency, and deliberate trade-offs. A
 nested loop over a collection with a hard bound of four is not a finding. A missing cache in code
 called once at startup is not a finding.
 

@@ -79,7 +79,7 @@ Run authority reconciliation: a requested value still drives state where the aut
 
 #### Run the independent review
 
-**Use a fresh, read-only reviewer that can prove it read the subject.** Every reviewer, a named one included, is a new session, never a resume, fork or subagent of the build. It gets read-only tools, no MCP servers or connectors, memory off and `high` or `xhigh` effort; a sandbox flag alone does not make tools read-only. Prefer the repository's qualifying named reviewer or recorded fallback, then use the wrapper's available reviewer without asking. A fresh session of the builder's family can serve when no other family can. Use the carried wrapper for a supported CLI:
+**Use a fresh, read-only reviewer that can prove it read the subject.** Every reviewer, a named one included, is a new session, never a resume, fork or subagent of the build. It gets read-only tools, no MCP servers or connectors, memory off and `high` or `xhigh` effort; a sandbox flag alone does not make tools read-only. One exception: on Linux where Codex's sandbox can't start, the wrapper's `--codex-without-sandbox`, where the user has recorded that choice; it compares the repository before and after. Prefer the repository's qualifying named reviewer or recorded fallback, then use the wrapper's available reviewer without asking. A fresh session of the builder's family can serve when no other family can. Use the carried wrapper for a supported CLI:
 
 ```
 python <skill dir>/scripts/review.py --brief <scratch>/brief.md --cwd <repo> --subject <range> --out <scratch>/round-N.md --model <review model> < /dev/null
@@ -108,7 +108,7 @@ When the range and working tree hold nothing, or only those two steps' files, us
 
 #### Prepare the brief and handle missing CLIs
 
-**The brief states the product, its users and what the reviewer must find.** Ask what would block or break this change. Require each finding to be labelled INTRODUCED or PRE-EXISTING, with the sequence that triggers it.
+**The brief states the product, its users and what the reviewer must find.** Ask what would block or break this change. Require each finding to be labeled INTRODUCED or PRE-EXISTING, with the sequence that triggers it.
 
 Name the docs step 1 wrote, for reading as claims about code, not as the change. A claim the code contradicts is an INTRODUCED finding because later steps rely on it. Every other subject change, committed or not, is the change.
 

@@ -39,7 +39,7 @@ Each heading is a rule from `SKILL.md` or its references, with the case that tau
 
 ## Charts follow `dataviz`'s rules in any agent.
 
-- `2026-11-07`, a static discovery page: a scatter was unreadable; a labelled 3×3 grid with a legend read clearly.
+- `2026-11-07`, a static discovery page: a scatter was unreadable; a labeled 3×3 grid with a legend read clearly.
 - `2026-11-07`, read: Claude Code has a built-in `dataviz` skill.
 
 ## Fresh eyes before the owner: a fresh session reads the page first.

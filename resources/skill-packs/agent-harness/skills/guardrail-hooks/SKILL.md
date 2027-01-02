@@ -13,7 +13,7 @@ description: "An agent keeps breaking a rule ('it did it again', 'make this impo
 
 | The rule is about | Hold it with | Example |
 |---|---|---|
-| a command the agent may run, recognisable by its prefix | a permission rule in settings: `permissions.ask: ["Bash(gh repo delete *)"]`, or `permissions.deny` | checked against every subcommand, inside `$()` and loop bodies too, and still prompts in auto mode. No script to maintain |
+| a command the agent may run, recognizable by its prefix | a permission rule in settings: `permissions.ask: ["Bash(gh repo delete *)"]`, or `permissions.deny` | checked against every subcommand, inside `$()` and loop bodies too, and still prompts in auto mode. No script to maintain |
 | what a command does when its text alone can't tell: code in a heredoc, a script it runs, the value of an argument | a PreToolUse hook | `scripts/guard_one_way_doors.py`, `scripts/block_wrong_identity.py` |
 | how your own tool may be used | a required argument, or a refusal inside the tool | a search-analytics tool: pulls paginate and write a manifest of the exact window, and the report refuses to run without one |
 | what a commit may contain | a git pre-commit hook in the repository, switched on per clone (`git config core.hooksPath .githooks`, set by a session-start hook) | refusing a commit that empties or halves a bookkeeping file |
@@ -77,7 +77,7 @@ Install for Claude Code:
 ```
 
    In `~/.claude/settings.json`, give the absolute path with forward slashes; there is no project directory. Use `python3` where `python` is Python 2 or missing.
-4. **Check both hooks in `/hooks`, then run the canaries.** Ask the agent to run `true guard-canary`, then `true user.email=<an address you blocked>`. `true` does nothing, so nothing runs whether or not the hooks are wired. The one-way-door guard answers its canary whatever its rules: a prompt labelled `[settings]` (ask mode) or a refusal naming the canary (deny or block mode) means it fired; decline the prompt. The identity hook refuses the second by its text, which also proves it holds an address. Anything else means that hook is not wired, or, for the identity hook, has no address. **Never test a guard with a real one-way door:** when the hook is not wired, it runs.
+4. **Check both hooks in `/hooks`, then run the canaries.** Ask the agent to run `true guard-canary`, then `true user.email=<an address you blocked>`. `true` does nothing, so nothing runs whether or not the hooks are wired. The one-way-door guard answers its canary whatever its rules: a prompt labeled `[settings]` (ask mode) or a refusal naming the canary (deny or block mode) means it fired; decline the prompt. The identity hook refuses the second by its text, which also proves it holds an address. Anything else means that hook is not wired, or, for the identity hook, has no address. **Never test a guard with a real one-way door:** when the hook is not wired, it runs.
 
 **Use block mode and trust each Codex hook after every edit.** Wire the same scripts in `.codex/hooks.json` and set `mode` to `block`. Codex parses `ask` but doesn't support it yet: it marks the run failed and lets the call through. Trust each hook in `/hooks`, then again after every edit.
 

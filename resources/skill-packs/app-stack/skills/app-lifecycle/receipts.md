@@ -23,9 +23,9 @@ Each heading is a rule from `SKILL.md` or a reference, with the case that taught
 - `2026-11-14`, an evals product: architecture, flows and assumptions were first written two weeks into the build, after its original session was lost. Five agents had to read code to reconstruct the system. Feature docs had become dated build notes with current truth in the last paragraph. Plan statuses stayed "click-through pending" for weeks, with no stage closed against its done-when. The owner moved core docs to stage 5 and added check-only docs and plan-status checks at each stage end.
 - `2026-12-03`, an e-signature product's deferred work accumulated in phase handoffs until the owner asked for a durable backlog with reopening triggers.
 
-## Keep product decisions, operational changes and completion judgement with the coordinator.
+## Keep product decisions, operational changes and completion judgment with the coordinator.
 
-- `2026-11-14`, the owner allowed builders to run and fix development suites, with one runner on shared data. Deploys, applied migrations, pushes, provider settings, secrets, production credentials and final stage judgement remained with the session agent.
+- `2026-11-14`, the owner allowed builders to run and fix development suites, with one runner on shared data. Deploys, applied migrations, pushes, provider settings, secrets, production credentials and final stage judgment remained with the session agent.
 
 - `2026-11-16`, owner on scope found while building: "Common sense. Unless something truly costly, state the assumption and continue." Costly choices come with their size and a cheaper option.
 
@@ -56,7 +56,7 @@ Each heading is a rule from `SKILL.md` or a reference, with the case that taught
 ## Start a fresh flight deck before the first phase of each initiative.
 
 - `2026-12-03`, an e-signature product: a multi-phase build with background builders and review rounds went about five hours before an explicit request started its flight deck.
-- `2026-12-13`, owner: a coordinator's context fills from the review rounds alone, so even a one-phase delegated build needs the status board; "a long build" left that to the agent's judgement.
+- `2026-12-13`, owner: a coordinator's context fills from the review rounds alone, so even a one-phase delegated build needs the status board; "a long build" left that to the agent's judgment.
 - `2026-12-26`: the rule moved up from the end of the skill, which Claude Code cuts at 20,000 characters after a compaction, so long sessions had been losing it.
 
 ## Offer guided setup in the first plan message after proposal approval.
@@ -93,7 +93,7 @@ Each heading is a rule from `SKILL.md` or a reference, with the case that taught
 
 ## What the ask means in this app.
 
-- `Undated`: The first capability built this way (edge flood limits, on a live Q&A product) is the model. The owner's whole ask was two sentences: *a limit against abuse, about sixty requests a minute per IP, only for the API calls; make a plan — what to implement, how to test it, acceptance criteria.* The agent answered with a plan before writing any code. There was no `/api/`: every write was a server action, sent as a `POST` to the page the caller is on. So "the API calls" became "limit `POST`s, leave `GET`s alone" — moving the actions under `/api/` just to have a prefix to match would have been a rewrite for nothing. The plan separated the host and the hall because a hundred phones on one Wi-Fi network share one IP. It included the refusal screen, unit tests, deploy log, deployed smoke, phone checks, acceptance criteria, host plan and a judgement call on the limit. “if the first real room on a shared network trips it, change the number, not the design.”
+- `Undated`: The first capability built this way (edge flood limits, on a live Q&A product) is the model. The owner's whole ask was two sentences: *a limit against abuse, about sixty requests a minute per IP, only for the API calls; make a plan — what to implement, how to test it, acceptance criteria.* The agent answered with a plan before writing any code. There was no `/api/`: every write was a server action, sent as a `POST` to the page the caller is on. So "the API calls" became "limit `POST`s, leave `GET`s alone" — moving the actions under `/api/` just to have a prefix to match would have been a rewrite for nothing. The plan separated the host and the hall because a hundred phones on one Wi-Fi network share one IP. It included the refusal screen, unit tests, deploy log, deployed smoke, phone checks, acceptance criteria, host plan and a judgment call on the limit. “if the first real room on a shared network trips it, change the number, not the design.”
 
 ## A test holds each guide to the code.
 

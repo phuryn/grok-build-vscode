@@ -106,7 +106,7 @@ A route handler reads its body through one helper that counts bytes while the bo
 
 - While Cloudflare is DNS-only, `X-Forwarded-For`, `X-Real-IP`, `CF-Connecting-IP` and every other forwarded header are whatever the caller sent.
 - On a host behind a proxy, trust a forwarded header the proxy sets only after the app authenticates the proxy (§ Origin bypass).
-- Validate the address as an IP and normalise IPv4-mapped IPv6.
+- Validate the address as an IP and normalize IPv4-mapped IPv6.
 - Use an app-side per-IP limit only for an anonymous action with no token to key on. For that limit, fall back to loopback only when the app URL is local. Refuse a deployed request with no usable address, rather than giving it a shared bucket.
 - For the limit, store a daily keyed hash, never the address.
 

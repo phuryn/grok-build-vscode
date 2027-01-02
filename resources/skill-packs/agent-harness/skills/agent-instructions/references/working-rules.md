@@ -39,7 +39,7 @@ A comment that states an invariant about a value — *never parse, reflect or st
 
 ## When a flag's meaning widens, rename it to what it does
 
-A prop named for one reason (`busy`) becomes a sentence the next reader has to decode at the second call site. Name the behaviour (`undismissable`) and keep each call site's reason in a comment. For example, a dialog may also refuse dismissal while showing a one-time secret that dies when the dialog closes.
+A prop named for one reason (`busy`) becomes a sentence the next reader has to decode at the second call site. Name the behavior (`undismissable`) and keep each call site's reason in a comment. For example, a dialog may also refuse dismissal while showing a one-time secret that dies when the dialog closes.
 
 ## When the instruction file is silent, the skills' defaults apply; past them, decide and say so
 
@@ -51,7 +51,7 @@ Say so in the summary and let the owner decide which side moves. The agent does 
 
 ## Tests and docs are part of the change
 
-A bug fix lands with a regression test that fails on the broken behaviour and passes with the fix. Any other behaviour change lands with the tests the test rules ask for, in the harness whose *runs* column says where it runs — in the gate, outside it, or by hand — and the summary says which. Every change updates the doc lines it made false. (The `test-harness` skill.)
+A bug fix lands with a regression test that fails on the broken behavior and passes with the fix. Any other behavior change lands with the tests the test rules ask for, in the harness whose *runs* column says where it runs — in the gate, outside it, or by hand — and the summary says which. Every change updates the doc lines it made false. (The `test-harness` skill.)
 
 ## Rules that belong to other skills, which Section 1 still names in a line
 

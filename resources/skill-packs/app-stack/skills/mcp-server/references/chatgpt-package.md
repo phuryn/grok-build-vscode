@@ -25,7 +25,7 @@ Identity at the root; everything OpenAI-specific under `extensions["com.openai"]
 |---|---|---|
 | `name` | lowercase letters, numbers and single hyphens, at most 64; the prefix of every skill's `plugin:skill` name | It is the plugin's stable id: an update with a different name is refused (`plugin_name_mismatch`). Another OpenAI page also allows uppercase and `_`; the stricter rule is safe |
 | `description` | required; at most 1,024 (one OpenAI page says 4,000) | |
-| `version` | semver; raise it on every upload | A new plugin was labelled "Version 1.0.0" in the portal whatever the manifest said (October 2026) |
+| `version` | semver; raise it on every upload | A new plugin was labeled "Version 1.0.0" in the portal whatever the manifest said (October 2026) |
 | `author.name` | the legal entity that publishes | The directory shows the verified identity instead, and the two disagreeing was a rejection reason |
 | `interface.displayName` | at most 30, one line; no "MCP", "MCP Server" or "Plugin" appended | |
 | `interface.shortDescription` | at most 30: the listing's subtitle | |

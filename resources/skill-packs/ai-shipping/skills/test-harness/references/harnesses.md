@@ -53,7 +53,7 @@ For example, a product can add a unit test that fails when its `gate` script sto
 
 ## The authenticated mile — what it takes, what it resets
 
-The suite that signs in as real accounts on the identity provider's development instance. The design holds on any provider; the Clerk mechanics are summarised here and kept in depth in the `clerk-production` skill.
+The suite that signs in as real accounts on the identity provider's development instance. The design holds on any provider; the Clerk mechanics are summarized here and kept in depth in the `clerk-production` skill.
 
 **One value to set, and no way to set it half-way.** Two variables: a test admin address (on Clerk, an address carrying the `+clerk_test` subaddress) and the verification code the development instance accepts for every such address (on Clerk, while **Test mode** is on). No mailbox, no real person's account. **Every further account — a second admin, one per additional role — is derived from the first.**
 

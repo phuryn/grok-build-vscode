@@ -57,7 +57,7 @@ Each heading is a rule from `SKILL.md` or a reference, with the case that taught
 
 ## Create the application.
 
-- `2026-08`, observed: in a repository it did not recognise, the dashboard's "Add authentication" prompt scaffolded an app of its own in a subfolder.
+- `2026-08`, observed: in a repository it did not recognize, the dashboard's "Add authentication" prompt scaffolded an app of its own in a subfolder.
 
 ## The reset is not yet proven in this shape.
 
@@ -77,7 +77,7 @@ Each heading is a rule from `SKILL.md` or a reference, with the case that taught
 
 ## A vendor's element keys, state classes and painted surfaces are measured from the rendered DOM
 
-- `2026-09-17`, guessed Clerk locators, colour readings and a disappearing active pill each invented a different defect.
+- `2026-09-17`, guessed Clerk locators, color readings and a disappearing active pill each invented a different defect.
 
 ## An identity provider can put a screen in front of yours.
 
@@ -136,7 +136,7 @@ Each heading is a rule from `SKILL.md` or a reference, with the case that taught
 
 - `2026-10-24`, a monitoring product's owner on a phone: the switcher in the mobile drawer never appeared.
 
-## Pass the kit's text colour as `colorBorder`, never an edge or hairline token.
+## Pass the kit's text color as `colorBorder`, never an edge or hairline token.
 
 - `2026-11-21`, three live products had passed their kit's edge or hairline token. On their production sign-in pages the social buttons and the email field measured 1.02 to 1.11:1 against the card, and on one the field showed no box at all.
 

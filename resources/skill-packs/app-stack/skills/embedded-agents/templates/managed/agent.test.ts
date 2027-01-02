@@ -692,7 +692,7 @@ describe('specialist consultations', () => {
     expect(vault.sent).toContainEqual({ type: 'user.interrupt' });
   });
 
-  test('a cancelled request interrupts and deletes an in-flight consultation', async () => {
+  test('a canceled request interrupts and deletes an in-flight consultation', async () => {
     const request = new AbortController();
     const vault = scripted({
       onMessage(send) { send(user()); send(call('ready', 'ready')); },

@@ -22,7 +22,7 @@ Each heading is a rule from `SKILL.md`, with the case that taught it.
 ## Forward slashes, always, in anything a bash shell will read.
 
 - `2026-06-22`, the installer of burnstop, an open-source Claude Code plugin: a hook command written `C:\Python313\python.exe` ran as `C:Python313python.exe: command not found`, and every hook errored.
-- `2026-08-16`, observed: backslashes fed Claude Code's Windows command analyser and caused permission prompts.
+- `2026-08-16`, observed: backslashes fed Claude Code's Windows command analyzer and caused permission prompts.
 
 ## Uppercase the drive letter for any tool that takes its root from the working directory.
 
@@ -71,7 +71,7 @@ Each heading is a rule from `SKILL.md`, with the case that taught it.
 
 ## A tool or a delegate can rewrite line endings behind a clean diff.
 
-- `2026-09-23`: Nine files came back from a delegated build entirely CRLF in a repository whose `.gitattributes` says `eol=lf`; `core.autocrlf` normalised them on commit, so the diff was clean (403 insertions, 243 deletions) and the working tree was not. Tests that anchor on source text failed with `expected -1 to be greater than 58555`, in a file the batch never touched, and the delegate blamed the checkout instead of its own writes.
+- `2026-09-23`: Nine files came back from a delegated build entirely CRLF in a repository whose `.gitattributes` says `eol=lf`; `core.autocrlf` normalized them on commit, so the diff was clean (403 insertions, 243 deletions) and the working tree was not. Tests that anchor on source text failed with `expected -1 to be greater than 58555`, in a file the batch never touched, and the delegate blamed the checkout instead of its own writes.
 - `2026-10-24`: `git ls-files --eol | grep w/crlf` found 19 such files in a freshly written skills repository.
 
 ## When you shell out to someone else's CLI, its version on the target machine is the contract.
@@ -80,11 +80,11 @@ Each heading is a rule from `SKILL.md`, with the case that taught it.
 
 ## A new value on an existing message is not additive.
 
-- `2026-09-04`, caught by an independent review of a commit that called it "additive": a cancel message gained a new provider value, the installed receiver mapped the unknown value to its default provider, and Cancel either did nothing for fifteen minutes or cancelled a different sign-in.
+- `2026-09-04`, caught by an independent review of a commit that called it "additive": a cancel message gained a new provider value, the installed receiver mapped the unknown value to its default provider, and Cancel either did nothing for fifteen minutes or canceled a different sign-in.
 
 ## The dev box's tools are part of what a review can see.
 
-- `2026-09-25`: An installer snippet passed locally and in review and failed on Linux CI: GNU coreutils 9.2 and later exit 1 when `mv -n` declines to overwrite, while Git Bash's `mv` exits 0. The reviewer had run it on the same Windows machine and inherited the old behaviour.
+- `2026-09-25`: An installer snippet passed locally and in review and failed on Linux CI: GNU coreutils 9.2 and later exit 1 when `mv -n` declines to overwrite, while Git Bash's `mv` exits 0. The reviewer had run it on the same Windows machine and inherited the old behavior.
 
 ## Claude Code's Bash tool on Windows uses Git Bash when installed.
 
@@ -115,3 +115,7 @@ Each heading is a rule from `SKILL.md`, with the case that taught it.
 
 - `2026-12-27`, measured on one Windows 11 PC with six fast and four slow cores. On Balanced, at normal priority, six parallel loops took 17 to 57 seconds, with the slow cores full and the fast ones about 5% busy; on Best performance they took 4 to 7. On Balanced and below normal, twelve test files took 83 seconds against 27 at normal. On Best performance the priority made little difference.
 - `2026-12-27`, read in Microsoft's `TaskSettings.Priority` page: a task's default priority is 7, below normal; 4 to 6 are normal.
+
+## Changing `HOME`, `USERPROFILE` and `APPDATA` doesn't isolate every CLI.
+
+- `2026-12-28`, Windows 11: with all three pointed at a test folder, Railway's CLI 5.91.2 still wrote its sign-in to the real home and replaced the one there. Netlify's CLI obeyed.

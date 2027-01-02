@@ -58,6 +58,12 @@ h1 { font-size: var(--t-4); line-height: 1.2; font-weight: 650; margin: 0; lette
 .step.now td:last-child { border-radius: 0 var(--r-1) var(--r-1) 0; }
 .step.now .step-name::before { content: "●"; }
 .late { color: var(--gate); }
+/* A release is a milestone between phases: a rule above and below it, and its own tag. */
+.step.release td { border-block: 1px solid var(--line-strong); padding-block: var(--s-2); color: var(--ink); }
+.step.release + .step.release td { border-top: 0; }
+.step.release .tag { display: inline-block; text-indent: 0; margin-right: var(--s-2); font-size: var(--t-1); font-weight: 600; }
+.step.release.done .tag { background: var(--wash-done); color: var(--ink); }
+.step-sub { display: block; font-size: var(--t-1); color: var(--ink-3); text-indent: 0; }
 .inline-duration { display: none; font-size: var(--t-1); color: var(--ink-3); text-indent: 0; }
 @media (max-width: 480px) { .steps .duration { display: none; } .inline-duration { display: block; } }   /* phones: duration under the step */
 .lines { margin: calc(-1 * var(--s-2)) 0 0; padding-left: 1.2em; color: var(--ink-2); display: grid; gap: 2px; }
@@ -198,6 +204,7 @@ const waitingCount = () => state.items.filter(isWaiting).length;
 const waitingText = (n) => n === 0 ? "Nothing needs you" : n === 1 ? "1 thing needs you" : `${n} things need you`;
 const known = () => !state.failures.items && !state.failures.answers;   // a count is a claim: none while its list couldn't load
 const byOrder = (x, y) => (x.order ?? 99) - (y.order ?? 99);
+// status-logic: scripts/owner_headline.cjs runs the code from here to the matching end, so it says what this page says.
 // A time in ISO 8601 with an offset shows in the viewer's own time zone; any other text, as written.
 const ISO = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?)(Z|[+-]\d{2}(?::?\d{2})?)$/i;
 function instant(v) {
@@ -261,34 +268,47 @@ function position(s) {
   const all = milestonesOf(s);
   const open = all.filter((m) => m.state !== "done");
   if (!all.length) return { title: s.phase };
-  if (!open.length) return { title: "Everything is done" };
+  if (!open.length) return { title: !all.some((m) => m.release) ? "Everything is done" : all.some((m) => doneText(all, m).waits) ? "Everything is built, not all released yet" : "Everything is in production" };
   const name = (m) => String(m.name ?? "");
   const waiting = (m) => m.go && m.state !== "now";
   const at = open.find((m) => m.state === "now") || open[0];
   const waits = open.filter(waiting).map(name).join(", ");
-  if (waiting(at)) return open.every((m) => m.go) ? { title: "Everything is built", waits: "Waiting for your go: " + waits } : { title: "Waiting for your go: " + name(at) };
+  if (waiting(at)) return open.every((m) => m.go || m.release) ? { title: "Everything is built", waits: "Waiting for your go: " + waits } : { title: "Waiting for your go: " + name(at) };
+  if (at.release) return { title: (at.state === "now" ? "Releasing: " : "Next release: ") + name(at), until: at, prefix: "In production, ETA " };
   if (at.go) return { title: "On your go: " + name(at), until: at, prefix: "ETA " };
-  const phases = all.filter((m) => !m.go);
+  const phases = all.filter((m) => !m.go && !m.release);
   const here = open.indexOf(at);
   const gate = open.findIndex((m, i) => i > here && waiting(m));   // the next phase that waits for the owner
-  const ahead = open.slice(0, gate < 0 ? open.length : gate).filter((m) => !m.go);
+  const ahead = open.slice(0, gate < 0 ? open.length : gate).filter((m) => !m.go && !m.release);
   return { title: `Phase ${phases.indexOf(at) + 1} of ${phases.length}: ${name(at)}`, until: { eta: lastEta(ahead) },
-    prefix: gate >= 0 && open.slice(gate).some((m) => !m.go) ? "Ready for your go, ETA " : "Everything built, ETA ",
+    prefix: gate >= 0 && open.slice(gate).some((m) => !m.go && !m.release) ? "Ready for your go, ETA " : "Everything built, ETA ",
     waits: waits && (open.findIndex(waiting) < here ? "Also waits for your go: " : "Then it waits for your go: ") + waits };
 }
+
+// What a finished row says: a release or a phase live on its own, since when; another phase, whether a release after it
+// has shipped. A go that isn't a release, and a plan with no release row, say only "Done".
+function doneText(all, m) {
+  if (m.release) return { text: instant(m.at) ? "In production since " : "In production", live: m.at, sub: "Reviewed and tested" };
+  if (instant(m.at)) return { text: "Live since ", live: m.at };
+  if (m.go || !all.some((x) => x.release)) return { text: "Done" };
+  const shipped = all.slice(all.indexOf(m) + 1).find((x) => x.release);
+  return shipped && shipped.state === "done" ? { text: "Released" } : { text: "Built, not released yet", waits: true };
+}
+// status-logic end
 
 function stepsTable(milestones) {
   const text = (v) => typeof v === "string" ? v : "";
   const hasDuration = milestones.some((m) => text(m.duration).trim());
-  const hasEta = milestones.some((m) => m.state !== "done");   // a phase ahead without an ETA says so
+  const hasEta = milestones.some((m) => m.state !== "done" || m.release || instant(m.at));   // a phase ahead without an ETA says so
   return el("table", { class: "steps", "aria-label": "Phases" },
-    el("thead", {}, el("tr", {}, el("th", { scope: "col", text: "Phase" }), hasDuration ? el("th", { scope: "col", class: "duration", text: "Duration" }) : null, hasEta ? el("th", { scope: "col", class: "eta", text: "ETA" }) : null)),
+    el("thead", {}, el("tr", {}, el("th", { scope: "col", text: "Phase" }), hasDuration ? el("th", { scope: "col", class: "duration", text: "Duration" }) : null, hasEta ? el("th", { scope: "col", class: "eta", text: milestones.some((m) => m.release || instant(m.at)) ? "Status" : "ETA" }) : null)),
     el("tbody", {}, milestones.map((m) => {
       const at = m.state === "done" || m.state === "now" ? m.state : "";
-      return el("tr", { class: "step " + at, "aria-current": at === "now" ? "step" : null },
-        el("td", { class: "step-name" }, String(m.name ?? ""), text(m.duration).trim() ? el("span", { class: "inline-duration", text: text(m.duration) }) : null),
+      const done = at === "done" && doneText(milestones, m);
+      return el("tr", { class: "step " + at + (m.release ? " release" : ""), "aria-current": at === "now" ? "step" : null },
+        el("td", { class: "step-name" }, m.release ? el("span", { class: "tag", text: "Release" }) : null, String(m.name ?? ""), text(m.duration).trim() ? el("span", { class: "inline-duration", text: text(m.duration) }) : null),
         hasDuration ? el("td", { class: "duration", text: text(m.duration) }) : null,
-        hasEta ? (at === "done" ? el("td", { class: "eta", text: "Done" }) : etaNode("td", m.eta, { class: "eta", "data-none": "No ETA yet" })) : null);
+        hasEta ? (done ? el("td", { class: "eta" }, done.text, instant(done.live) ? paint(el("span", { "data-stamp": done.live })) : null, done.sub ? el("span", { class: "step-sub", text: done.sub }) : null) : etaNode("td", m.eta, { class: "eta", "data-none": "No ETA yet" })) : null);
     })));
 }
 

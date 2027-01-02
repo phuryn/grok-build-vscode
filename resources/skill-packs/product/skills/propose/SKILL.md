@@ -11,7 +11,7 @@ description: "'I have an idea', 'is this worth building', 'what next': research 
 
 **Understand the owner first, research second, ask for decisions last.** A few opening questions keep the research from answering the wrong idea (§ 1). They never replace it: questions sharpen what the owner already thinks, and research brings in what the owner doesn't know yet.
 
-**Not for an agreed change, a bug or a small UI change.** Those go straight to a plan or a build, as does anything the owner has already decided and asks to have built.
+**Not for an agreed change, a bug or a small UI change.** Those go straight to a plan or a build, as does anything the owner has already decided and asks to have built. One thing comes before the build: a visible change that leaves a choice about layout, controls or what is shown gets one picture for the owner (the `ui-design` skill).
 
 **The owner decides; the agent owns the evidence.** The owner owns the thesis, the segment, what gets built and when. The agent owns the evidence and the proposal artifact, and says plainly where the evidence and the owner's idea disagree.
 
@@ -58,7 +58,7 @@ Finish by marking every claim by kind (step 3); standalone research ends there.
 
 | Kind | Example | Used as |
 |---|---|---|
-| Observed fact or reported behaviour | a published price; a review saying "I export it to a spreadsheet every Friday" | evidence, with source and date |
+| Observed fact or reported behavior | a published price; a review saying "I export it to a spreadsheet every Friday" | evidence, with source and date |
 | Owner constraint or preference | "I want to start with educators"; "no mobile app" | a decision: recorded, not argued with |
 | Agent inference | "educators will pay, because they already pay for a similar tool" | marked as the agent's, with the evidence it rests on |
 | Unsupported assumption | "teams will switch within a month" | named, and tested before anything rests on it |
@@ -72,7 +72,7 @@ Finish by marking every claim by kind (step 3); standalone research ends there.
 
 ### 5. Propose
 
-- **One direction when the evidence clearly favours it; two or three, with their trade-offs, when the choice is real.** Inventing alternatives hides the recommendation.
+- **One direction when the evidence clearly favors it; two or three, with their trade-offs, when the choice is real.** Inventing alternatives hides the recommendation.
 - **Show rough builder-hour size and lasting obligations beside every option.** Label size as an estimate; lines of code can help when useful. Name what it adds to run: each service, store, job or vendor the product keeps. Put this beside directions and open decisions, so the owner sees the cost while choosing. Use the measured-turn guidance in `references/proposal.md`.
 - **List the services the first version needs, with the monthly cost and whatever is slow to get.** A domain, a payment account's checks or a store's review can take days. Name them here and ask for no account yet: screens on sample data need none.
 - **Explain each direction's audience, value proposition, scope and advantage over alternatives.** State what its first version does and deliberately leaves out.
@@ -99,20 +99,20 @@ Finish by marking every claim by kind (step 3); standalone research ends there.
 8. Open decisions.
 9. Hypotheses, including the weakest consequential assumption and its experiment.
 
-- **Map jobs before drawing one high-fidelity screen per key job.** Number each job in the user's words, naming its screen, the question that screen answers and its primary action. Each screen shows its job's number and realistic sample data labelled as such. When replacing a familiar tool, start from its structure and justify departures. Where an agent waits for a click, the screen carrying that button is a key screen.
+- **Map jobs before drawing one high-fidelity screen per key job.** Number each job in the user's words, naming its screen, the question that screen answers and its primary action. Each screen shows its job's number and realistic sample data labeled as such. When replacing a familiar tool, start from its structure and justify departures. Where an agent waits for a click, the screen carrying that button is a key screen.
 - **Apply the `ui-design` skill.** Read the method first, with `app-stack` installed, or use the jobs map, `frontend-design` direction, token values and a checked screenshot without it. Embed and compose an existing kit's CSS inside the HTML. Polish the whole page for a new product or a larger initiative, since it gets shared with readers and stakeholders; a small proposal, such as a choice between two navigation designs, gets this on its screens, and the page around them only has to be readable. For new products, choose one subject-grounded direction and keep values in tokens. Where the method is present, check screenshots against it before the owner sees them.
 - **Show each key journey as a clickable prototype that the screen's own controls advance.** Separate pictures show fragments. Clicking through one screen at a time shows the owner what will happen. Make interactive HTML for two or three key journeys, focusing on the ones a change alters. The control the user would press takes the owner to the next screen. Leave out screen pickers such as menus, tab strips or dropdowns, and canvases of side-by-side static screens. Put the prototype in the proposal page, or link its own HTML page beside the proposal when large. Keep prototyping inside that HTML. The first working version takes hours and tests the full flow. The owner can choose a screens-only build inside the app, for example for a long journey through existing screens.
 - **Charts follow `dataviz`'s rules in any agent.** In Claude Code, apply the built-in `dataviz` skill. In any other agent, follow its rules:
   - The form first: sometimes a number, not a chart.
   - One axis, and a legend for two or more series.
-  - Colour follows the entity; status colours only for status.
-  - Text in text colours, never a series colour.
+  - Color follows the entity; status colors only for status.
+  - Text in text colors, never a series color.
   - Look at the render.
 
   Draw the value curve, segment scores and impact-and-effort grid. The grid weighs § 5's first-version parts and next builds by what people will see against cost. Mark "do first".
 - **Fresh eyes before the owner: a fresh session reads the page first.** It gets only the page's screenshots (a tall page cut into ordered parts) and a reader's role, never the brief or the code. Ask what the page is, what the reader would decide from it and what is unclear, then fix what they cannot explain. This checks the page itself: no app crawl or sign-in. For landing, pricing, onboarding or teaching screens in it, apply the `newcomer-check` skill to those screens as well, captured without the page around them.
 - **Name key screens and what to inspect before any plan.** Give the owner that preview.
-- **Define the customer experiment and what would change the recommendation.** Include hypothesis ID, participants, task, observed behaviour and the decisive result. Building the first version and putting it before paying users is often the experiment.
+- **Define the customer experiment and what would change the recommendation.** Include hypothesis ID, participants, task, observed behavior and the decisive result. Building the first version and putting it before paying users is often the experiment.
 
 ### 7. Ask only what the evidence can't decide
 

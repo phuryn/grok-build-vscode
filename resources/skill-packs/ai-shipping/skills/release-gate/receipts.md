@@ -87,7 +87,7 @@ The rules come from two kinds of product, named here only by kind. The web-app h
 
 ## Send the owner a preview after phase checks and any closing deploy.
 
-- `2026-10-22`, a monitoring product: through a tunnel to `next dev`, its owner found six problems no review had — placeholder examples naming the owner's own app, guessed defaults such as `/api/health` and `$.db.ok` prefilled as if they were real, both free-tier locations in Europe, an image size limit, an accent colour that did nothing visible, and a switch for a feature not built yet.
+- `2026-10-22`, a monitoring product: through a tunnel to `next dev`, its owner found six problems no review had — placeholder examples naming the owner's own app, guessed defaults such as `/api/health` and `$.db.ok` prefilled as if they were real, both free-tier locations in Europe, an image size limit, an accent color that did nothing visible, and a switch for a feature not built yet.
 
 - `2026-11-16`, a live Q&A product: the owner placed the preview after phase tests and full review, while keeping early previews available on request.
 
@@ -112,7 +112,7 @@ The rules come from two kinds of product, named here only by kind. The web-app h
 
 - `2026-10-24`, a monitoring product moving its status-page host behind Cloudflare: review rounds found its written procedure repointing DNS before the new host read ready, and calling the move done on a script the CDN could serve from cache.
 
-## A deploy can change behaviour nothing in your diff touched.
+## A deploy can change behavior nothing in your diff touched.
 
 - `2026-09-17` and `2026-09-18`, identical edge configuration enforced, stopped enforcing, then enforced again.
 
@@ -154,7 +154,7 @@ The rules come from two kinds of product, named here only by kind. The web-app h
 
 ## Every open dependency alert is read and judged for reachability; their count never blocks.
 
-- `2026-12-11`, a live Q&A product: alerts had been off on its private repository until its first public export raised 63. None of the 5 criticals was reachable; two alerts labelled high were, a server-action CPU denial of service and a validator's memory exhaustion on every request body, unseen for 50 and 71 days.
+- `2026-12-11`, a live Q&A product: alerts had been off on its private repository until its first public export raised 63. None of the 5 criticals was reachable; two alerts labeled high were, a server-action CPU denial of service and a validator's memory exhaustion on every request body, unseen for 50 and 71 days.
 
 ## Name every suite that did not run in the go message.
 
@@ -286,13 +286,13 @@ The rules come from two kinds of product, named here only by kind. The web-app h
 
 ## Before hardening anything a round calls a security boundary, write one sentence: if this is wrong, who can do what, and the damage is what.
 
-- `2026-08-10`, the remote-control product: "archived projects should not be reachable remotely" was treated as a permission against the owner's own signed-in device. Seven implementations and six rounds produced thirteen findings, seven High, each introduced by the previous fix, with machinery in the session lifecycle. The owner asked whether this optimised for 0.1% of users; the replacement — a filter on what a remote is shown — removed 331 lines.
+- `2026-08-10`, the remote-control product: "archived projects should not be reachable remotely" was treated as a permission against the owner's own signed-in device. Seven implementations and six rounds produced thirteen findings, seven High, each introduced by the previous fix, with machinery in the session lifecycle. The owner asked whether this optimized for 0.1% of users; the replacement — a filter on what a remote is shown — removed 331 lines.
 
 ## Re-read the public marketing copy against what ships
 
 - `2026-07-30`, re-reading public marketing copy against what ships, including pricing promises.
 
-## Then one independent docs round, with one question: which sentences assert behaviour the code does not have?
+## Then one independent docs round, with one question: which sentences assert behavior the code does not have?
 
 - `2026-09-11`, the remote-control product: the round found two false claims in user-facing copy, both past the author's own read and a green suite. One of the two had been restated, in new words, from the sentence it replaced.
 
@@ -371,3 +371,11 @@ The rules come from two kinds of product, named here only by kind. The web-app h
 ## Give the owner a range for the review, not a date.
 
 - `Undated`, the first review took about three days, and Google's dialog said typically within seven, sometimes longer.
+
+## A public page without app logic takes a short path, whatever the size of the change.
+
+- `2026-12-27`, a live Q&A product: its landing page's release ran the app's whole suite. The owner asked "why we need tests of the app when the landing page didn't touch those areas?". On `2026-12-29`: "Fixing a copy or replacing an image is easier and could follow a simplified path", then "User guides, pricing pages, landing page, etc. none of this typically involves risky updates".
+
+## A fact check, which is not a review.
+
+- Two review rounds of the same product's landing copy found sentences that promised more than the code did, so the short path keeps a check of every changed fact.

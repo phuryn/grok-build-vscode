@@ -156,3 +156,7 @@ Each heading is a rule from `SKILL.md` or a reference, with the case that taught
 ## Every holder keeps its own copy of a secret.
 
 - `2026-10-24`, a monitoring product: the table it wrote listed about two dozen secrets spread over its host, its Workers, its boxes and three operator files, with production's operator files all on one laptop.
+
+## Before any provider login, check which account that CLI is already signed in to.
+
+- `2026-12-28`, a setup test signed in to Railway with a test account on a computer where another product's session used the owner's sign-in. The CLI keeps one per user, so that session lost production until the owner signed in again. The test had pointed the home folder elsewhere, and this CLI ignored it (the `windows-agent-shell` skill).

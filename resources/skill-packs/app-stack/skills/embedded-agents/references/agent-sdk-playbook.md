@@ -137,7 +137,7 @@ for await (const ev of askAgent({ agent: 'knowledge-agent', prompt })) {
 }
 ```
 
-| Step | Behaviour |
+| Step | Behavior |
 |---|---|
 | Resolve the agent | Accepts only a plain directory name (`^[a-z0-9][a-z0-9-]*$`) under `.claude/agents/` that holds an `AGENTS.md`. The name arrives in a request body; the earlier wrapper joined it onto a path, so `../..` resolved to the repo root and its instruction file. |
 | `listAgents()` | Every such directory, sorted, specialists included. The route's `GET` returns it less any specialist only agents talk to (`references/agent-sdk.md` § 3), and the UI's picker shows that. |

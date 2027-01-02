@@ -25,4 +25,4 @@ Each heading is a rule from `SKILL.md` or a reference, with the case that taught
 
 ## Assemble each page from the sections that apply, in the order below.
 
-- `2026-12-08`, these sections were generalised from two live products' pages, a live Q&A product and a remote-control product.
+- `2026-12-08`, these sections were generalized from two live products' pages, a live Q&A product and a remote-control product.

@@ -1,6 +1,6 @@
 # Sub-case: security review
 
-A specialisation of the parent engine. The anchor changes, and one refutation rule is **inverted**
+A specialization of the parent engine. The anchor changes, and one refutation rule is **inverted**
 relative to correctness — read that section before running this sub-case alongside another.
 
 **Anchor:** source → trust boundary → sink, with an attacker who controls the source.
@@ -11,7 +11,7 @@ and an adversary will construct the unlikely execution deliberately.
 
 ## Where the procedure lives
 
-The `static-audit` skill's security audit owns the full specialised procedure — entry-point mapping, the four
+The `static-audit` skill's security audit owns the full specialized procedure — entry-point mapping, the four
 high-value paths, the keep/drop rule with its attacker-and-victim test, the OWASP Top 10 coverage
 backstop, and the high-miss checklist. **Run it rather than restating it.** This file exists to say
 what changes when security is selected as a dimension of a code review, and to supply the part of the
@@ -23,15 +23,15 @@ Applies to a CLI, a library, a daemon, a build tool — anything without an HTTP
 
 - **Trust boundaries** — every point where data crosses from a less-trusted origin into a
   more-trusted context: arguments, environment, config files, stdin, filenames, archive members,
-  network responses, plugin and extension surfaces, deserialised state, and model output.
+  network responses, plugin and extension surfaces, deserialized state, and model output.
 - **Sinks** — where a value becomes an instruction rather than data: process execution, dynamic
-  evaluation, query construction, path resolution, template rendering, deserialisation, outbound
+  evaluation, query construction, path resolution, template rendering, deserialization, outbound
   requests, permission and role writes, and logging.
 - **Injection by representation confusion** — a value interpreted in the syntax of the sink rather
   than as an opaque datum. Encode for the *sink*, not at the input. This is the same disagreement as
   correctness lens 10 (representation and information loss), with an adversary steering it.
 - **Validator/consumer differentials** — the check and the use disagree about what the value means:
-  unanchored patterns, prefix allowlists, normalisation applied on one side only, validation on one
+  unanchored patterns, prefix allowlists, normalization applied on one side only, validation on one
   representation and execution on another.
 - **Fail-open paths** — error, timeout, cancellation, cache-miss and boundary branches that default
   to *allow*. Correctness lens 12 finds these; security decides what they cost.

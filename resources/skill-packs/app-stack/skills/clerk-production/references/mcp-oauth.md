@@ -18,7 +18,7 @@ Use *OAuth applications → Settings* (observed `2026-10-06`); these settings ca
 - **An instance cloned from development does not carry these settings.** (Observed `2026-10-24`.) Apply and re-read them on the clone as on any new instance. Before configuration, DCR, CIMD and `aud_claim_enabled` can be off with no default scopes.
 - **No new environment variable.** The publishable key gives the issuer, the secret key verifies tokens and reads membership, and `APP_URL` gives the resource and the discovery URLs.
 
-**Allow for all four OAuth verification behaviours in the route.**
+**Allow for all four OAuth verification behaviors in the route.**
 
 - **Discovery's `claims_supported` is not the shape of the JWT Clerk emits.** The list omits `client_id` and `scope`, which a real grant can carry. Run a real DCR + PKCE grant before changing which claims the route requires.
 - **A JWKS or network failure while verifying is a retryable `503`, never an invalid-token `401`.** A `401` sends the client back through the whole OAuth flow.

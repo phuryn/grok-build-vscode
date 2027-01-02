@@ -56,7 +56,7 @@ Each heading is a rule from `SKILL.md` or its references, with the case that tau
 ## Check every step against the product before it goes on the page.
 
 - `Undated`: A checklist sent the owner to open an incident with a button the product doesn't have.
-- `2026-11-20`: in one build of an agent product, four wrong premises reached decisions the owner made: CLI facts credited to the server the product installs (a stage was rescoped and another added), a misread of a competitor's behaviour, a usage source its provider refused with a 403, and a misdescribed credential. The coordinator had checked its steps, not its facts. A first version told the agent to check each fact live or at its source. Two review rounds running found the checking itself did harm: a key read into the transcript, a token on a command line, a ping to a production heartbeat that hid a missed run. So the facts are labelled instead, and the owner decides whether an assumed one needs a check.
+- `2026-11-20`: in one build of an agent product, four wrong premises reached decisions the owner made: CLI facts credited to the server the product installs (a stage was rescoped and another added), a misread of a competitor's behavior, a usage source its provider refused with a 403, and a misdescribed credential. The coordinator had checked its steps, not its facts. A first version told the agent to check each fact live or at its source. Two review rounds running found the checking itself did harm: a key read into the transcript, a token on a command line, a ping to a production heartbeat that hid a missed run. So the facts are labeled instead, and the owner decides whether an assumed one needs a check.
 
 ## A go typed on the page doesn't clear your harness's permission check for a one-way door.
 
@@ -122,3 +122,11 @@ Each heading is a rule from `SKILL.md` or its references, with the case that tau
 ## An answer given in chat closes its item too.
 
 - `2026-10-24`, observed: an item left open after the owner answered it elsewhere was the most common stale line.
+
+## After every status write, run `scripts/owner_headline.cjs` on it before you call the page current.
+
+- `2026-12-29`, a live Q&A product: for three hours, while two releases shipped, its owner's page showed one phase as late. The session had written `phase`, `progress` and a state "current", none of which the page reads beside milestones, and told the owner the page was up to date without looking. Run on that status, the script prints the late headline and warns about all three.
+
+## Give every release that changes the app its own row.
+
+- `2026-12-29`, the same page: two small releases had shipped on a standing go and the owner couldn't see them. The owner: "when we release after each phase, Id like to see this release as a position meaning something has changed and we have this in production", and "Phase done isn't clear enough it ended with a release".

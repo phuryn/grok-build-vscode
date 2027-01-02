@@ -13,7 +13,7 @@ Everything here was read from `grok --help` and run on Grok CLI 1.0.70, 2026-11-
 3. **Bring the partner in at framing and keep iterating.** The cheapest wins are at framing; three to eight turns is normal.
 4. **Converge before surfacing.** Bring the human one result, or a disagreement stated cleanly.
 5. **A delegated diff is unreviewed code, and the session that wrote it never clears it.** Read it, and check the disk and its test evidence (`SKILL.md` § When it comes back). Apply `release-gate` § Stage and phase close for the checks and fresh review before a deployment, and its § The owner's preview for a tested early look on the test site.
-6. **Keep product decisions, operational changes and final judgement with you.** Decide what the product should do, accept or reject review findings, perform final verification and judge whether a stage is done. Keep operational changes, including development deploys, applied migrations, pushes, provider settings and secrets, plus production credentials. Development suite runs are delegated within the brief's boundaries. See § What never delegates in `SKILL.md`.
+6. **Keep product decisions, operational changes and final judgment with you.** Decide what the product should do, accept or reject review findings, perform final verification and judge whether a stage is done. Keep operational changes, including development deploys, applied migrations, pushes, provider settings and secrets, plus production credentials. Development suite runs are delegated within the brief's boundaries. See § What never delegates in `SKILL.md`.
 
 ## Three modes
 
@@ -28,7 +28,7 @@ Every mode shares four rules, each from a run that went wrong:
 - **Put the prompt in a file through `--prompt-file <brief>`.** Never use inline `-p "…"`. A long inline prompt trips the calling agent's permission classifier and the call is refused.
 - **Pass `--cwd <repo>` and close stdin on every call.** This selects the repository you mean. Use `< /dev/null`, because open stdin waits for input forever. Bare `grok` without a prompt flag opens the interactive screen and hangs without output.
 - **Read the output format you asked for.** `--output-format json` returns one object with `text`, `stopReason`, `sessionId`, `num_turns` and `usage`, which suits a calling agent. `plain` returns text alone.
-- **Effort and model are stated.** Use `--reasoning-effort xhigh` for anything needing judgement; the CLI's default is lower. `grok models` lists models and the default, `grok-4.7` on 2026-11-02; `-m <id>` pins one. A subscription ran `grok-4.7-build` on 2026-12-25.
+- **Effort and model are stated.** Use `--reasoning-effort xhigh` for anything needing judgment; the CLI's default is lower. `grok models` lists models and the default, `grok-4.7` on 2026-11-02; `-m <id>` pins one. A subscription ran `grok-4.7-build` on 2026-12-25.
 
 ## Peer
 

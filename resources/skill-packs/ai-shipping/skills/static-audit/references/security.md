@@ -8,7 +8,7 @@
 
 > Method adapted from the public, Apache-2.0 `security-guidance` plugin in Anthropic's
 > `claude-plugins-official` repository. Not affiliated with or endorsed by Anthropic.
-> Its notice and licence are in `NOTICE.md` beside `SKILL.md`.
+> Its notice and license are in `NOTICE.md` beside `SKILL.md`.
 
 ## Invocation
 

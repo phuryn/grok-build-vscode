@@ -2,9 +2,9 @@
 
 Each rule heading quotes `SKILL.md` or a reference, followed by the case that taught it.
 
-## A brief with the goal in it comes back with judgement.
+## A brief with the goal in it comes back with judgment.
 
-- `2026-08-21`, a remote-control product. A brief with the goal in it comes back with judgement: "the force at replay end is redundant, here is why", "a 30px overlay would cover the last line, which is worse than the jump" — each of which changed what shipped.
+- `2026-08-21`, a remote-control product. A brief with the goal in it comes back with judgment: "the force at replay end is redundant, here is why", "a 30px overlay would cover the last line, which is worse than the jump" — each of which changed what shipped.
 
 ## Start the agent with the first tool that can: your harness's, then your platform's, then its CLI.
 
@@ -65,7 +65,7 @@ Each rule heading quotes `SKILL.md` or a reference, followed by the case that ta
 
 - `2026-08-12`: a whole search-data scan ran in a top-tier parent — paginating an API, reducing 39K rows — when the only step that needed it was deciding that one 219K-impression row was worth zero.
 
-## Parallelise on evidence, not impatience.
+## Parallelize on evidence, not impatience.
 
 - `2026-08-20`: of eight commits, six touched one protocol file and five one host file, so almost nothing in the batch was parallel-safe; the two that touched neither were exactly the two that should have run alongside.
 
@@ -146,9 +146,9 @@ Each rule heading quotes `SKILL.md` or a reference, followed by the case that ta
 - `2026-11-18`, the owner: "there are two choices. Model for building. Model for reviewing. My preference and suggestion for both is newest available sol high or xhigh. Confirm with the user." And: "then user preference goes to user files."
 - `2026-12-29`, the owner moved builds and reviews from GPT-6.2 Sol to GPT-6.3 Astra after a private benchmark: ten real builds and ten real reviews from four products, builds marked by both Opus and Astra. In builds, Astra at `high` scored 81.4 and Sol at `xhigh` 79.8, a gap that can be chance; it left 2.0 serious bugs a build against 2.45. In reviews Astra was 6.6 points ahead (95% range 2.0 to 11.3). Its list price was four times Sol's, but on a ChatGPT subscription the same build took 1.7 times the weekly usage.
 
-## Keep product decisions, operational changes and stage-completion judgement with the session agent.
+## Keep product decisions, operational changes and stage-completion judgment with the session agent.
 
-- `2026-11-14`, the owner allowed builders to run development tests and fix failures before handoff. Applied migrations still go through the session agent before dependent tests; deploys, pushes, provider settings, secrets, production credentials and final stage judgement remain with it.
+- `2026-11-14`, the owner allowed builders to run development tests and fix failures before handoff. Applied migrations still go through the session agent before dependent tests; deploys, pushes, provider settings, secrets, production credentials and final stage judgment remain with it.
 
 ## Keep resumable briefs in a persistent file and use `--read`.
 
@@ -205,7 +205,7 @@ Each rule heading quotes `SKILL.md` or a reference, followed by the case that ta
 
 # Claude Code
 
-## Keep product decisions, operational changes and final judgement with you.
+## Keep product decisions, operational changes and final judgment with you.
 
 - `2026-11-14`, the owner allowed builders to run and fix development suites, with one runner on shared data. Deploys, applied migrations, pushes, provider settings, secrets, production credentials and final verification remained with the session agent.
 
@@ -215,7 +215,7 @@ Each rule heading quotes `SKILL.md` or a reference, followed by the case that ta
 
 # Grok
 
-## Keep product decisions, operational changes and final judgement with you.
+## Keep product decisions, operational changes and final judgment with you.
 
 - `2026-11-14`, the owner distinguished development suite runs from operational changes. Builders run and fix their tests; deploys, applied migrations, pushes, provider settings, secrets, production credentials and final verification remain with the session agent.
 
@@ -233,7 +233,7 @@ Each rule heading quotes `SKILL.md` or a reference, followed by the case that ta
 
 # Gemini
 
-## Keep product decisions, operational changes and final judgement with you.
+## Keep product decisions, operational changes and final judgment with you.
 
 - `2026-11-14`, the owner allowed builder-run development suites while retaining operational changes and final verification. This does not establish that this CLI can run every suite; a tool or platform blocker still names the check handed back to the session agent.
 
@@ -241,7 +241,7 @@ Each rule heading quotes `SKILL.md` or a reference, followed by the case that ta
 
 - `2026-10-07`: a developer-forum answer said another agent could use a consumer-signed-in Antigravity CLI.
 - `2026-10-16`: a reply in Google's voice on its developer forum said the FAQ superseded that earlier yes. It named Free, Google AI Plus, Pro and Ultra, including the unmodified binary run as a Claude Code or Codex subprocess.
-- Google's FAQ, read on `2026-11-13`, describes headless `-p` as intended for direct scripts and CI. It says use inside a third-party coding agent is unsupported on consumer plans. A neighbouring answer says third-party access through an Antigravity sign-in breaks the terms and can lead to suspension. It recommends Gemini Enterprise or a Google AI Studio API key.
+- Google's FAQ, read on `2026-11-13`, describes headless `-p` as intended for direct scripts and CI. It says use inside a third-party coding agent is unsupported on consumer plans. A neighboring answer says third-party access through an Antigravity sign-in breaks the terms and can lead to suspension. It recommends Gemini Enterprise or a Google AI Studio API key.
 - `2026-11-14`: the owner chose to test the official CLI on a paid consumer sign-in of their own, knowing Google's stated support status. The owner asked for the skill to exist with that status stated plainly, and for no workflow in the collection to recommend Gemini. The choice was one person's, about one account; it settles nothing for a reader.
 - `2026-11-14`: the first build made this a skill only the user could start, so nobody would be offered Gemini unasked. The owner replaced that the same day with automatic loading and an informed, clear yes before a run, or an explicit standing preference. Naming Gemini before hearing the support status does not supply that agreement. The agent keeps any standing preference outside the skill and wrapper; no consent flag or state was requested.
 - `2026-12-01`: Google's Terms, clause 6, and its FAQ, both read that day, permitted calling the unmodified harness as a tool or subagent from another harness, headless included, and named no plan. Credentials used in other software, a raw model proxy and shared entitlements stayed barred. The owner made Gemini a partner like the others the same day ("It should be a subagent like any other"), so the agreement before a run and the rule against proposing it were dropped.
@@ -324,7 +324,7 @@ Each rule heading quotes `SKILL.md` or a reference, followed by the case that ta
 
 ## Send the owner a fresh flight deck's link before an initiative's first builder starts.
 
-- `2026-12-13`, owner: coordinators that were not asked for a status board often built without one, and the owner never saw the owner's page. The trigger had been "a long build", which left it to the agent's judgement.
+- `2026-12-13`, owner: coordinators that were not asked for a status board often built without one, and the owner never saw the owner's page. The trigger had been "a long build", which left it to the agent's judgment.
 - `2026-12-14` to `2026-12-26`, after this rule shipped as "a coordinator starts the flight deck before a build's first builder": the owner still asked for a flight deck in 11 messages across three products. Five sessions checked their own records. The two files were usually on time; the page was not. On a Q&A product it came 10.5 hours after the first builder, on an agent product's mobile apps 26 hours after the go, and on the same product's extension not at all: its session saw no harm in that, and the owner asked for the page within the hour. An evals product's session, with this skill loaded, wrote one file of the three. On an e-signature product a pair from work shipped on 14 December served twelve more days of new work, because an existing pair looked like a started one, and `flight-deck` itself had dropped out of context.
 - `2026-12-26`, a test of the wording on fresh Opus sessions, each asked to list its next actions with a shipped initiative's files in place. On the old sentence none of four archived them. A first rewrite, "a pair or page that already exists belongs to older work", made all four publish a new page and drop the owner's link. On the next sentence all six archived the files, began a new pair and kept the link. Hours later the owner chose a page for each initiative instead, so the link part went and the archiving stayed. All 14 put the page in their list, so the page had been forgotten in long work, not misunderstood. That is why the launchers check it: in six coordinators' transcripts, 111 of 133 Codex launches went through `codex.py`.
 
@@ -360,6 +360,7 @@ Each rule heading quotes `SKILL.md` or a reference, followed by the case that ta
 ## Compare effort levels on your own work before paying for the highest.
 
 - `2026-12-28`, the author's private benchmark of ten real builds: GPT-6.3 Astra scored 79.2, 81.4 and 79.7 at `medium`, `high` and `xhigh`, for $3.76, $6.38 and $9.11 a build at list price. `high` beat `medium` on nine of ten tasks. Claude Opus 5.6 scored 79.0, 83.0 and 79.8. GPT-6.2 Sol was best at `xhigh`, which cost about the same as its `high`.
+- `2026-12-30`, the same benchmark with every build scored by three models instead of one, and the average taken: Astra 77.7, 80.2 and 78.6; Opus 75.9, 80.6 and 81.0, for $4.85, $6.16 and $8.66. So Opus no longer scored best at `high`, and the gap to `xhigh` is too small to call.
 
 ## Before raising a cheaper model's effort, price the stronger model at low.
 
@@ -381,3 +382,7 @@ Each rule heading quotes `SKILL.md` or a reference, followed by the case that ta
 ## A test-running build runs without the sandbox, bounded by its brief.
 
 - `2026-12-04`, the owner chose test-running builds over offline Gemini builds, after a sandboxed build's suites ran through the session agent.
+
+## Where Codex's own sandbox can't start, Codex still works, without it.
+
+- `2027-01-01`, the owner, on an agent product that runs in a container: "People can still use Codex, just not in the sandbox mode", with the person told when they choose it. A copy of the repository with full access was considered and not taken: it protects the copy, not the machine's keys or other folders.

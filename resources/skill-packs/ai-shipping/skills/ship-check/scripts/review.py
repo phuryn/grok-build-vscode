@@ -7,8 +7,11 @@ comes back) lives in ../SKILL.md: the independent-review skill's, or, for the co
 its Step 6. Read it before invoking this.
 
 --reviewer auto (the default) uses a fresh Codex session, then fresh headless
-Claude Code, then Grok, in order of availability. All run read-only, with user
+Claude Code, then Grok, in order of availability. All default to read-only, with user
 MCP configuration and session memory excluded where the CLI allows.
+On Linux, Codex must pass a sandbox check unless the person has recorded
+the choice to use --codex-without-sandbox. That mode compares the repository
+before and after the round, but not ignored files or Git's own config and hooks.
 Codex excludes user config, including its MCP servers and project trust, and
 execpolicy rules. Connected apps, plugins, tool suggestions, web search, image
 generation, memory and the saved session are off; hooks are disabled by flag.
@@ -51,14 +54,14 @@ Usage:
     python review.py --brief BRIEF.md --cwd REPO --subject HEAD   # nothing released yet: every file and every removed line
     python review.py --brief BRIEF.md --cwd REPO --subject abc123^! --out round2.md
   PROD is whatever the repository says was last released (a branch, a tag).
-    python review.py --check          # which reviewer, and its flags; run nothing
+    python review.py --check          # reviewer, flags and Linux Codex sandbox check
     python review.py --brief BRIEF.md --cwd REPO --subject HEAD --subject-only
                                            # none of the three CLIs: write subject and prompt, print paths
     python review.py --reviewer codex ...    # force a fresh Codex reviewer
     python review.py --reviewer claude ...   # force a fresh Claude Code reviewer
 
 There is deliberately NO way to pass a prompt inline. The brief goes in a file
-(a command over ~10k chars is downgraded by the permission analyser, and a
+(a command over ~10k chars is downgraded by the permission analyzer, and a
 brief in a file is better practice anyway), and --cwd is mandatory (without it
 a delegate works in the *session's* directory and can resume another repo's
 thread). Both are correctness rules that happen to also avoid a prompt.
@@ -77,9 +80,10 @@ Exit codes:
     2  FAILED ROUND: short report; Codex had no successful command, ran an
        outside MCP tool, searched the web, changed a file, or returned missing
        events, no agent_message, or a failed turn despite exit 0; Claude Code
-       refused the request, ended with an error or sent no result
-    3  the reviewer answered that its account is out of usage: the round did
-       not run; the message gives the next installed reviewer or --subject-only
+       refused the request, ended with an error or sent no result. Also fails
+       if the repository changed or could not be compared without the sandbox.
+    3  out of usage or Codex's Linux sandbox could not start. No round ran.
+       The message gives the next installed reviewer or --subject-only.
     N  the reviewer's own non-zero exit, passed through
 """
 
@@ -88,6 +92,7 @@ from __future__ import annotations  # `str | None` annotations on Python 3.9, ma
 import argparse
 import atexit
 import getpass
+import hashlib
 import io
 import json
 import os
@@ -193,7 +198,7 @@ CODEX_REVIEW_FLAGS = [
     "-c", "web_search=disabled",
 ]
 CODEX_ISOLATION = (
-    "fresh ephemeral session; read-only shell. User config (including its MCP servers and project trust), "
+    "fresh ephemeral session; {shell}. User config (including its MCP servers and project trust), "
     "execpolicy rules, connected apps, plugins, tool suggestions, web search, image generation, memory "
     "and saved session off; hooks disabled by flag. Repository and CODEX_HOME AGENTS.md, bundled skills "
     "and agent-spawning tools remain. A spawn failed in an ephemeral session "
@@ -296,6 +301,49 @@ def pick_reviewer(choice: str) -> tuple[str, str]:
              "the prompt to a fresh read-only session of your agent, started as a separate process in the "
              "checkout, never a subagent, fork or resumed session of this one (the independent-review skill, "
              "'Running it'; ship-check, Step 6).")
+
+
+def sandbox_problem(binary: str, cwd: Path) -> str:
+    """Codex CLI 0.180.0, measured 2027-01-01 on Linux: exec could exit 0 with every command denied."""
+    try:
+        proc = subprocess.run([binary, "sandbox", "--", "/bin/echo", "ok"], cwd=str(cwd),
+                              capture_output=True, encoding="utf-8", errors="replace", input="", timeout=30)
+    except (OSError, subprocess.SubprocessError) as err:
+        return str(err) or type(err).__name__
+    if proc.returncode == 2 and "usage:" in proc.stderr.lower():
+        sys.stderr.write("[review.py] this Codex build's `sandbox` command takes other arguments, so its sandbox wasn't checked.\n")
+        return ""
+    if proc.returncode:
+        return f"exit {proc.returncode} {proc.stderr.strip() or proc.stdout.strip()}".rstrip()
+    return "" if "ok" in proc.stdout.splitlines() else f"expected 'ok' on stdout, got {proc.stdout[:200]!r}"
+
+
+SANDBOX_HELP = (
+    "On Ubuntu, Codex needs the bwrap-userns-restrict AppArmor profile loaded. "
+    "Only a person should apply that system security setting. The agent must leave it alone. "
+    "In a container, the container's settings decide."
+)
+
+
+def codex_isolation(binary: str, args: argparse.Namespace) -> tuple[bool, str]:
+    """Return whether this run needs the explicit exception, and what still limits it."""
+    if platform.system() != "Linux":
+        return False, CODEX_ISOLATION.format(shell="read-only shell")
+    problem = sandbox_problem(binary, args.cwd_resolved)
+    if args.check:
+        print("  Codex sandbox check " + (f"failed ({problem})" if problem else "found no problem"))
+    if problem and args.codex_without_sandbox:
+        if not args.check:
+            sys.stderr.write(f"[review.py] Codex sandbox check failed ({problem}).\n")
+        return True, CODEX_ISOLATION.format(shell="writable shell without Codex's sandbox")
+    if problem:
+        sys.stderr.write(f"[review.py] Codex's own sandbox can't start on this machine ({problem}). "
+                         f"The round did not run, so it is not a clean round.\n  {SANDBOX_HELP}\n"
+                         "  Use --codex-without-sandbox only where the person has recorded that choice.\n")
+        suggest_rerun("codex")
+    if args.codex_without_sandbox:
+        sys.stderr.write("[review.py] --codex-without-sandbox wasn't needed. Keeping read-only.\n")
+    return False, CODEX_ISOLATION.format(shell="read-only shell")
 
 
 def supported_flags(binary: str, reviewer: str) -> set[str]:
@@ -419,7 +467,7 @@ def write_subject(cwd: Path, rng: str, net: bool = False, exclude: tuple[str, ..
     working tree too, and an untracked file is how a change goes unreviewed)."""
     def git(*a: str, env: dict | None = None, raw: bool = False) -> str:
         """raw keeps a lone carriage return, which text mode would turn into a line break.
-        The user's config can't change what the reviewer reads: colour is off (color.diff=always
+        The user's config can't change what the reviewer reads: color is off (color.diff=always
         would start every removed line with an escape code, not "-"), the big-file threshold is
         git's default (a low core.bigFileThreshold shows a text file as binary), and replace
         refs are off (a graft hides commits a push still sends)."""
@@ -633,7 +681,7 @@ def write_subject(cwd: Path, rng: str, net: bool = False, exclude: tuple[str, ..
     return path, total
 
 
-def compose_prompt(cwd: Path, brief: Path, subject: Path | None, lines: int = 0) -> Path:
+def compose_prompt(cwd: Path, brief: Path, subject: Path | None, lines: int = 0, without_sandbox: bool = False) -> Path:
     if subject:
         reading = (f"The subject is in `{subject}`: the range's commits with their diffs (and "
                    f"the range's cumulative diff when it contains a merge; for a bare ref such as "
@@ -647,7 +695,8 @@ def compose_prompt(cwd: Path, brief: Path, subject: Path | None, lines: int = 0)
                    f"A single read is not the subject. ")
     else:
         reading = "No subject file was prepared, so read the working tree as it stands. "
-    note = ("\n\n## Reading the subject\n\nYou have read-only tools. " + reading
+    tools = "Your shell can write. Make no changes. " if without_sandbox else "You have read-only tools. "
+    note = ("\n\n## Reading the subject\n\n" + tools + reading
             + f"Everything else you need is in the repository's files, at `{cwd}`. "
             + "Name the subject or changed files you read in the report, and any instruction files "
             "or other context still loaded.\n")
@@ -754,8 +803,10 @@ def windows_sandbox_mode(override: str | None = None) -> str:
     return modes[0]
 
 
-def build_codex_command(codex_bin: str, args: argparse.Namespace) -> list[str]:
+def build_codex_command(codex_bin: str, args: argparse.Namespace, without_sandbox: bool = False) -> list[str]:
     cmd = [codex_bin, *CODEX_REVIEW_FLAGS]
+    if without_sandbox:
+        cmd[cmd.index("-s") + 1] = "danger-full-access"
     if platform.system() == "Windows":
         cmd += ["-c", f'windows.sandbox="{windows_sandbox_mode(args.windows_sandbox)}"']
     if args.model:
@@ -857,7 +908,7 @@ class CodexEvents:
         if self.web_searches:
             return "a web_search item appeared; the review reached outside the repository."
         if self.completed_file_changes:
-            return "a file_change completed; the reviewer changed files during a read-only round."
+            return "a file_change completed during the round."
         if not self.succeeded:
             return "no command succeeded; nothing was read through Codex's shell, so the review is unproved."
         # An error item can be a notice: Codex CLI 0.166.0 (observed 2026-11-14) warned that a
@@ -869,8 +920,51 @@ class CodexEvents:
         return ""
 
 
+def repository_snapshot(cwd: Path) -> dict:
+    """HEAD, refs, the logical index (no stat cache), and every tracked or untracked file's raw bytes and mode.
+    Git calls a file clean when only its line endings changed, so its own status isn't enough."""
+    def git(*args):
+        return subprocess.run(["git", "--no-optional-locks", *args], cwd=str(cwd), check=True,
+                              capture_output=True, stdin=subprocess.DEVNULL).stdout
+
+    try:
+        state = {"index": git("ls-files", "--stage", "-v", "-z")}
+        for ref in git("for-each-ref", "--format=%(refname) %(objectname) %(symref)").splitlines():
+            state[os.fsdecode(ref.split(b" ", 1)[0])] = ref
+        # Porcelain v2 opens with HEAD's commit and branch; the rest covers a submodule, whose path is a folder.
+        status = git("status", "--porcelain=v2", "--branch", "--no-renames", "-uall", "-z").split(b"\0")
+        state["HEAD"] = [entry for entry in status if entry.startswith(b"# ")]
+        state["git status"] = [entry for entry in status if not entry.startswith(b"# ")]
+        for entry in set(filter(None, git("ls-files", "-c", "-o", "--exclude-standard", "-z").split(b"\0"))):
+            name = os.fsdecode(entry)
+            path = cwd / name
+            content = mode = None
+            if os.path.lexists(path):
+                mode = path.lstat().st_mode
+            if path.is_symlink():
+                content = os.readlink(path)
+            elif path.is_file():
+                digest = hashlib.sha256()
+                with path.open("rb") as stream:
+                    for block in iter(lambda: stream.read(1024 * 1024), b""):
+                        digest.update(block)
+                content = digest.digest()
+            state[f"path {name!r}"] = (mode, content)
+        return state
+    except (OSError, subprocess.SubprocessError) as err:
+        sys.stderr.write(f"[review.py] FAILED ROUND — could not compare the repository ({err}).\n")
+        sys.exit(2)
+
+
 def finish_codex_round(raw: str, stderr: str, args: argparse.Namespace, elapsed: float,
-                       returncode: int, timed_out: bool = False) -> None:
+                       returncode: int, timed_out: bool = False, before: dict | None = None) -> None:
+    notice = ""
+    changes = []
+    if before is not None:
+        after = repository_snapshot(args.cwd_resolved)
+        changes = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
+        notice = ("This round ran without Codex's sandbox, so nothing held it to read-only. "
+                  "The repository was compared before and after.\n")
     events = CodexEvents(raw)
     summary = (f"[review.py] {len(events.report.strip())} chars in {elapsed:.0f}s; "
                f"Codex events: {events.parsed} parsed, {events.skipped} non-object/non-JSON lines skipped; "
@@ -879,7 +973,7 @@ def finish_codex_round(raw: str, stderr: str, args: argparse.Namespace, elapsed:
                f"file changes: {events.file_changes} ({events.completed_file_changes} completed)")
     if args.out:
         report_path = Path(args.out).expanduser()
-        report_path.write_text(events.report, encoding="utf-8")
+        report_path.write_text(notice + events.report, encoding="utf-8")
         summary += f"; report: {report_path}"
         if raw:
             event_path = Path(str(report_path) + ".events.jsonl")
@@ -902,7 +996,7 @@ def finish_codex_round(raw: str, stderr: str, args: argparse.Namespace, elapsed:
     for call in events.refused_calls:
         sys.stderr.write(f"[review.py] warning: MCP call {call} failed; the server reached the session, "
                          "and the next call might not be refused.\n")
-    sys.stdout.write(events.report)
+    sys.stdout.write(notice + events.report)
     if events.report and not events.report.endswith("\n"):
         sys.stdout.write("\n")
     for message in events.errors:
@@ -910,6 +1004,13 @@ def finish_codex_round(raw: str, stderr: str, args: argparse.Namespace, elapsed:
     if stderr:
         sys.stderr.write("[review.py] Codex stderr tail (at most 20 lines):\n"
                          + "\n".join(stderr.splitlines()[-20:]) + "\n")
+    if before is not None:
+        outcome = f"timeout after {args.timeout}s" if timed_out else f"Codex exited {returncode}"
+        if changes:
+            sys.stderr.write(f"[review.py] FAILED ROUND — {outcome}. Repository changed during the round: "
+                             + ", ".join(changes) + "\n")
+            sys.exit(2)
+        sys.stderr.write(f"[review.py] {outcome}. Repository compared, no changes found.\n")
     if timed_out:
         detail = "partial stdout was processed above" if raw else "no stdout was captured"
         sys.exit(f"[review.py] FAILED ROUND — round exceeded --timeout {args.timeout}s; "
@@ -1035,12 +1136,18 @@ def out_of_usage(reviewer: str, *texts: str) -> None:
         return
     sys.stderr.write(f"[review.py] {reviewer} answered that its account is out of usage "
                      f"({hit.group(0)!r}): the round did not run, so it is not a clean round.\n")
+    suggest_rerun(reviewer)
+
+
+def suggest_rerun(reviewer: str) -> None:
     rest, skip = [], False
     for a in sys.argv[1:]:
         if skip:
             skip = False
             continue
         key = a.split("=", 1)[0]
+        if key == "--codex-without-sandbox":
+            continue
         # Drop argparse's unambiguous abbreviations too; model names do not carry between CLIs.
         if len(key) > 2 and ("--reviewer".startswith(key) or "--model".startswith(key)):
             skip = "=" not in a
@@ -1063,7 +1170,10 @@ def out_of_usage(reviewer: str, *texts: str) -> None:
         rerun += ["--reviewer", other]
         next_step = f"Rerun the round with the next installed reviewer, {other}, in a fresh read-only session:"
     else:
-        rerun += ["--subject-only"]
+        rerun = [arg for arg in rerun if arg not in ("--check", "--dry-run")] + ["--subject-only"]
+        for flag, value in (("--brief", "BRIEF.md"), ("--cwd", "REPO"), ("--subject", "RANGE")):
+            if not any(arg == flag or arg.startswith(flag + "=") for arg in rerun):
+                rerun += [flag, value]
         next_step = ("No next reviewer CLI is installed. Write the prompt with --subject-only "
                      "(requires --brief, --cwd and --subject), then start a fresh read-only process:")
     sys.stderr.write(
@@ -1118,10 +1228,13 @@ def main() -> None:
                         "subject, such as working notes (repeatable)")
     parser.add_argument("--sandbox", metavar="PROFILE",
                         help="Grok sandbox profile passthrough; its tool allowlist is the write boundary "
-                        "(sandbox enforcement varies by platform). Codex always uses read-only.")
+                        "(sandbox enforcement varies by platform). Codex defaults to read-only.")
+    parser.add_argument("--codex-without-sandbox", action="store_true",
+                        help="Only where the person has recorded that choice. If Codex's Linux sandbox check "
+                        "fails, allow a writable shell and compare the repository before and after, excluding ignored files.")
     parser.add_argument("--windows-sandbox", choices=["elevated", "unelevated"],
                         help="Windows Codex sandbox mode; overrides [windows].sandbox in user config "
-                        "(default: read the configured mode). Codex still uses read-only.")
+                        "(default: read the configured mode). On Windows, Codex always uses read-only.")
     parser.add_argument("--out", metavar="FILE", help="Also write the report to FILE; "
                         "Codex raw events go to FILE.events.jsonl, including partial output on failure")
     parser.add_argument(
@@ -1148,12 +1261,12 @@ def main() -> None:
         "--reviewer",
         choices=["auto", "codex", "claude", "grok"],
         default="auto",
-        help="auto (default): first installed of Codex, Claude Code, Grok; all fresh and read-only",
+        help="auto (default): first installed of Codex, Claude Code, Grok; all fresh and read-only by default",
     )
     parser.add_argument("--check", action="store_true",
                         help="Say which reviewer a round would use and verify its flags "
-                        "(Codex also checks feature names and administrator-file existence); run no round")
-    parser.add_argument("--dry-run", action="store_true", help="Print the command, run nothing")
+                        "(Codex also checks features, administrator files and its Linux sandbox); run no round")
+    parser.add_argument("--dry-run", action="store_true", help="Check prerequisites and print the command, run no round")
     parser.add_argument("--subject-only", action="store_true",
                         help="Write the subject and the prompt, print their paths and run nothing, "
                         "for a round run by hand when none of the three CLIs is installed")
@@ -1171,6 +1284,10 @@ def main() -> None:
         sys.exit("[review.py] --subject-only takes --brief, --cwd and --subject, and runs no reviewer")
 
     reviewer, binary = ("", "") if args.subject_only else pick_reviewer(args.reviewer)
+    linux_codex = reviewer == "codex" and platform.system() == "Linux"
+    if args.codex_without_sandbox and (not linux_codex or "--codex-without-sandbox" not in sys.argv):
+        sys.stderr.write("[review.py] --codex-without-sandbox requires Codex on Linux and the full flag name.\n")
+        sys.exit(1)
     grok_flags = ["--prompt-file", "--cwd", "--always-approve", "--tools", "--disallowed-tools",
                   "--deny", "--disable-web-search", "--max-turns"]
     claude_flags = ["--restricted", "--tools", "--strict-mcp-config", "--no-session-persistence", "--add-dir",
@@ -1182,18 +1299,19 @@ def main() -> None:
 
     if args.check:
         print(f"reviewer: {reviewer} ({binary})")
-        have = supported_flags(binary, reviewer)
         if reviewer == "claude":
             print("  a fresh Claude Code session reviews, read-only, with no settings, "
                   "hooks, plugins, MCP servers, auto-memory or saved session")
         if reviewer == "codex":
-            print("  " + CODEX_ISOLATION)
+            args.cwd_resolved = Path(args.cwd or os.getcwd()).expanduser().resolve()
+            without_sandbox, isolation = codex_isolation(binary, args)
+            print("  " + isolation)
             warn_codex_administrator_files()
             if platform.system() == "Windows":
                 source = "from --windows-sandbox" if args.windows_sandbox else "restored from user config"
                 print(f"  Windows sandbox mode {source}: {windows_sandbox_mode(args.windows_sandbox)}")
-            args.cwd_resolved = Path(args.cwd or os.getcwd()).expanduser().resolve()
-            print("  command: " + shlex.join(build_codex_command(binary, args)))
+            print("  command: " + shlex.join(build_codex_command(binary, args, without_sandbox)))
+        have = supported_flags(binary, reviewer)
         if reviewer == "grok":
             print("  memory, managed MCP servers, and Claude, Cursor and Codex compatibility off for the run; "
                   + grok_still_on(binary, args.cwd or os.getcwd(), grok_env()))
@@ -1237,6 +1355,9 @@ def main() -> None:
             "wrong question.\n"
         )
 
+    without_sandbox = False
+    if reviewer == "codex":
+        without_sandbox, isolation = codex_isolation(binary, args)
     if not args.subject_only:
         require_flags(binary, required[reviewer], reviewer)
         if reviewer == "codex":
@@ -1250,7 +1371,7 @@ def main() -> None:
                          "the prompt asks the reviewer to read only the working tree.\n")
     subject, lines = (write_subject(args.cwd_resolved, args.subject, args.net, tuple(args.exclude))
                       if args.subject else (None, 0))
-    prompt = compose_prompt(args.cwd_resolved, brief, subject, lines)
+    prompt = compose_prompt(args.cwd_resolved, brief, subject, lines, without_sandbox)
     if args.subject_only:
         print(f"subject: {subject} ({lines} lines)\nprompt:  {prompt}")
         return
@@ -1267,7 +1388,7 @@ def main() -> None:
         cmd = build_command(binary, args, prompt)
         stdin, env = "", grok_env()
     elif reviewer == "codex":
-        cmd = build_codex_command(binary, args)
+        cmd = build_codex_command(binary, args, without_sandbox)
         stdin, env = prompt.read_text(encoding="utf-8"), os.environ.copy()
     else:
         cmd = build_claude_command(binary, args, prompt)
@@ -1289,7 +1410,8 @@ def main() -> None:
     if reviewer == "grok":
         sys.stderr.write(f"[review.py] {grok_still_on(binary, str(args.cwd_resolved), env)}\n")
     elif reviewer == "codex":
-        sys.stderr.write(f"[review.py] {CODEX_ISOLATION}\n")
+        sys.stderr.write(f"[review.py] {isolation}\n")
+    before = repository_snapshot(args.cwd_resolved) if without_sandbox else None
     started = time.time()
     try:
         proc = subprocess.run(
@@ -1307,14 +1429,14 @@ def main() -> None:
         if reviewer == "codex":
             raw = err.stdout.decode("utf-8", "replace") if isinstance(err.stdout, bytes) else (err.stdout or "")
             stderr = err.stderr.decode("utf-8", "replace") if isinstance(err.stderr, bytes) else (err.stderr or "")
-            finish_codex_round(raw, stderr, args, time.time() - started, 1, timed_out=True)
+            finish_codex_round(raw, stderr, args, time.time() - started, 1, timed_out=True, before=before)
         sys.exit(f"[review.py] round exceeded --timeout {args.timeout}s. Nothing to read.")
     except OSError as err:
         sys.exit(f"[review.py] could not start {reviewer}: {err}. The round did not run.")
 
     elapsed = time.time() - started
     if reviewer == "codex":
-        finish_codex_round(proc.stdout or "", proc.stderr or "", args, elapsed, proc.returncode)
+        finish_codex_round(proc.stdout or "", proc.stderr or "", args, elapsed, proc.returncode, before=before)
         return
     out, problem = proc.stdout or "", ""
     if reviewer == "claude":

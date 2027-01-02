@@ -18,7 +18,7 @@
 - **Agreement:** the DPA is incorporated into the terms the account accepted; nothing to sign.
 - **Transfers:** Clerk, Inc. is DPF-certified (EU-US, UK Extension, Swiss). Its DPA also incorporates the 2021/914 SCCs.
 - **Where:** the United States, with no region to choose ("Regional data residency: Not offered").
-- **Subprocessors:** listed on its trust centre.
+- **Subprocessors:** listed on its trust center.
 - **Retention:** on termination, data is returned on request, otherwise deleted within 90 days. No period is stated for a live account; the product's own deletion of a user (rule 6) is what the policy can promise.
 - **Sign-up protection:** a suspicious sign-up gets a Cloudflare Turnstile check in the browser, and Device Intelligence runs background checks there. Clerk doesn't state the signals either collects.
 - **Cookies:** Clerk says they are required, cannot be turned off, and use `SameSite=Lax`.
@@ -75,8 +75,8 @@ Sources, read 2026-12-08: [DPA](https://supabase.com/legal/dpa), [residency and 
 - **Agreement: only once signed.** The customer submits the DocuSign form named in § 14, and the DPA binds once Railway executes it (owner task 3).
 - **Transfers:** Railway Corporation is DPF-certified (EU-US, UK Extension, Swiss). Its DPA also incorporates the 2021/914 SCCs.
 - **Where:** the region chosen for each service: EU West (Amsterdam), US West, US East or Singapore. The DPA names the United States as the primary place of processing (§ 9.1). A Railway employee said on its forum on 2026-11-13 that every log (runtime, build, deploy and HTTP) is stored in US West, whatever the region. That reply is not a legal page.
-- **Subprocessors:** its trust centre shows logos without locations. The DPA's Exhibit C also names Google Cloud.
-- **Retention:** no period stated. On termination, the customer chooses return or deletion (§ 12), and data is purged or anonymised when the account is deleted.
+- **Subprocessors:** its trust center shows logos without locations. The DPA's Exhibit C also names Google Cloud.
+- **Retention:** no period stated. On termination, the customer chooses return or deletion (§ 12), and data is purged or anonymized when the account is deleted.
 - **Cookies:** none on the product's site.
 
 ```markdown
@@ -91,7 +91,7 @@ Sources, read 2026-12-08: [DPA](https://railway.com/legal/dpa), [DPF entry](http
 - **Agreement:** the DPA (last updated 2026-12-04) forms part of the self-serve and enterprise agreements; nothing to sign.
 - **Transfers:** Netlify, Inc is DPF-certified (EU-US, UK Extension, Swiss). Its DPA relies on the DPF for EU and Swiss transfers, with the 2021/914 SCCs as fallback, and on the UK's IDTA for UK transfers.
 - **Where:** processing may happen outside the EEA. Functions run in Ohio by default. Frankfurt, Ireland and London can be chosen on Pro and Enterprise plans, and Paris and Milan through support. The docs don't say whether that region also covers the CDN, edge functions, blob storage or logs.
-- **Subprocessors:** in its trust centre, mostly in the United States.
+- **Subprocessors:** in its trust center, mostly in the United States.
 - **Retention:** deleted within 90 days of termination. CDN logs are kept 30 days online and up to 13 months archived. Platform logs are kept 90 days online and a year offline, and security logs 365 days online and up to 6 years archived.
 - **Cookies:** none by default. Split testing sets `nf_ab`, and new projects can't add split testing since 2026-08-26.
 
@@ -99,14 +99,14 @@ Sources, read 2026-12-08: [DPA](https://railway.com/legal/dpa), [DPF entry](http
 - **Netlify, Inc.**, United States: hosts our site and runs our application, with server functions in {{Netlify functions region: from the site's settings}}. It processes {{Netlify data: what passes through the site and its logs, from the inventory}}. Netlify is certified under the EU-US Data Privacy Framework{{Netlify UK: where a transfer is subject to UK GDPR, "; for transfers under UK data protection law, our agreement with it uses the UK's International Data Transfer Agreement"}}.
 ```
 
-Sources, read 2026-12-08: [DPA](https://www.netlify.com/pdf/netlify-dpa.pdf), [DPF entry](https://www.dataprivacyframework.gov/participant/6208), [functions region](https://docs.netlify.com/build/functions/configuration/), [trust centre](https://www.netlify.com/trust-center/), [split testing](https://docs.netlify.com/manage/monitoring/split-testing/).
+Sources, read 2026-12-08: [DPA](https://www.netlify.com/pdf/netlify-dpa.pdf), [DPF entry](https://www.dataprivacyframework.gov/participant/6208), [functions region](https://docs.netlify.com/build/functions/configuration/), [trust center](https://www.netlify.com/trust-center/), [split testing](https://docs.netlify.com/manage/monitoring/split-testing/).
 
 ## Postmark: transactional email
 
 - **Role:** processor. The contracting party is AC PM LLC, part of ActiveCampaign.
 - **Agreement:** the DPA takes effect with the terms the account accepted; nothing to sign. Accounts opened on or after 2024-12-10 have one dated 2025-11-17, and older accounts one dated 2022-05-03.
 - **Transfers:** ActiveCampaign, LLC is DPF-certified (EU-US, UK Extension, Swiss), with AC PM LLC covered. The DPA also incorporates the 2021/914 SCCs.
-- **Where:** the United States: a data centre outside Chicago, and AWS. No EU servers are offered or planned.
+- **Where:** the United States: a data center outside Chicago, and AWS. No EU servers are offered or planned.
 - **Subprocessors:** listed on its EU privacy page.
 - **Retention:** message content, events and metadata are kept 45 days by default, or 7 to 365 days with the retention add-on on some paid plans. Aggregate statistics, hard bounces and spam complaints are kept indefinitely: a bounced address stays on file. The older DPA says data is deleted within 30 days of termination.
 - **Cookies:** none on the product's site.
@@ -122,7 +122,7 @@ Sources, read 2026-12-08: [DPA](https://postmarkapp.com/dpa), [DPF entry](https:
 - **Role:** processor.
 - **Agreement:** the DPA (v6.4, effective 2026-04-03) forms part of the self-serve agreement; nothing to sign.
 - **Transfers:** Cloudflare, Inc. is DPF-certified (EU-US, UK Extension, Swiss). Its DPA also incorporates the 2021/914 SCCs.
-- **Where:** its global network. Choosing regions needs the Data Localization Suite, an Enterprise add-on. Without it, data from cookies is processed in a US data centre.
+- **Where:** its global network. Choosing regions needs the Data Localization Suite, an Enterprise add-on. Without it, data from cookies is processed in a US data center.
 - **Subprocessors:** listed on its GDPR page.
 - **Retention:** no period stated. Data is kept until the agreement ends or it is no longer needed, then deleted or returned.
 - **Cookies:** set on the product's own domain only when that domain is proxied through Cloudflare and the feature is on. Cloudflare calls them strictly necessary.
@@ -157,13 +157,13 @@ Sources, read 2026-12-08: [DPA](https://www.cloudflare.com/cloudflare-customer-d
 
 Sources, read 2026-12-08: [DPA](https://stripe.com/legal/dpa), [DPF entry](https://www.dataprivacyframework.gov/participant/10014), [service providers](https://stripe.com/legal/service-providers), [Stripe.js cookies](https://docs.stripe.com/js/appendix/cookies), [cookie settings](https://stripe.com/cookie-settings), [fraud signals](https://docs.stripe.com/disputes/prevention/advanced-fraud-detection), [Clerk Billing](https://clerk.com/docs/guides/billing/overview).
 
-## Microsoft Clarity: behaviour analytics
+## Microsoft Clarity: behavior analytics
 
 - **Role: its own controller.** Microsoft says Clarity "operates as a data controller". So there is no processing agreement, and the policy names Microsoft as a recipient acting as a controller (owner task 3). EU customers contract with Microsoft Ireland Operations Limited.
 - **Transfers:** Microsoft Corporation is DPF-certified. Microsoft Ireland has SCCs with Microsoft Corporation.
 - **Where:** Microsoft Azure. No region is stated.
 - **Subprocessors:** not stated, which fits its controller role.
-- **Retention:** recordings are kept 30 days, labelled or favourited ones 9 months, and heatmaps and click data 9 months. A random sample of recordings is kept up to 9 months.
+- **Retention:** recordings are kept 30 days, labeled or favorited ones 9 months, and heatmaps and click data 9 months. A random sample of recordings is kept up to 9 months.
 - **Cookies:** none with the project's cookies switched off, the setup `product-analytics` requires. Clarity then sets nothing until it receives a consent signal, and each page view becomes a separate session. With cookies on, it sets the following, which Microsoft calls non-essential, so they need consent (§ Consent and cookie disclosure). It states no lifetimes: read them from the browser test.
 
 | Name | Set on | Purpose |
@@ -183,7 +183,7 @@ Sources, read 2026-12-08: [FAQ](https://learn.microsoft.com/en-us/clarity/faq), 
 - **Role:** processor.
 - **Agreement: only once signed.** The page on its site is a rendering, "not binding on its own". The binding DPA is generated in the PostHog app and signed through PandaDoc, on any plan (owner task 3).
 - **Transfers:** PostHog Inc is DPF-certified (EU-US, UK Extension, Swiss). Its DPA also incorporates the 2021/914 SCCs, Module 2.
-- **Where:** the data centre chosen at sign-up: US Cloud, or EU Cloud in Frankfurt. The DPA says processing also happens in the United States and elsewhere.
+- **Where:** the data center chosen at sign-up: US Cloud, or EU Cloud in Frankfurt. The DPA says processing also happens in the United States and elsewhere.
 - **Subprocessors:** its subprocessor page. The AI ones apply only with AI features on.
 - **Retention:** events are kept a year on the free plan. Paid plans opened since 2026-11-05 default to 2 years, and older paid plans keep 7. Recordings are kept 30 days on the free plan and 90 days pay-as-you-go, longer on higher packages.
 - **Cookies and storage:** none with `cookieless_mode: 'always'` and *Enable cookieless tracking* on in the project, the setup `product-analytics` requires. By default, PostHog stores the visitor's id and session id in `localStorage` and in the cookie `ph_<project token>_posthog`, kept 365 days across subdomains, which needs consent.
@@ -200,15 +200,15 @@ Sources, read 2026-12-08: [DPA](https://posthog.com/dpa), [terms](https://postho
 - **Agreement:** the DPA (effective 2025-02-24) is incorporated into the Commercial Terms; nothing to sign.
 - **Transfers:** Anthropic isn't on the DPF list. Its DPA incorporates the 2021/914 SCCs, with UK and Swiss addenda.
 - **Where:** no EU option. Inference runs anywhere by default, or in the United States when set (`inference_geo: "us"`), and data at rest is stored in the United States.
-- **Subprocessors:** its trust centre.
-- **Retention:** two of Anthropic's pages differed on 2026-12-08. The API docs say prompts and outputs aren't kept by default, except on its covered models, which keep them 30 days. The privacy centre says they are deleted within 30 days. Both say content flagged for a usage-policy review is kept up to 2 years. The privacy centre adds safety classification scores, kept up to 7 years. Batches are kept 29 days, and files uploaded through the Files API until deleted. For messages alone, the policy can promise 30 days at most, plus the flagged-content exception.
+- **Subprocessors:** its trust center.
+- **Retention:** two of Anthropic's pages differed on 2026-12-08. The API docs say prompts and outputs aren't kept by default, except on its covered models, which keep them 30 days. The privacy center says they are deleted within 30 days. Both say content flagged for a usage-policy review is kept up to 2 years. The privacy center adds safety classification scores, kept up to 7 years. Batches are kept 29 days, and files uploaded through the Files API until deleted. For messages alone, the policy can promise 30 days at most, plus the flagged-content exception.
 - **Cookies:** none on the product's site.
 
 ```markdown
 - **Anthropic, PBC**, United States: provides the AI model behind {{agent feature: the feature's name}}. It receives {{Anthropic data: from the payloads of each API the product calls, such as what you type to the agent, the data its tools read, and any files uploaded}}. {{Anthropic retention: from the APIs the product uses. For messages alone, "Anthropic deletes it within 30 days, except content flagged for a usage-policy review, which it keeps up to 2 years". Uploaded files, batches and managed sessions add their own periods and the product's deletion of them (`embedded-agents`)}}. Our agreement with it includes the EU standard contractual clauses.
 ```
 
-Sources, read 2026-12-08: [DPA](https://www.anthropic.com/legal/data-processing-addendum), [data residency](https://platform.claude.com/docs/en/manage-claude/data-residency), [API retention](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention), [privacy centre retention](https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data), [subprocessors](https://trust.anthropic.com/subprocessors).
+Sources, read 2026-12-08: [DPA](https://www.anthropic.com/legal/data-processing-addendum), [data residency](https://platform.claude.com/docs/en/manage-claude/data-residency), [API retention](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention), [privacy center retention](https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data), [subprocessors](https://trust.anthropic.com/subprocessors).
 
 ## Not established on 2026-12-08
 

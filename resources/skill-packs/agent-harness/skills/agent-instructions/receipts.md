@@ -78,7 +78,7 @@ Each heading is a rule from `SKILL.md` or its references, with the case that tau
 
 - `2026-04-18`, a content repository declined four patterns from an external linter for lack of any violation.
 
-## Choose deliberately between a codifiable rule and a judgement principle.
+## Choose deliberately between a codifiable rule and a judgment principle.
 
 - `2026-04-26`, from a critique of over-codification in the same content repository.
 

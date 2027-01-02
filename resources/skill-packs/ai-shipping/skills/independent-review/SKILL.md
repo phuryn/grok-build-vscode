@@ -9,6 +9,8 @@ description: "Before 'ship it', a deploy or release, for 'an independent review'
 
 **A change confined to wording, labels or links may skip the round, with the owner's agreement.** Propose it only when logic, data, permissions and contracts stay the same. Copy that makes a factual claim keeps its round: what the product does, a threshold, a citation, how a method works, legal text. Run the tests that pin the copy and lint or typecheck it. Read the rendered text in both themes, where a JSX line break can leave two words joined.
 
+**A public page without app logic skips the round too, once the owner has agreed to that path.** Its author checks every changed fact against the code or the plan settings, and looks at the page. The round stays when the change touches anything the app also uses, a price or limit itself, or a promise in legal text, and when the push or release carries any other work. Apply `release-gate` § Stage and phase close for what the path takes and where it ends. Where this skill names the wording exception, this path counts too.
+
 **After a compaction, load this skill again before you go on.** Claude Code puts back only a long skill's first part, and the end of Triage and the stopping rule are past it.
 
 ## Reviewer selection and isolation
@@ -21,7 +23,7 @@ description: "Before 'ship it', a deploy or release, for 'an independent review'
 
 **A repository ranks its reviewers; it cannot rule out a review.** When a named reviewer cannot meet the isolation bar, open `references/reviewer-clis.md`.
 
-**Apply one bar to every reviewer, including a repository's named reviewer.** Require a fresh session that never saw the build, never a resume, fork or subagent of it: the reviewer must not inherit the builder's beliefs. Use read-only tools only, no MCP servers or connectors, memory off, and `high` or `xhigh` effort. Switch off project and user instructions where the CLI allows. Name everything that cannot be switched off in the round's report.
+**Apply one bar to every reviewer, including a repository's named reviewer.** Require a fresh session that never saw the build, never a resume, fork or subagent of it: the reviewer must not inherit the builder's beliefs. Use read-only tools only, no MCP servers or connectors, memory off, and `high` or `xhigh` effort. One exception to read-only: on Linux where Codex's sandbox can't start, a Codex round the user has recorded that choice for, run by the wrapper, which compares the repository before and after. Switch off project and user instructions where the CLI allows. Name everything that cannot be switched off in the round's report.
 
 A sandbox flag alone is insufficient. The wrapper prints what still loads. For each CLI's controls, observed limitations and manual setup, read `references/reviewer-clis.md`.
 
@@ -33,7 +35,7 @@ Where repository instructions say nothing, use these defaults. Ask when a defaul
 
 ## When
 
-- **Review before every release, however green the tests are.** A release without an independent pass is not a release.
+- **Review before every release, however green the tests are.** A release without an independent pass is not a release. Only one made up of public-page work alone is excepted (above).
 - **Review before every push to a branch that deploys.** When users receive the push, "just push it" requires a round first, subject to the wording exception above. The push closes any round (§ Keep the subject still).
 - Before the first push, open `references/subject-scope.md` to check the destination.
 - **Review again after fixing anything a round found.** A fix is unreviewed code, and fixes produce the worst defects. Never report readiness from a round you fixed anything after, however small or confident the fix.
@@ -82,7 +84,7 @@ S="<a scratch directory>"
 python <skill dir>/scripts/review.py \
      --brief "$S/review-NNN-brief.md" --cwd <repo> \
      --subject "<range>" --out "$S/review-NNN.md" < /dev/null
-echo "exit=$?"   # 2: failed round (length or Codex event checks); 3: the reviewer is out of usage
+echo "exit=$?"   # 2: failed round (length or Codex event checks); 3: the reviewer can't run here or is out of usage
 ```
 
 With `--out`, Codex also saves `<out>.events.jsonl`, recording what the reviewer read and ran; treat it like the report and never commit it.

@@ -107,7 +107,7 @@ Every schema change reached each database through a repository migration. No cli
 ## When something is learned
 
 - **Keep general Supabase lessons here with their receipts.** Include the date, what happened, the product named by kind.
-- **Date platform behaviour because Supabase changes without notice.** For a fact in `SKILL.md`, put the date under its rule in `receipts.md`. Under `references/`, keep the date inline. When a fact changes, correct the line and never leave the old one beside the new.
+- **Date platform behavior because Supabase changes without notice.** For a fact in `SKILL.md`, put the date under its rule in `receipts.md`. Under `references/`, keep the date inline. When a fact changes, correct the line and never leave the old one beside the new.
 - **Keep product-specific facts in its own environments doc.** Include its refs, its Postgres majors, its ledger receipts.
 
 **Write to the product's own records, whatever it calls them.** Integration notes hold each provider's configuration, as set and as last verified. The environments doc holds project identities, applied migrations and a dated environment-event log. The permissions doc records who may do what and how the database enforces it. The backlog holds deferred work, each with its reason and reopening trigger.

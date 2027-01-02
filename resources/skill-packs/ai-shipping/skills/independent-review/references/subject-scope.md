@@ -13,7 +13,7 @@ A range too large for one round is split, never shortened, in one of two ways:
 
 ## Untracked files and generated docs
 
-The wrapper inlines every untracked file under 200 KB, including its content. An untracked symlink is named and never followed, since its target may sit outside the checkout. The cap is per file. A directory of small generated files therefore goes in whole: copied data, fixtures, scratch output or build artefacts without ignore rules. The turn cap rises to fit it. For anything outside the change, delete only what this session generated; otherwise `.gitignore` it or ask the owner before the round. A subject much longer than the diff's `--stat` suggests usually signals this. The wrapper warns when untracked files add more than 20,000 lines or most of a subject over 5,000, and never refuses.
+The wrapper inlines every untracked file under 200 KB, including its content. An untracked symlink is named and never followed, since its target may sit outside the checkout. The cap is per file. A directory of small generated files therefore goes in whole: copied data, fixtures, scratch output or build artifacts without ignore rules. The turn cap rises to fit it. For anything outside the change, delete only what this session generated; otherwise `.gitignore` it or ask the owner before the round. A subject much longer than the diff's `--stat` suggests usually signals this. The wrapper warns when untracked files add more than 20,000 lines or most of a subject over 5,000, and never refuses.
 
 Give generated docs as context for code questions, not review subject; prose can exhaust a round that fits the code and tests.
 
