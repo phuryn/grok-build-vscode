@@ -623,6 +623,7 @@ html, body {
 .rail-session.open {
   background: var(--rail-selection-bg);
 }
+.rail-session:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: -2px; }
 
 .provider-glyph {
   width: 14px;
@@ -646,7 +647,7 @@ html, body {
 }
 .rail-session-branch { display: inline-flex; flex: 0 0 auto; color: var(--vscode-descriptionForeground); }
 .rail-session-branch svg { width: 12px; height: 12px; }
-.rail-session.active .rail-session-branch { color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground)); opacity: 0.85; }
+.rail-session.active .rail-session-branch { color: var(--vscode-foreground); opacity: 0.85; }
 
 .rail-session-repo {
   flex: 0 1 auto;

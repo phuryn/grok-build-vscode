@@ -1811,6 +1811,8 @@ a.pr-open:hover {
   background: var(--vscode-list-inactiveSelectionBackground, var(--vscode-list-hoverBackground)); color: var(--vscode-foreground);
   outline: 1px solid var(--vscode-contrastActiveBorder, transparent); outline-offset: -1px;
 }
+/* The line above replaces the browser's own focus ring, so name one. */
+.toolbar-popover-item.active:focus-visible, .repo-row.selected:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: -2px; }
 /* textLink, not button-background. `button.background` is a SURFACE colour and
    is only legible with `button.foreground` painted on it: VS Code's Dark High
    Contrast theme sets it to pure BLACK, so a bare check mark in it disappears
@@ -7344,7 +7346,7 @@ body.remote-worktree-files #messages a:not([href^="http"]):not([href^="#"]) {
   white-space: nowrap;
 }
 .history-row.active .history-row-name {
-  color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground));
+  color: var(--vscode-foreground);
 }
 /* Worktree marker ÔÇö a git-branch icon in muted gray (the same color as the
    gear-menu worktree icons), vertically centered with the title. A TYPE marker,
@@ -7356,7 +7358,7 @@ body.remote-worktree-files #messages a:not([href^="http"]):not([href^="#"]) {
   color: var(--vscode-descriptionForeground);
 }
 .history-row-branch svg { width: 13px; height: 13px; display: block; }
-.history-row.active .history-row-branch { color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground)); opacity: 0.85; }
+.history-row.active .history-row-branch { color: var(--vscode-foreground); opacity: 0.85; }
 .history-action-btn.disabled, .history-action-btn:disabled { opacity: 0.3; cursor: default; }
 /* Gear-menu Session items: a muted leading icon (fork / rewind / branch) so the
    whole section reads as one consistent group. Icon is a marker, not an accent. */
@@ -8806,7 +8808,7 @@ body.host-wait-visible .gfp-panel.gfp-overlay { bottom: var(--host-wait-height, 
 }
 .history-row .rail-recent-title, .history-row-txt { font-size: var(--rail-row-font-size); font-weight: 400; }
 .history-row .rail-recent-meta { margin: 0; font-size: var(--rail-meta-font-size); }
-.history-row.active .rail-recent-meta { color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground)); }
+.history-row.active .rail-recent-meta { color: var(--vscode-foreground); }
 .history-row-actions { flex: none; }
 .history-row:focus-within .history-row-actions { opacity: 1; }
 .history-row:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: -2px; }

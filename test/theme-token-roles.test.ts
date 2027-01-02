@@ -91,5 +91,15 @@ describe("VS Code colour tokens are used in the role they were defined for (#139
         .filter((selector) => !cursor.test(selector));
       expect(offenders).toEqual([]);
     });
+
+    it(`${name}: a grey chosen row never takes the text colour meant for the blue one`, () => {
+      // Light+ makes that text white, which vanishes on the pale grey.
+      const offenders = declarations(css)
+        .filter((d) => d.prop === "color" && /--vscode-list-activeSelectionForeground/.test(d.value))
+        .map((d) => d.block.slice(0, d.block.indexOf("{")).trim())
+        .filter((selector) => /\.(history-row|toolbar-popover-item|repo-row|settings-nav-item|gfp-seg)/.test(selector)
+          || (name.includes("projects-rail") && /rail-session/.test(selector)));
+      expect(offenders).toEqual([]);
+    });
   }
 });
