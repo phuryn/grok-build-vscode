@@ -1,5 +1,20 @@
 # Changelog
 
+## 5.8.0 — 2027-01-02
+
+**Calmer phone screens, and one word for a chat.**
+
+### Changed
+
+- On a phone, your chats fill the screen: start one from the box at the bottom, go back with the arrow, and find Projects, Machines and Settings in the ⋯ menu.
+- Menus, questions and the setup steps have fewer lines and boxes, and what you selected is grey in every theme.
+- The ring shows your weekly limit where the agent reports one. Tap it for the context and the other limits.
+- The app says "chat" everywhere instead of session or conversation, and History is now **Chats in this project**.
+
+### Fixed
+
+- A photo you add while a new chat opens goes into that chat.
+
 ## 5.7.0 — 2027-01-02
 
 **Update AFK Pilot on your own server from your phone, and a calmer phone.**
