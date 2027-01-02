@@ -2151,7 +2151,7 @@ suite("repo selection: isolated per remote tab, workspace-local in VS Code", () 
 
     assert.ok(posts.some((p) =>
       p.msg?.type === "hostNotice" &&
-      p.msg.text === "That conversation is no longer focused — nothing was changed." &&
+      p.msg.text === "That chat is no longer focused — nothing was changed." &&
       p.clientIds?.length === 1 &&
       p.clientIds[0] === "fork-stale"
     ));
@@ -2196,7 +2196,7 @@ suite("repo selection: isolated per remote tab, workspace-local in VS Code", () 
     const refusals = posts.filter((p) =>
       p.dest === "local" &&
       p.msg?.type === "hostNotice" &&
-      p.msg.text === "That conversation is no longer focused — nothing was changed."
+      p.msg.text === "That chat is no longer focused — nothing was changed."
     );
     assert.strictEqual(refusals.length, 2);
     assert.ok(!posts.some((p) => p.dest === "remote"));

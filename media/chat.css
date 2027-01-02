@@ -6962,7 +6962,7 @@ body.dragging { outline: 2px dashed var(--vscode-focusBorder); outline-offset: -
   border: 1px solid var(--vscode-focusBorder, var(--vscode-editorWidget-border));
   border-radius: 8px;
   margin: 0 0 8px;
-  background: var(--vscode-textBlockQuote-background, rgba(86, 156, 214, 0.08));
+  background: var(--vscode-textBlockQuote-background, rgba(127, 127, 127, 0.08));
 }
 .session-superseded-title {
   margin: 0;
@@ -7008,7 +7008,7 @@ body.dragging { outline: 2px dashed var(--vscode-focusBorder); outline-offset: -
   border: 1px solid var(--vscode-inputValidation-warningBorder, var(--vscode-editorWidget-border));
   border-radius: 8px;
   margin: 0 0 8px;
-  background: var(--vscode-inputValidation-warningBackground, var(--vscode-textBlockQuote-background, rgba(86, 156, 214, 0.08)));
+  background: var(--vscode-inputValidation-warningBackground, var(--vscode-textBlockQuote-background, rgba(127, 127, 127, 0.08)));
 }
 .provider-signin-title {
   margin: 0;
@@ -7095,7 +7095,7 @@ body.session-superseded .msg-fork-btn {
   margin: 4px 0;
   border: 1px solid var(--vscode-editorWidget-border);
   border-radius: var(--radius);
-  background: var(--vscode-textBlockQuote-background, rgba(86, 156, 214, 0.08));
+  background: var(--vscode-textBlockQuote-background, rgba(127, 127, 127, 0.08));
 }
 .plan-notice svg { flex-shrink: 0; opacity: 0.8; }
 
