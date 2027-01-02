@@ -9885,6 +9885,10 @@
     // Identity echoes can arrive after another gesture. Only the correlated
     // New reply may bind its draft; ordinary frames cannot guess which New.
     if (pendingComposerDrafts.has(composerSessionId)) {
+      if (pendingNewOpen?.boundSessionId === sessionId) {
+        bindComposerDraft(composerSessionId, sessionId);
+        return;
+      }
       // A host that predates that reply never sends it. There, the first
       // identity that can only be the conversation the New created binds it.
       if (!(state.hostCaps && state.hostCaps.composerDraftSession)
@@ -9903,14 +9907,22 @@
 
   function bindComposerDraft(draftId, sessionId) {
     const { projectKey, recoveryKey } = pendingComposerDrafts.get(draftId) || {};
-    if (!sessionId || !pendingComposerDrafts.delete(draftId)) return;
-    chatSecrets?.moveDraft(draftId, sessionId);
+    if (!sessionId || !pendingComposerDrafts.has(draftId)) return;
     const settlesNew = pendingNewOpen && pendingNewOpen.draftId === draftId;
     if (settlesNew) {
       pendingNewOpen.boundSessionId = sessionId;
+      // The reply and the checkout name can arrive in either order. Neither
+      // alone authorizes a first message in the project chosen on the phone.
+      if (pendingNewOpen.phoneNew && pendingNewOpen.projectSelect) {
+        const name = state.sessionName;
+        if (name?.sessionId !== sessionId || name.hasHistory || name.newChat === false ||
+            !sameCwd(name.cwd, pendingNewOpen.repoCwd)) return;
+      }
       pendingNewOpen = null;
       if (!state.railTransition && !newComposerHold && !localOpening) clearRailTransitionTimer();
     }
+    pendingComposerDrafts.delete(draftId);
+    chatSecrets?.moveDraft(draftId, sessionId);
     if (composerSessionId === draftId) {
       composerSessionId = sessionId;
       composerLoadDraft = null;
@@ -9964,6 +9976,7 @@
 
   function startRailTransition(fields) {
     firstPhonePage = false;
+    if (phonePage() && fields.kind === "new") stopVoiceForManualSend();
     if (phonePage() && document.body.classList.contains("rail-open")) window.grokPhoneNavigation.chat();
     if (editorChat) return; // The host binding commits editor navigation.
     setOpeningChat(fields.kind === "resume" ? fields.sessionId : null);
@@ -9982,7 +9995,9 @@
     const deadline = Date.now() + RAIL_TRANSITION_ACKED_TIMEOUT_MS;
     const previousRemembered = rememberedRemoteSession ||
       (state.railTransition || pendingNewOpen)?.previousRemembered;
+    if (pendingNewOpen?.phoneNew && composerNewDraftKey) pendingComposerDrafts.delete(pendingNewOpen.draftId);
     pendingNewOpen = null;
+    if (state.sessionContinuedIn && fields.kind === "resume") renderSessionSupersededBanner();
     state.railTransition = { token, previousRemembered, previousComposerId: composerSessionId,
       previousNewDraftKey: composerNewDraftKey, ...fields };
     // Separate from the transition on purpose. The transition is a UI state and
@@ -10041,6 +10056,10 @@
       // A phone can raise the keyboard only in the gesture that requested New.
       if (phonePage() && !fields.fromProjectSheet) {
         state.railTransition.phoneNew = true;
+        // Own the text from the tap. Ordinary draft switching parks it for a
+        // retry even if a different chat (or no chat) is active on refusal.
+        if (!fields.carryDraft && recoveryKey) restoreProjectComposerDraft(recoveryKey);
+        if (state.sessionContinuedIn) renderSessionSupersededBanner();
         input.focus({ preventScroll: true });
       }
     } else {
@@ -10138,25 +10157,19 @@
       state.repoSwitchPending = false;
       renderRepoChip();
     }
-    // On the phone, Back can already have returned to Chats. Preserve
-    // typing for a retry in the existing New draft for this project.
-    // Carrying it back into the previous conversation would mix two drafts.
-    // A waiting send returned by the transport still follows its original chat.
-    const retryKey = t.phoneNew && !t.carryDraft && handedBackFrom !== t.draftId && composerSessionId === t.draftId &&
-      state.activeSessionId && state.activeSessionId === t.previousSessionId &&
-      pendingComposerDrafts.get(t.draftId)?.recoveryKey;
-    if (retryKey && composerWireText()) restoreProjectComposerDraft(retryKey);
-    const keepOpenDraft = !retryKey && t.kind === "new"
+    const parkProject = t.phoneNew && composerSessionId === t.draftId && composerNewDraftKey && handedBackFrom !== t.draftId;
+    const keepOpenDraft = !parkProject && t.kind === "new"
       && (composerSessionId === t.draftId || composerSessionId === t.boundSessionId);
-    if (t.kind === "new" && !t.expectsDraftReply) pendingComposerDrafts.delete(t.draftId);
+    if (t.kind === "new" && (parkProject || !t.expectsDraftReply)) pendingComposerDrafts.delete(t.draftId);
     composerExpectedSessionId = null;
-    if (state.activeSessionId || keepOpenDraft) {
+    if (state.activeSessionId || keepOpenDraft || parkProject) {
       switchComposerDraft(state.activeSessionId, false, true, keepOpenDraft);
       if (composerSessionId === t.previousComposerId && t.previousNewDraftKey) {
         restoreProjectComposerDraft(t.previousNewDraftKey);
       }
-      if (keepOpenDraft || retryKey) saveComposerDrafts();
+      if (keepOpenDraft || parkProject) saveComposerDrafts();
     }
+    if (t.phoneNew && state.sessionContinuedIn) renderSessionSupersededBanner();
     if (!rememberedRemoteSession && t.previousRemembered && t.previousRemembered.id === state.activeSessionId) {
       saveRememberedRemoteSession(t.previousRemembered);
     }
@@ -10698,6 +10711,7 @@
 
   function showChatList(open) {
     firstPhonePage = false;
+    if (open) stopVoiceForManualSend();
     if (!open) listScroll = $("rail-scroll").scrollTop;
     layoutChatList();
     if (open) {
@@ -13421,7 +13435,9 @@
     if (!current?.available || (carryDraft && state.railIdentityUnknown)) return;
     reportRailInteraction("new");
     if (closeDrawer) closeProjectsDrawer();
-    if (!fromProjectSheet && sameCwd(current.cwd, state.selectedRepoCwd)) {
+    // The phone's selected catalog can still predate the resume just left.
+    const explicitProject = fromProjectSheet || (phonePage() && state.hostCaps?.newSessionInProject);
+    if (!explicitProject && sameCwd(current.cwd, state.selectedRepoCwd)) {
       beginNewSession(carryDraft);
       return;
     }
@@ -19960,7 +19976,7 @@ ${fullText}`
   /** Nothing can be written here: another tab holds this conversation, or it
    *  continued in another one. */
   function composerClosed() {
-    return !!state.sessionSuperseded || !!state.sessionContinuedIn;
+    return !!state.sessionSuperseded || (!!state.sessionContinuedIn && !pendingNewOpen?.phoneNew);
   }
 
   /** The host names, on every sessionName, the conversation this one continued
@@ -19978,7 +19994,7 @@ ${fullText}`
 
   function renderSessionSupersededBanner() {
     let el = document.getElementById("session-superseded-banner");
-    const continued = !state.sessionSuperseded && state.sessionContinuedIn;
+    const continued = !state.sessionSuperseded && composerClosed() && state.sessionContinuedIn;
     if (compactComposer) {
       donutEl.hidden = composerClosed();
       if (donutEl.hidden && !contextPopover.hidden) closePopovers();
@@ -27191,7 +27207,8 @@ ${fullText}`
   // Cancel and manual Send/Queue discard capture and block any in-flight
   // result from changing the draft. The mic button's Stop finalizes capture.
   function stopVoiceForManualSend() {
-    if (state.mic === "idle") return;
+    // An idle echo from the host can precede the browser's permission answer.
+    if (state.mic === "idle" && !remoteMicStart && !remoteMic) return;
     const museTranscribing = state.mic === "transcribing" && state.voiceRecordingBackend === "muse";
     state.mic = "idle";
     clearVoiceInsertion();
