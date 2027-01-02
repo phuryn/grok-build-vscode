@@ -614,8 +614,10 @@ html, body {
   color: var(--vscode-list-inactiveSelectionForeground, var(--vscode-foreground));
 }
 .rail-session.active {
-  --rail-selection-bg: var(--vscode-list-activeSelectionBackground);
-  color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground));
+  --rail-selection-bg: var(--vscode-list-inactiveSelectionBackground, var(--rail-hover-bg));
+  color: var(--vscode-foreground);
+  outline: 1px solid var(--vscode-contrastActiveBorder, transparent);
+  outline-offset: -1px;
 }
 .rail-session.active,
 .rail-session.open {
@@ -973,10 +975,7 @@ html, body {
   opacity: 0.9;
 }
 .add-project-label {
-  font-size: 10.5px;
-  text-transform: uppercase;
-  letter-spacing: 0.07em;
-  font-weight: 600;
+  font-size: var(--rail-meta-font-size);
   color: var(--vscode-descriptionForeground, currentColor);
   margin-top: 4px;
 }

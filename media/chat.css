@@ -1805,7 +1805,12 @@ a.pr-open:hover {
   .toolbar-popover-item:hover { background: var(--vscode-list-hoverBackground); }
   .toolbar-popover-item:hover .mode-item-label { color: var(--vscode-list-hoverForeground, var(--vscode-foreground)); }
 }
-.toolbar-popover-item.active { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground)); }
+/* What is chosen is a neutral fill, as VS Code paints a selection without focus.
+   Its focused selection is blue, which here would read as an action. */
+.toolbar-popover-item.active, .repo-row.selected, .history-row.active {
+  background: var(--vscode-list-inactiveSelectionBackground, var(--vscode-list-hoverBackground)); color: var(--vscode-foreground);
+  outline: 1px solid var(--vscode-contrastActiveBorder, transparent); outline-offset: -1px;
+}
 /* textLink, not button-background. `button.background` is a SURFACE colour and
    is only legible with `button.foreground` painted on it: VS Code's Dark High
    Contrast theme sets it to pure BLACK, so a bare check mark in it disappears
@@ -6548,10 +6553,7 @@ body.dragging { outline: 2px dashed var(--vscode-focusBorder); outline-offset: -
 /* "Grok is asking" / "You answered" reads as a small label so the question
    itself is the prominent line. */
 .card.question .card-title {
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: var(--rail-meta-font-size);
   color: var(--vscode-descriptionForeground);
 }
 .card .question-block { display: flex; flex-direction: column; gap: 6px; }
@@ -7171,10 +7173,7 @@ body.remote-worktree-files #messages a:not([href^="http"]):not([href^="#"]) {
 }
 .plan-verdict-label {
   margin-top: 6px;
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
+  font-size: var(--rail-meta-font-size);
   color: var(--vscode-descriptionForeground);
 }
 .plan-verdict-label.plan-verdict-approved { color: var(--vscode-charts-green, #4ec9b0); }
@@ -7193,8 +7192,7 @@ body.remote-worktree-files #messages a:not([href^="http"]):not([href^="#"]) {
   align-items: center;
   border-radius: 4px;
 }
-.repo-row:hover { background: var(--vscode-list-hoverBackground); }
-.repo-row.selected { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground)); }
+.repo-row:not(.selected):hover { background: var(--vscode-list-hoverBackground); }
 .repo-row.unavailable { opacity: 0.62; }
 .repo-row-main {
   flex: 1;
@@ -7330,8 +7328,7 @@ body.remote-worktree-files #messages a:not([href^="http"]):not([href^="#"]) {
   border-radius: 4px;
   cursor: pointer;
 }
-.history-row:hover { background: var(--vscode-list-hoverBackground); }
-.history-row.active { background: var(--vscode-list-activeSelectionBackground); }
+.history-row:not(.active):hover { background: var(--vscode-list-hoverBackground); }
 .history-row-main { flex: 1; min-width: 0; }
 .history-row-name {
   font-size: 13px;
@@ -8135,10 +8132,7 @@ body.vscode-light :is(.preview-overlay, .code-block.has-language) {
   opacity: 0.9;
 }
 .add-project-label {
-  font-size: 10.5px;
-  text-transform: uppercase;
-  letter-spacing: 0.07em;
-  font-weight: 600;
+  font-size: var(--rail-meta-font-size);
   color: var(--vscode-descriptionForeground, currentColor);
   margin-top: 4px;
 }

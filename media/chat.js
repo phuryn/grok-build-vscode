@@ -3175,7 +3175,7 @@
     fill.style.setProperty("--context-fill", contextFullnessColor(pct));
     bar.appendChild(fill);
     lead.appendChild(bar);
-    if (!current) {
+    if (!current && windows.length) {
       const shown = document.createElement("div");
       shown.className = "ring-source";
       shown.textContent = l10n("Shown in the ring.");

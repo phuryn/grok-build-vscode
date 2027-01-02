@@ -4364,16 +4364,27 @@
         back.type = "button";
         back.className = "settings-back";
         back.setAttribute("aria-label", l10n("Back to app"));
-        const arrow = document.createElement("span");
-        arrow.className = "settings-back-arrow";
-        arrow.setAttribute("aria-hidden", "true");
-        arrow.textContent = "←";
-        const backLabel = document.createElement("span");
-        backLabel.className = "settings-back-label";
-        backLabel.textContent = l10n("Back to app");
-        back.append(arrow, backLabel);
         back.onclick = (e) => { e.stopPropagation(); onClose(); };
-        nav.appendChild(back);
+        if (phoneNav) {
+          // The same arrow as every other phone page (touchPageHeader in chat.js).
+          back.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5m7-7-7 7 7 7"/></svg>`;
+          const title = document.createElement("h2");
+          title.textContent = l10n("Settings");
+          const header = document.createElement("div");
+          header.className = "settings-phone-header";
+          header.append(back, title);
+          nav.appendChild(header);
+        } else {
+          const arrow = document.createElement("span");
+          arrow.className = "settings-back-arrow";
+          arrow.setAttribute("aria-hidden", "true");
+          arrow.textContent = "←";
+          const backLabel = document.createElement("span");
+          backLabel.className = "settings-back-label";
+          backLabel.textContent = l10n("Back to app");
+          back.append(arrow, backLabel);
+          nav.appendChild(back);
+        }
       }
       const searchWrap = document.createElement("div");
       searchWrap.className = "settings-search-wrap";
