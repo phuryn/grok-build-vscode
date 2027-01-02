@@ -7,6 +7,7 @@ import electronExe from "electron";
 import { _electron as electron } from "playwright";
 import { buildQaFixture } from "./qa-fixture.mjs";
 import { hostMsg } from "./desk-stick-to-bottom.mjs";
+import { checkOptionCentres } from "./setup-option-centres.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const verification = join(root, ".verification", "project-import");
@@ -184,6 +185,7 @@ try {
       };
     });
     assert.ok(geometry.fits, "The review fits inside the main column");
+    await checkOptionCentres(card);
     assert.ok(geometry.titleVisible, "The review title fits in the visible area");
     assert.ok(geometry.contentVisible, "The review footer leaves the last line visible");
     assert.ok(geometry.primaryVisible, "The primary action fits in the visible area");

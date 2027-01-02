@@ -659,7 +659,7 @@
 
   // Recent, Pinned, History and the project tree share the same identity.
   // An omitted project means the containing project heading already names it.
-  function appendSessionIdentity(row, { mark, label, branch, project, time, agent, dot, draft, history = false }) {
+  function appendSessionIdentity(row, { mark, label, branch, project, time, agent, dot, draft, history = false, phone = false }) {
     const inProject = project === undefined;
     row.classList.add("session-identity");
     if (!history) row.classList.add(inProject ? "rail-session-in-project" : "rail-session-recent");
@@ -685,7 +685,7 @@
     }
     const slot = document.createElement("span");
     slot.dataset.sessionDot = row.dataset.sessionId;
-    if (project) {
+    if (!phone && project) {
       slot._separator = document.createTextNode("");
       subtitle.appendChild(slot._separator);
     }
@@ -697,12 +697,16 @@
       const date = new Date(time);
       when.dateTime = date.toISOString();
       when.title = date.toLocaleString();
-      slot._time = when;
+      if (phone) subtitle.append(project ? " · " : "", when);
+      else slot._time = when;
     }
     paintSessionState(slot, dot, draft);
-    subtitle.appendChild(slot);
     text.append(title, subtitle);
-    row.append(agent, text);
+    if (phone) row.append(text, slot);
+    else {
+      subtitle.appendChild(slot);
+      row.append(agent, text);
+    }
     return subtitle;
   }
 

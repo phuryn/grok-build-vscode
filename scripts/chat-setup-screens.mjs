@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright";
+import { checkOptionCentres } from "./setup-option-centres.mjs";
 
 const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
 const messagesMarkup = /<main id="messages" class="messages">[\s\S]*?<\/main>/;
@@ -178,6 +179,7 @@ try {
           return sizes.size;
         }), 2, `${width} ${theme}: the first step uses one main and one secondary text size`);
         await page.screenshot({ path: join(out, `${width}-${theme}-step-1.png`) });
+        await checkOptionCentres(card);
 
         if (phone) {
           // A phone keyboard leaves little room: the footer must follow the choices, not cover them.
@@ -228,6 +230,7 @@ try {
         assert.equal(await card.locator('input[value="summary"]').isChecked(), true);
         await checkLayout(2);
         await page.screenshot({ path: join(out, `${width}-${theme}-step-2.png`) });
+        await checkOptionCentres(card);
         const layout = () => card.evaluate(card =>
           [...card.querySelectorAll(".chat-setup-detail .question-option, .chat-setup-preview, .chat-setup-footer")]
             .map(el => el.getBoundingClientRect().toJSON()));
@@ -279,6 +282,32 @@ try {
           purposeChanged: false, detailChanged: true, ...(phone ? { applyHostPreferences: true } : {}),
         });
         assert.equal(messages[3].text, "Write a test for this project.");
+        // The same app purpose can be changed later from Add on non-rail clients.
+        // Read rendered text so CSS capitals can't pass on sentence-case strings.
+        const checkHeadings = async (menu, expected) => {
+          const headings = page.locator(`${menu} .popover-section:visible`);
+          assert.ok((await headings.allInnerTexts()).includes(expected), `${menu}: expected ${expected}`);
+          assert.ok(await headings.evaluateAll(rows => rows.every(el => {
+            const style = getComputedStyle(el);
+            return style.textTransform === "none" && style.fontWeight === "400"
+              && style.fontSize === style.getPropertyValue("--rail-meta-font-size").trim()
+              && style.borderTopWidth === "0px"
+              && (!el.previousElementSibling || parseFloat(style.marginTop) > 0);
+          })), `${menu}: headings use secondary text and spacing`);
+        };
+        if (!phone) {
+          await page.locator("#add-btn").click();
+          await checkHeadings("#add-popover", "Use this app for");
+          await page.keyboard.press("Escape");
+        }
+        await page.evaluate(() => {
+          for (const data of [
+            { type: "contextUsage", used: 100, window: 10000 },
+            { type: "subscriptionUsage", windows: [] },
+          ]) window.dispatchEvent(new MessageEvent("message", { data }));
+        });
+        await page.locator("#donut").click();
+        await checkHeadings("#context-popover", "Subscription usage · account");
         console.log(`${width} ${theme}: setup layout and send passed`);
       } finally {
         await context.close();

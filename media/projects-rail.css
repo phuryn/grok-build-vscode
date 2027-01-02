@@ -761,9 +761,7 @@ html, body {
 .rail-menu-chevron svg { width: 14px; height: 14px; }
 .rail-menu-sep {
   flex: none;
-  height: 1px;
-  margin: 3px 6px;
-  background: var(--vscode-panel-border);
+  height: var(--rail-control-gap);
 }
 
 /* Project colour swatch picker — fixed under <body> like .rail-menu so the

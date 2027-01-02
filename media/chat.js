@@ -352,6 +352,12 @@
     remoteTabToken = replacement;
     if (remoteDraftStorageKey) {
       try { sessionStorage.removeItem(remoteDraftStorageKey); } catch (_) {}
+      if (listStorageKey) {
+        try { sessionStorage.removeItem(listStorageKey); } catch (_) {}
+        cancelListSend();
+        loadListDraft(replacement);
+        if (parkedChat) parkedChat.text = "";
+      }
       remoteDraftStorageKey = "grok.remote.composerDrafts:" + replacement + ":" + REMOTE_STORAGE_SUFFIX;
       composerDrafts.clear();
       composerNewDraftKey = null;
@@ -594,6 +600,7 @@
 
   const $ = (id) => document.getElementById(id);
   const messagesEl = $("messages");
+  let parkedChat = null, listSend = null, listStorageKey, listLoaded = false;
   const input = $("input");
   let launchSend = IS_DESKTOP_CLIENT && !IS_REMOTE ? input.launchSend : null;
   if (launchSend) input.onkeydown = null;
@@ -4856,6 +4863,7 @@
     gearPopover.innerHTML = "";
     gearPopover.classList.remove("popover-centered");
 
+    if (phonePage()) phoneDestinations();
     renderGearApp();
     renderProviderAccounts();
   }
@@ -5051,6 +5059,7 @@
   }
 
   function newChatControlsLocked() {
+    if (parkedChat) return false;
     return !!(state.busy || state.startupStatus || worktreeRequest || state.railTransition || identityRestoring());
   }
 
@@ -5641,7 +5650,7 @@
     let models = state.availableModels.length
       ? state.availableModels
       : [{ modelId: state.currentModelId || "grok-build", name: state.currentModelId || "grok-build", defaultImplied: true }];
-    const hasConversation = visibleUserBubbleCount() > 0 || !!state.sessionName?.hasHistory;
+    const hasConversation = !parkedChat && (visibleUserBubbleCount() > 0 || !!state.sessionName?.hasHistory);
     const canContinue = hasConversation && state.providerContinuation && (state.activeProvider !== "vibe" || state.vibeContinuation);
     if (hasConversation && !state.vibeContinuation && state.activeProvider !== "vibe") models = models.filter(model => model.provider !== "vibe");
     if (hasConversation && !canContinue) {
@@ -6261,7 +6270,7 @@
       btn.className = "rail-update-btn";
       // After gear (first child), before theme toggle (last → margin-left auto).
       const gear = document.getElementById("rail-gear-btn");
-      if (gear && gear.nextSibling) foot.insertBefore(btn, gear.nextSibling);
+      if (gear?.parentElement === foot && gear.nextSibling) foot.insertBefore(btn, gear.nextSibling);
       else if (gear) foot.appendChild(btn);
       else foot.insertBefore(btn, foot.firstChild);
     }
@@ -6618,6 +6627,7 @@
   }
 
   function modelSelectionLocked() {
+    if (parkedChat) return !currentModel() && !state.onlyOtherAgents;
     if (newComposerHold || composerSelectionLocked()) return true;
     if (state.activeProvider === "grok" && (state.busy || state.contextWindowSelection?.changing)) return true;
     return state.busy || (!currentModel() && !state.onlyOtherAgents) || (state.providersKnown
@@ -6625,7 +6635,7 @@
   }
 
   function effortSelectionLocked() {
-    if (!state.busy) return modelSelectionLocked();
+    if (parkedChat || !state.busy) return modelSelectionLocked();
     const model = currentModel();
     // An older host would run a live setter or even restart on this message.
     return !state.hostCaps?.nextTurnEffort || composerSelectionLocked() || state.startingPhase || state.startupStatus
@@ -6783,6 +6793,11 @@
       message = { type: "setEffort", level };
     }
     if (!message || !commit) return false;
+    if (parkedChat) {
+      listDraft.picks = pickerValues();
+      storeListDraft();
+      return true;
+    }
     // activeSessionId can still name the chat being left.
     if (localOpening) {
       localOpening.send = null;
@@ -6891,7 +6906,7 @@
     const locked = effortSelectionLocked();
     const preview = (level) => {
       if (effortSelectionLocked()) return;
-      if (state.busy) {
+      if (!parkedChat && state.busy) {
         if (!level || !model.reasoningEfforts.includes(level) || level === effectiveEffort()) return;
         effortBaseline = effortPending = null;
         state.nextEffort = level;
@@ -7003,7 +7018,7 @@
       const planRecheckable = planUnavailable && state.planModeRecheckable;
       const hostReason = Object.hasOwn(state.disabledModes, id) ? state.disabledModes[id] : "";
       const disabled = !!hostReason || !!meta.disabled || (planUnavailable && !planRecheckable) ||
-        (modeSelectionLocked() || (id === "autoReview" && (!state.activeSessionId || state.busy ||
+        (modeSelectionLocked() || (id === "autoReview" && !parkedChat && (!state.activeSessionId || state.busy ||
           visibleUserBubbleCount() > 0)));
       const disabledNote = hostReason || (planUnavailable ? state.planModeUnavailableReason : meta.disabledNote);
       const currentOnly = active && id === "autoReview" && disabled;
@@ -7027,6 +7042,14 @@
       el.onclick = (e) => {
         e.stopPropagation();
         if (disabled || modeSelectionLocked() || modelPending || effortPending !== null || (active && !planRecheckable)) return;
+        if (parkedChat) {
+          state.currentModeId = id;
+          listDraft.picks = pickerValues();
+          storeListDraft();
+          updateModeControls(id);
+          refreshPickerState();
+          return;
+        }
         if (id === "autoReview") {
           if (!state.activeSessionId || state.busy || state.busyLocked || state.startingPhase || visibleUserBubbleCount() > 0) return;
           let draftId;
@@ -7169,7 +7192,7 @@
   }
 
   function setActiveProvider(provider, named) {
-    if (state.activeProvider !== provider && state.subscriptionWindows.length) setSubscriptionWindows();
+    if (!parkedChat && state.activeProvider !== provider && state.subscriptionWindows.length) setSubscriptionWindows();
     const changed = state.activeProvider !== provider || state.activeProviderNamed !== named;
     state.activeProvider = provider;
     state.activeProviderNamed = named;
@@ -7202,6 +7225,7 @@
   }
 
   function hasLocalDraft(id) {
+    if (parkedChat && id === composerSessionId) return !!parkedChat.text.trim() || !!explicitVisibleChips(parkedChat.chips).length;
     const draft = composerDrafts.get(id);
     return id !== composerSessionId && !pendingComposerDrafts.has(id) && !draft?.worktreeDraftKey && !!draft?.text?.trim();
   }
@@ -8024,7 +8048,7 @@
    * sends one and an empty sidebar is worse than a plain column.
    */
   function railChromeBeforeCatalog() {
-    return desktopLargeLayout() || cloudHostLayout();
+    return phonePage() || desktopLargeLayout() || cloudHostLayout();
   }
 
   /**
@@ -8158,13 +8182,13 @@
   let recentRailSearchConnection;
 
   function recentRailQuery() {
-    return railView === "recent" && state.recentSessions !== null
+    return effectiveRailView() === "recent" && state.recentSessions !== null
       && state.hostCaps.recentSessionSearch === true ? railFilterText() : "";
   }
 
   function reportRailInteraction(action) {
     if (state.hostCaps.railInteractionTelemetry !== true) return;
-    const view = railView === "recent" && state.recentSessions !== null ? "recent" : "projects";
+    const view = effectiveRailView() === "recent" && state.recentSessions !== null ? "recent" : "projects";
     postUsageSignal({ type: "railInteraction", action, view,
       ...(view === "recent" ? { recentFiltered: !!recentRailQuery() } : {}) });
   }
@@ -9541,6 +9565,338 @@
   let savedDraftsTimer = null;
   let remoteDraftStorageKey = null;
   const desktopDraftStorageKey = "grok.desktop.composerDrafts";
+  // The list borrows the mounted composer. Only the conversation owns a host
+  // session, queue, chips and picker. A list draft stays local until New binds.
+
+  let listDraft = { text: "", files: [] };
+  let firstPhonePage = true, listScroll = 0;
+  const pickFields = ["activeProvider", "activeProviderNamed", "currentModelId", "effort", "nextEffort",
+    "currentModeId", "offeredModes", "disabledModes", "autoReviewUnsandboxed"];
+  const pickerValues = () => Object.fromEntries(pickFields.map(key => [key, state[key]]));
+
+  function showListNotice(message) {
+    let notice = $("chat-list-notice");
+    if (!notice) {
+      notice = document.createElement("div");
+      notice.id = "chat-list-notice";
+      notice.setAttribute("role", "status");
+      document.querySelector("#projects-rail .rail-foot").appendChild(notice);
+    }
+    notice.textContent = message;
+  }
+
+  function listRepo() {
+    const cwd = listDraft.cwd || state.sessionName?.repoCwd || state.sessionName?.cwd || state.selectedRepoCwd;
+    return state.repos.find(repo => sameCwd(repo.cwd, cwd)) ||
+      (!listDraft.cwd && state.repos.find(repo => sameCwd(repo.cwd, state.selectedRepoCwd)));
+  }
+
+  function listChips() {
+    return listDraft.files.map(({ id, name, image, preview }, index) => ({
+      id, path: name, relPath: name, ...(image ? { imageIndex: index, previewSrc: preview } : {}),
+    }));
+  }
+
+  function storeListDraft() {
+    if (!listStorageKey || !listLoaded) return;
+    if (parkedChat) {
+      listDraft.text = composerWireText();
+      if (listDraft.text || listDraft.files.length) listDraft.cwd ||= listRepo()?.cwd;
+    }
+    const { text, files, ...choices } = listDraft;
+    const saved = { ...choices, text: privateDraftText(text, listStorageKey), files: files.map(f => f.id) };
+    try {
+      if (text || files.length || listDraft.cwd || listDraft.picks) sessionStorage.setItem(listStorageKey, JSON.stringify(saved));
+      else sessionStorage.removeItem(listStorageKey);
+    } catch (_) { showListNotice(l10n("Could not save this draft on this device.")); }
+  }
+
+  // A document can be larger than the tab's entire text quota. Keep its bytes
+  // out of sessionStorage and off the network. A tab stores only its own keys.
+  let fileStore;
+  async function draftFile(action, id, file) {
+    fileStore ??= new Promise((resolve, reject) => {
+      const open = indexedDB.open("grok.listFiles", 1);
+      open.onupgradeneeded = () => open.result.createObjectStore("files");
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => resolve(open.result);
+    });
+    const db = await fileStore;
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction("files", action === "get" ? "readonly" : "readwrite");
+      const store = tx.objectStore("files");
+      const request = action === "put" ? store.put(file, id) : store[action](id);
+      tx.oncomplete = () => resolve(request.result);
+      tx.onabort = () => reject(tx.error);
+    });
+  }
+
+  function loadListDraft(token) {
+    if (!window.grokPhoneNavigation || !token) return;
+    const key = "grok.remote.listDraft:" + token + ":" + REMOTE_STORAGE_SUFFIX;
+    if (key === listStorageKey) return;
+    listStorageKey = key;
+    listDraft = { text: "", files: [] };
+    let saved;
+    try { saved = JSON.parse(sessionStorage.getItem(key)); } catch (_) {}
+    if (saved && typeof saved.text === "string" && Array.isArray(saved.files)) {
+      listDraft = { ...saved, files: saved.files.map(id => ({ id, name: l10n("Loading…") })) };
+      for (const id of saved.files) {
+        draftFile("get", id).then(file => {
+          if (!file || file.id !== id) throw Error();
+          const index = listDraft.files.findIndex(f => f.id === id);
+          if (index < 0 || listStorageKey !== key) return;
+          listDraft.files[index] = file;
+          refreshListFiles();
+        }).catch(() => showListNotice(l10n("Could not load an attachment. Remove it and try again.")));
+      }
+    }
+    listLoaded = true;
+    if (parkedChat) {
+      input.readOnly = false;
+      restoreMentionDraft(listDraft.text);
+      refreshListFiles();
+      renderInputHighlight();
+    }
+  }
+
+  function refreshListFiles() {
+    if (!parkedChat) return;
+    state.chips = listChips();
+    renderChips();
+    updateSendButton();
+  }
+
+  function addListFile(message, name, preview) {
+    const id = newRemoteTabToken();
+    const file = { id, name, image: message.type === "pasteImage", message, preview };
+    listDraft.files.push(file);
+    storeListDraft();
+    refreshListFiles();
+    draftFile("put", id, file).catch(() => showListNotice(l10n("Could not save this draft on this device.")));
+  }
+
+  function removeListFile(id) {
+    listDraft.files = listDraft.files.filter(file => file.id !== id);
+    draftFile("delete", id).catch(() => {});
+    storeListDraft();
+    refreshListFiles();
+  }
+
+  function enterListComposer() {
+    if (parkedChat) return;
+    writeSavedComposerDrafts();
+    parkedChat = { text: composerWireText(), chips: state.chips, picks: pickerValues(),
+      open: compactOpen, readOnly: input.readOnly, modeAvailable };
+    if (document.body.classList.contains("session-superseded")) {
+      document.body.classList.remove("session-superseded");
+      setComposerFrozen(false);
+    }
+    state.chips = listChips();
+    if (listDraft.picks) {
+      Object.assign(state, listDraft.picks);
+      updateModeControls(state.currentModeId);
+      syncProviderVoice();
+    }
+    restoreMentionDraft(listDraft.text);
+    input.readOnly = !listLoaded;
+    compactOpen = !!(input.value || state.chips.length);
+    input.placeholder = l10n("Start a new chat");
+    refreshModelControls();
+    renderProjectEntry();
+    renderChips();
+    renderInputHighlight();
+  }
+
+  function leaveListComposer() {
+    if (!parkedChat) return;
+    flushPicker();
+    storeListDraft();
+    const chat = parkedChat;
+    parkedChat = null;
+    Object.assign(state, chat.picks);
+    modeAvailable = chat.modeAvailable;
+    state.chips = chat.chips;
+    restoreMentionDraft(chat.text);
+    input.readOnly = chat.readOnly;
+    compactOpen = chat.open;
+    if (composerClosed()) renderSessionSupersededBanner();
+    syncProviderVoice();
+    refreshModelControls();
+    renderNewProjectSwitcher();
+    renderChips();
+    renderInputHighlight();
+  }
+
+  // A first prompt is optimistic. Keep the loading surface until the host
+  // takes the attachment chips and the compact composer has folded. On a
+  // slow link let the ordinary send/recovery UI take over after a second.
+  let listRevealTimer;
+  function revealListChat() {
+    clearTimeout(listRevealTimer);
+    listRevealTimer = undefined;
+    document.body.classList.remove("phone-binding");
+  }
+
+  function showChatList(open) {
+    if (listRevealTimer) revealListChat();
+    firstPhonePage = false;
+    stopVoiceForManualSend();
+    if (open) {
+      if (listSend) cancelListSend();
+      enterListComposer();
+    } else {
+      listScroll = $("rail-scroll").scrollTop;
+      leaveListComposer();
+    }
+    layoutChatList();
+    if (open) {
+      $("rail-scroll").scrollTop = listScroll;
+      showListNotice(window.grokPhoneNavigation.online() ? "" : l10n("Machine offline"));
+    }
+  }
+
+  if (IS_REMOTE && window.grokPhoneNavigation) window.grokChatList = {
+    show: showChatList, layout: layoutChatList, hasChat: () => !!state.activeSessionId,
+    projects(show) {
+      if (show) listScroll = $("rail-scroll").scrollTop;
+      layoutChatList();
+      $("rail-scroll").scrollTop = show ? 0 : listScroll;
+    },
+    attachment: () => parkedChat && addListFile,
+    cancel: () => cancelListSend(),
+  };
+
+  function cancelListSend(reason) {
+    if (!listSend) return;
+    clearTimeout(listSend.timer);
+    listSend = null;
+    document.body.classList.remove("phone-binding");
+    if (reason && phonePage()) {
+      window.grokPhoneNavigation.list();
+      showListNotice(reason);
+    }
+  }
+
+  function startListSend() {
+    if (listSend || state.pendingPaste || !listLoaded || !composerHasSendIntent(input.value, state.chips)) return;
+    if (!window.grokPhoneNavigation.online() || !hostWait.available()) return showListNotice(l10n("Machine offline"));
+    if (listDraft.files.some(f => !f.message) || state.railTransition || pendingNewOpen || worktreeRequest) return;
+    if (refuseUnsupportedComposerImages()) return;
+    const repo = listRepo();
+    if (listDraft.cwd && !repo?.available && !(!state.repos.length && sameCwd(listDraft.cwd, state.sessionName?.cwd))) return showListNotice(l10n("Choose project"));
+    flushPicker();
+    const picks = composerChoices();
+    const where = projectEntryContext()?.where?.where;
+    const cwd = repo?.cwd || state.selectedRepoCwd;
+    const previous = state.activeSessionId;
+    window.grokPhoneNavigation.chat();
+    const select = !!(state.hostCaps?.newSessionInProject && repo?.available);
+    startRailNewTransition(cwd, "creating", previous, false, select);
+    const draftId = pendingNewOpen.draftId;
+    listSend = { draftId, picks, where, cwd, previous, index: 0,
+      timer: setTimeout(() => cancelListSend(l10n("Could not open this conversation.")), RAIL_NEW_TRANSITION_TIMEOUT_MS) };
+    document.body.classList.add("phone-binding");
+    if (select) selectRailRepo(repo, { newSession: true, draftId, ...(where ? { where } : {}) });
+    else {
+      forgetRememberedSessionByChoice();
+      postNewSession();
+    }
+  }
+
+  // Never infer success from an idle frame alone. New's draft binding (or
+  // the existing legacy identity check), renderer and named chat must agree.
+  function advanceListSend(msg) {
+    const send = listSend;
+    if (!send) return;
+    const failed = l10n("Could not open this conversation.");
+    if (!window.grokPhoneNavigation.online() || ["agentError", "exit", "error"].includes(msg.type) ||
+        (msg.type === "hostNotice" && msg.level === "warning" && (send.settingModel || send.settingMode)) ||
+        (msg.type === "chips" && (msg.attachmentWarning || msg.failedPreviewId))) return cancelListSend(failed);
+    // A provider change can replace the just-created, unused session.
+    // Accept only the announced replacement, still on this connection, with
+    // the chosen provider and a fresh name. A click elsewhere cancels first.
+    if (send.changingProvider && msg.type === "sessionTarget" && msg.provider === send.picks.provider) send.switching = true;
+    if (send.switching && msg.type === "session" && msg.sessionId !== send.id) {
+      if (msg.provider !== send.picks.provider || !msg.sessionId || msg.sessionId === send.previous) return cancelListSend(failed);
+      send.id = msg.sessionId;
+      send.replaced = true;
+      send.switching = false;
+    }
+    const id = send.id;
+    if (!id || send.switching || (send.changingProvider && !send.replaced) || state.busy || state.busyLocked || state.startupStatus || state.replaying || newComposerHold ||
+        composerWaitingForConversation() || renderedSessionId !== id || state.activeSessionId !== id ||
+        composerSessionId !== id || state.sessionName?.sessionId !== id) return;
+    if (state.sessionName.hasHistory || (send.replaced && !state.sessionName.newChat) || id === send.previous || document.body.inert ||
+        (send.cwd && !sameCwd(send.cwd, state.sessionName.repoCwd || state.sessionName.cwd || state.selectedRepoCwd))) {
+      return cancelListSend(failed);
+    }
+    const { provider, model, effort, mode } = send.picks;
+    if (provider && provider !== state.activeProvider || model && model !== state.currentModelId ||
+        effort && effort !== effectiveEffort()) {
+      if (send.settingModel) return;
+      send.settingModel = true;
+      send.changingProvider = provider && provider !== state.activeProvider;
+      if (!model) return cancelListSend(failed);
+      vscode.postMessage({ type: "setModel", sessionId: id, modelId: model, provider, ...(effort ? { effort } : {}) });
+      return;
+    }
+    if (mode && mode !== state.currentModeId) {
+      if (send.settingMode) return;
+      send.settingMode = true;
+      vscode.postMessage({ type: "setMode", sessionId: id, modeId: mode });
+      return;
+    }
+    if (send.where && desktopWorktreeOptions()?.where !== send.where) {
+      // A host without location options can only create in the project folder.
+      if (desktopWorktreeOptions()) return cancelListSend(failed);
+      if (send.where !== "project") return;
+    }
+    const chips = explicitVisibleChips(state.chips);
+    if (send.uploading) {
+      if (msg.type !== "chips" || chips.length <= send.index) return;
+      const chip = chips.at(-1);
+      if (send.uploading.image ? chip.previewId !== send.uploading.id : chip.imageIndex != null) return cancelListSend(failed);
+      send.uploading = null;
+      send.index++;
+    }
+    if (chips.length !== send.index) return cancelListSend(failed);
+    const file = listDraft.files[send.index];
+    if (file) {
+      send.uploading = file;
+      if (file.preview) rememberImagePreview(file.id, file.preview);
+      if (vscode.postMessage({ ...file.message, sessionId: id, ...(file.image ? { previewId: file.id } : {}) }) === false) cancelListSend(failed);
+      return;
+    }
+    const text = listDraft.text;
+    const files = listDraft.files;
+    cancelListSend();
+    // Hand off exactly once to the normal optimistic send, receipts and
+    // reconnect/hand-back path. Do not mix in a saved empty-chat draft.
+    const previousText = composerWireText();
+    chatSecrets?.moveDraft(listStorageKey, id);
+    if (send.where === "worktree") projectWherePick = send.where;
+    restoreMentionDraft(text);
+    renderInputHighlight();
+    sendOrStop(undefined, { sessionId: id });
+    if (sendWait?.sessionId === id || worktreeRequest) {
+      document.body.classList.add("phone-binding");
+      listRevealTimer = setTimeout(revealListChat, 1000);
+    }
+    // The bound composer now owns any local confirmation, worktree wait or
+    // hand-back. Persist that handoff before releasing the list copy.
+    writeSavedComposerDrafts();
+    if (!input.value || worktreeRequest || !previousText) {
+      listDraft = { text: "", files: [] };
+      storeListDraft();
+      for (const file of files) draftFile("delete", file.id).catch(() => {});
+    }
+    if (previousText && !worktreeRequest) {
+      restoreMentionDraft(previousText);
+      renderInputHighlight();
+    }
+  }
+
   function loadSavedComposerDrafts(saved) {
     for (const [id, text] of Object.entries(saved && typeof saved === "object" ? saved : {})) {
       if (id && typeof text === "string" && text) composerDrafts.set(id, { text, chips: [] });
@@ -9555,6 +9911,7 @@
 
   function restoreRemoteComposerDrafts(token) {
     if (!IS_REMOTE || !token) return;
+    loadListDraft(token);
     remoteDraftStorageKey = "grok.remote.composerDrafts:" + token + ":" + REMOTE_STORAGE_SUFFIX;
     try { loadSavedComposerDrafts(JSON.parse(sessionStorage.getItem(remoteDraftStorageKey) || "null")); }
     catch (_) { /* storage unavailable */ }
@@ -9570,6 +9927,7 @@
   // Typing is written after a pause; an emptied composer is written at once, so
   // a prompt just sent cannot come back after a rebuild.
   function saveComposerDrafts() {
+    if (parkedChat) return storeListDraft();
     if (editorChat) return;
     if (!input.value || linkedNewPending()) return writeSavedComposerDrafts();
     clearTimeout(savedDraftsTimer);
@@ -9577,6 +9935,7 @@
   }
 
   function writeSavedComposerDrafts() {
+    if (parkedChat) return storeListDraft();
     clearTimeout(savedDraftsTimer);
     savedDraftsTimer = null;
     const all = new Map();
@@ -9871,6 +10230,7 @@
     chatSecrets?.moveDraft(draftId, sessionId);
     const settlesNew = pendingNewOpen && pendingNewOpen.draftId === draftId;
     if (settlesNew) {
+      if (listSend?.draftId === draftId) listSend.id = sessionId;
       pendingNewOpen.boundSessionId = sessionId;
       pendingNewOpen = null;
       if (!state.railTransition && !newComposerHold && !localOpening) clearRailTransitionTimer();
@@ -9927,6 +10287,9 @@
   }
 
   function startRailTransition(fields) {
+    if (parkedChat) window.grokPhoneNavigation.chat();
+    if (listSend) cancelListSend();
+    firstPhonePage = false;
     if (editorChat) return; // The host binding commits editor navigation.
     setOpeningChat(fields.kind === "resume" ? fields.sessionId : null);
     if (launchSend) {
@@ -10089,6 +10452,9 @@
     clearRailTransitionTimer();
     state.railTransition = null;
     pendingNewOpen = null;
+    if (listSend && t.draftId === listSend.draftId) queueMicrotask(() => {
+      if (listSend?.draftId === t.draftId) cancelListSend(l10n("Could not open this conversation."));
+    });
     if (t.legacyNew) window.__grokRailNewIntent = null;
     if (t.kind === "new" && sameCwd(state.repoSwitchTarget, t.repoCwd)) {
       state.repoSwitchTarget = "";
@@ -10642,6 +11008,150 @@
   document.documentElement.addEventListener("pointerleave", () => { railPointerXY = null; railDropHoverHold(); });
   document.addEventListener("pointercancel", () => { railPointerXY = null; railDropHoverHold(); }, true);
 
+  // A phone has two pages. Neither changes the docked rail's remembered tab.
+  const phonePage = () => !!window.grokPhoneNavigation && touchRailLayout();
+  const chatList = () => phonePage() && !document.body.classList.contains("phone-projects");
+  const effectiveRailView = () => phonePage() ? (chatList() ? "recent" : "projects") : railView;
+  const holdTipKey = "grok.chatHoldUsed";
+  let holdUsed = false;
+  try { holdUsed = localStorage.getItem(holdTipKey) === "1"; } catch (_) {}
+
+  function dismissHoldTip() {
+    holdUsed = true;
+    document.querySelector(".chat-hold-tip")?.remove();
+    try { localStorage.setItem(holdTipKey, "1"); } catch (_) {}
+  }
+
+  function renderHoldTip(root) {
+    if (!chatList() || holdUsed || !root.querySelector(".chat-row-actions")) return;
+    const tip = document.createElement("div");
+    tip.className = "chat-hold-tip";
+    const dismiss = document.createElement("button");
+    dismiss.className = "rail-icon-btn";
+    dismiss.setAttribute("aria-label", l10n("Close"));
+    dismiss.innerHTML = ICON.x;
+    dismiss.onclick = dismissHoldTip;
+    tip.append(l10n("Press and hold a chat to rename, pin or delete it"), dismiss);
+    root.prepend(tip);
+  }
+
+  function wireChatHold(row, items, menuKey) {
+    // Sibling controls so assistive technology doesn't flatten the action
+    // into the row's accessible name. The second control appears on Tab.
+    const title = row.querySelector(".rail-recent-text");
+    row.removeAttribute("role");
+    row.removeAttribute("tabindex");
+    title.tabIndex = 0;
+    title.setAttribute("role", "button");
+    title.setAttribute("aria-keyshortcuts", "Shift+F10");
+    const action = document.createElement("button");
+    action.className = "chat-row-actions rail-icon-btn";
+    action.setAttribute("aria-label", l10n("Session actions"));
+    action.setAttribute("aria-haspopup", "menu");
+    action.setAttribute("aria-description", row.title);
+    action.dataset.railMenuKey = menuKey;
+    action.innerHTML = ICON.ellipsis;
+    row.appendChild(action);
+    function show() {
+      if (!row.isConnected || railMenuEl) return;
+      dismissHoldTip();
+      openRailMenu(action, items(), menuKey);
+    }
+    action.onclick = e => { e.stopPropagation(); show(); };
+    row.onkeydown = e => {
+      if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+        e.preventDefault();
+        show();
+      } else if (e.target === title && (e.key === "Enter" || e.key === " ")) {
+        e.preventDefault();
+        row.click();
+      }
+    };
+    let timer, start, held = false;
+    function cancel() { clearTimeout(timer); start = null; }
+    row.oncontextmenu = e => {
+      e.preventDefault();
+      if (e.pointerType === "mouse" || e.detail === 0 && !start && !e.pointerType) show();
+    };
+    row.onpointerdown = e => {
+      cancel();
+      held = false;
+      if (!e.isPrimary || e.button !== 0 || e.target.closest("button")) return;
+      start = e;
+      timer = setTimeout(() => {
+        held = true;
+        // The finger may now be above a menu item. Cancel the synthetic
+        // click at the touch source, including when a repaint replaces it.
+        const release = event => {
+          if (event.cancelable) event.preventDefault();
+          window.removeEventListener("touchend", release, true);
+          window.removeEventListener("touchcancel", release, true);
+        };
+        if (e.pointerType === "touch") {
+          window.addEventListener("touchend", release, { capture: true, passive: false });
+          window.addEventListener("touchcancel", release, true);
+        }
+        show();
+      }, 500);
+    };
+    row.onpointermove = e => {
+      if (start && Math.hypot(e.clientX - start.clientX, e.clientY - start.clientY) > 8) cancel();
+    };
+    row.onpointerup = row.onpointercancel = row.onpointerleave = cancel;
+    row.addEventListener("click", e => {
+      if (held && e.detail) { e.preventDefault(); e.stopImmediatePropagation(); }
+    }, true);
+  }
+
+  function phoneDestinations() {
+    const item = (label, icon, go) => {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "toolbar-popover-item";
+      row.innerHTML = '<span class="gear-lead">' + icon + '<span>' + escapeHtml(label) + '</span></span>';
+      row.onclick = e => { e.stopPropagation(); closePopovers(); go(); };
+      gearPopover.appendChild(row);
+    };
+    if (chatList()) item(l10n("Projects"), ICON.folder, window.grokPhoneNavigation.projects);
+    item(l10n("Machines"), ICON.smartphone, () => document.querySelector(".rail-brand").click());
+    item(l10n("New session"), ICON.squarePen, () => document.querySelector(".rail-new-session")?.click());
+    const theme = document.querySelector(".rail-foot .theme-toggle");
+    if (theme) item(l10n("Theme"), ICON.palette, () => theme.click());
+    const account = $("user-button")?.querySelector("button");
+    item(l10n("Account"), ICON.user, () => {
+      if (account) account.click();
+      else if (window.grokAuth?.openUserProfile) window.grokAuth.openUserProfile();
+      else document.querySelector(".rail-brand").click();
+    });
+  }
+
+  function layoutChatList() {
+    const phone = phonePage();
+    const back = $("chats-back");
+    const open = $("rail-open");
+    const gear = ensureRailGear();
+    const title = $("chats-title");
+    const top = title.parentElement;
+    const foot = document.querySelector(".rail-foot");
+    const arrow = touchPageHeader("", null).firstElementChild.innerHTML;
+    if (!open.dataset.originalIcon) open.dataset.originalIcon = open.innerHTML;
+    open.innerHTML = phone ? arrow : open.dataset.originalIcon;
+    $("session-head").dataset.loading = l10n("Opening the conversation…");
+    open.title = phone ? l10n("Back to chats") : l10n("Show projects");
+    open.setAttribute("aria-label", open.title);
+    title.hidden = !phone;
+    title.textContent = chatList() ? l10n("Chats") : l10n("Projects");
+    back.hidden = !phone || chatList();
+    back.innerHTML = arrow;
+    back.onclick = window.grokPhoneNavigation.back;
+    if (phone) top.appendChild(gear);
+    else foot.prepend(gear);
+    gear.innerHTML = phone ? ICON.ellipsis : ICON.gear;
+    gear.title = phone ? l10n("More") : l10n("Settings");
+    gear.setAttribute("aria-label", gear.title);
+    renderRail();
+  }
+
   function renderRail() {
     let root = rail();
     if (!root) return;
@@ -10701,7 +11211,8 @@
     root.innerHTML = "";
     syncGearPlacement();
     const hasRecent = state.recentSessions !== null;
-    if (hasRecent) {
+    if (phonePage()) panel.querySelector(".rail-view-tabs")?.remove();
+    else if (hasRecent) {
       paintRailTabs(root, railView, (view) => {
         if (view === railView) return;
         railView = view;
@@ -10711,11 +11222,11 @@
         renderRail();
       }, root === panel);
     }
-    paintRailNewSession(root, root === panel, hasRecent);
+    paintRailNewSession(root, root === panel, hasRecent && !phonePage());
     const q = railFilterText();
     let shownAnything = false;
 
-    const recentView = hasRecent && railView === "recent";
+    const recentView = chatList() || (hasRecent && effectiveRailView() === "recent");
     if (recentView && recentRailQuery()) {
       const search = recentRailSearch;
       const entries = search?.entries ?? [];
@@ -10748,7 +11259,12 @@
       return;
     }
     const pins = uniqueSessionRows(pinnedRows());
-    const groups = recentView ? recentRailGroups(state.recentSessions, pins,
+    const cached = state.sessionName;
+    const recent = state.recentSessions ?? (chatList() && !state.railSelectedRows.length &&
+      cached?.sessionId && !cached.newChat && cached.name && !window.grokPhoneNavigation.online()
+      ? [{ id: cached.sessionId, displayName: cached.name, cwd: cached.cwd, projectCwd: cached.repoCwd }]
+      : state.railSelectedRows);
+    const groups = recentView ? recentRailGroups(recent, pins,
       (s) => railMatches(sessionRowName(s)) || railMatches(railRepoLabelFor(recentProjectCwd(s)))) : null;
     const pinned = groups?.pinned ?? pins.filter(
       (s) => railMatches(s.displayName) || railMatches(railRepoLabelFor(s.cwd)));
@@ -10765,10 +11281,17 @@
     }
 
     if (groups) {
-      if (pinned.length && groups.recent.length) root.appendChild(railStaticGroupHead(l10n("Recent sessions")));
+      if (!phonePage() && pinned.length && groups.recent.length) root.appendChild(railStaticGroupHead(l10n("Recent sessions")));
       const list = document.createElement("div");
       list.className = "rail-list rail-recent";
+      let group;
+      const today = new Date().setHours(0, 0, 0, 0);
       for (const s of groups.recent) {
+        if (chatList()) {
+          const label = !s.updatedAt ? l10n("Recent sessions") : new Date(s.updatedAt).getTime() >= today ? l10n("Today") : l10n("Earlier");
+          if (group !== label) list.appendChild(railStaticGroupHead(label));
+          group = label;
+        }
         list.appendChild(renderRailSessionRow(s, { cwd: recentProjectCwd(s), available: true }, { recent: true }));
       }
       root.appendChild(list);
@@ -10881,6 +11404,7 @@
   }
 
   function finishRailRender(root, openMenuKey) {
+    renderHoldTip(root);
     // Re-anchor AFTER renderSessionHead: the top-right ⋯ lives in
     // #session-head-actions (key "session-head"), which fillSessionHeadActions
     // rebuilds. Searching only `root` here used to miss that button and slam
@@ -11162,6 +11686,14 @@
   }
 
   function projectEntryContext() {
+    if (parkedChat) {
+      const repo = listRepo();
+      if (!repo) return null;
+      const canSwitch = !!state.hostCaps?.newSessionInProject && state.repos.some(r => r.available && r !== repo);
+      const where = state.hostCaps?.newSessionInProject && isCodingPurpose() && state.managedWorktreeSettings?.enabled
+        ? { where: listDraft.where || desktopWorktreeOptions()?.where || "project" } : null;
+      return { repo, canSwitch, where };
+    }
     const named = state.sessionName;
     const newChat = named?.sessionId === state.activeSessionId && named?.newChat === true && !named.hasHistory;
     if (openingChat || !touchRailLayout() || editorChat || visibleUserBubbleCount() > 0 || (!newChat && whereBtn.hidden)) return null;
@@ -11196,7 +11728,7 @@
     const location = where ? (where.where === "worktree" ? l10n("New worktree") : l10n("Project folder")) : "";
     const actionable = canSwitch || !!where;
     button.hidden = false;
-    const locked = newChatControlsLocked() || !!pendingNewOpen || !!newComposerHold;
+    const locked = !parkedChat && (newChatControlsLocked() || !!pendingNewOpen || !!newComposerHold);
     button.disabled = locked || !actionable;
     button.title = locked ? l10n("Available once the conversation has finished opening") : label;
     button.classList.toggle("project-entry-static", !actionable);
@@ -11343,6 +11875,12 @@
     function pickProject(other) {
       if (!liveContext()?.canSwitch) return;
       closeProjectSheet();
+      if (parkedChat) {
+        listDraft.cwd = other.cwd;
+        storeListDraft();
+        renderProjectEntry();
+        return;
+      }
       if (!sameCwd(other.cwd, sheet.dataset.cwd)) startRailSessionInProject(other, false, true, true);
     }
 
@@ -11419,7 +11957,11 @@
           const row = projectChoiceRow(label, icon, where.where === id, () => {
             if (!liveContext()?.where) return;
             row.focus({ preventScroll: true });
-            chooseWorktreeWhere(id, desktopWorktreeOptions(), true);
+            if (parkedChat) {
+              listDraft.where = id;
+              storeListDraft();
+              renderProjectEntry();
+            } else chooseWorktreeWhere(id, desktopWorktreeOptions(), true);
           }, undefined, worktreeWhereDescription(id));
           row.dataset.sheetRow = id;
           whereRows.push(row);
@@ -12789,11 +13331,12 @@
     if (s.worktreeLabel && name.startsWith("(WT)")) name = name.slice(4).trim() || l10n("Worktree");
     label.textContent = name;
     const isPinned = sessionIsPinned(s);
-    const showProject = opts?.recent || opts?.showRepo;
+    const showProject = phonePage() || opts?.recent || opts?.showRepo;
     const cwd = showProject ? recentProjectCwd(s) || repo.cwd : repo.cwd;
     const project = showProject ? railRepoLabelFor(cwd) : undefined;
     const mark = showProject ? railSessionProjectMark(cwd) : undefined;
-    appendSessionIdentity(row, { mark, label, branch, project, time: s.updatedAt, agent, dot: state.dots[s.id], draft: hasLocalDraft(s.id) });
+    appendSessionIdentity(row, { mark, label, branch, project, time: s.updatedAt, agent, dot: state.dots[s.id],
+      draft: hasLocalDraft(s.id), phone: phonePage() });
     // The click is waiting for a load another view started (sessionOpening).
     const opening = state.railTransition;
     if (mainActive && opening && opening.kind === "resume" && opening.queued && opening.sessionId === s.id) {
@@ -12828,16 +13371,13 @@
         }
         return items;
       };
-      const menuBtn = railMenuButton(
-        l10n("Session actions"),
-        menuItems,
-        menuKey,
-      );
-      actions.appendChild(menuBtn);
-      row.appendChild(actions);
-      // Right-click is the second way in, same menu — matching the desktop file
-      // tree, where both triggers already share one menu.
-      wireRailRowContextMenu(row, () => menuBtn, menuItems, menuKey);
+      if (phonePage()) wireChatHold(row, menuItems, menuKey);
+      else {
+        const menuBtn = railMenuButton(l10n("Session actions"), menuItems, menuKey);
+        actions.appendChild(menuBtn);
+        row.appendChild(actions);
+        wireRailRowContextMenu(row, () => menuBtn, menuItems, menuKey);
+      }
     }
     row.onclick = railSessionOpener(s, repo, mainActive);
     // A browser starts middle-click autoscroll in a scrollable rail, and then
@@ -13070,6 +13610,10 @@
   function railSessionOpener(s, repo, active) {
     return (event, beside = false) => {
       if (isRailPendingRow(s)) return;
+      if (phonePage()) {
+        if (!window.grokPhoneNavigation.connected() && !active) return showListNotice(l10n("Machine offline"));
+        window.grokPhoneNavigation.chat();
+      }
       if (browserChat) {
         const target = { id: s.id, cwd: s.cwd || repo.cwd, repoCwd: repo.cwd, displayName: sessionRowName(s) };
         const modified = (event?.ctrlKey || event?.metaKey) && !event.target?.closest?.("button");
@@ -14541,7 +15085,7 @@
     // focus across panels. The same argument keeps a resync from focusing —
     // that path never reaches here because the chrome reset is held.
     // On a phone this opens the keyboard, and someone opening a chat came to read.
-    if (openingChat && remoteUsesTouchComposer()) return;
+    if (parkedChat || listSend || (phonePage() && document.body.classList.contains("rail-open")) || (openingChat && remoteUsesTouchComposer())) return;
     if (!projectSheet && !(state.railTransition || pendingNewOpen)?.fromProjectSheet &&
         (typeof document.hasFocus !== "function" || document.hasFocus())) input.focus({ preventScroll: true });
   }
@@ -19703,7 +20247,7 @@ ${fullText}`
   /** Nothing can be written here: another tab holds this conversation, or it
    *  continued in another one. */
   function composerClosed() {
-    return !!state.sessionSuperseded || !!state.sessionContinuedIn;
+    return !parkedChat && (!!state.sessionSuperseded || !!state.sessionContinuedIn);
   }
 
   /** The host names, on every sessionName, the conversation this one continued
@@ -22772,7 +23316,7 @@ ${fullText}`
   // remembers the one its host last named. With neither, "Ask the agent…":
   // a guess of Grok is wrong for everyone using another agent.
   function composerAgent() {
-    const starting = state.startupStatus && state.startupStatus.provider;
+    const starting = !parkedChat && state.startupStatus && state.startupStatus.provider;
     if (typeof starting === "string" && starting) return shownProvider(starting);
     if (state.activeProviderNamed) return state.activeProvider;
     let hint = "";
@@ -22785,7 +23329,8 @@ ${fullText}`
   }
 
   function syncProviderVoice() {
-    if (!newComposerHold) input.placeholder = COMPOSER_PLACEHOLDER[composerAgent()] || COMPOSER_PLACEHOLDER_UNNAMED;
+    if (parkedChat) input.placeholder = l10n("Start a new chat");
+    else if (!newComposerHold) input.placeholder = COMPOSER_PLACEHOLDER[composerAgent()] || COMPOSER_PLACEHOLDER_UNNAMED;
     for (const el of [state.grokkingEl, state.turn.working]) {
       if (!el) continue;
       const label = el.querySelector(".grokking-label");
@@ -25355,6 +25900,7 @@ ${fullText}`
         rm.onclick = (e) => {
           e.stopPropagation();
           cancelOpeningSend();
+          if (parkedChat) return removeListFile(chip.id);
           if (chip.previewId) imagePreviews.delete(chip.previewId);
           if (composerRestoredChips.some((c) => c.id === chip.id)) {
             setComposerRestoredChips(composerRestoredChips.filter((c) => c.id !== chip.id));
@@ -25588,7 +26134,8 @@ ${fullText}`
     if (chat) chatMentionDraft.pick(r.text, start, caret, r.caret - 1, row.handle);
     if (input.setSelectionRange) input.setSelectionRange(r.caret, r.caret);
     hideMention();
-    if (!chat) vscode.postMessage({ type: "addMentionFile", relPath: row });
+    if (!chat && parkedChat) addListFile({ type: "addMentionFile", relPath: row }, row);
+    else if (!chat) vscode.postMessage({ type: "addMentionFile", relPath: row });
     input.focus();
     renderInputHighlight();
   }
@@ -25774,6 +26321,16 @@ ${fullText}`
     }
     syncCompactComposer();
     // Keep an uninterrupted Stop button's existing icon across the swap.
+    if (parkedChat) {
+      draftStop.hidden = true;
+      sendBtn.classList.remove("stop", "initializing");
+      sendBtn.classList.toggle("quiet", !composerHasSendIntent(input.value, state.chips));
+      sendBtn.disabled = !listLoaded || !!state.pendingPaste || listDraft.files.some(f => !f.message);
+      sendBtn.innerHTML = ICON.arrowUp;
+      sendBtn.title = l10n("Send");
+      syncModeWarning();
+      return;
+    }
     const keepStopIcon = atomicSendButtonDirty && sendBtn.classList.contains("stop");
     atomicSendButtonDirty = false;
     if (state.contextControlsBusy !== state.busy) {
@@ -26273,6 +26830,7 @@ ${fullText}`
   }
 
   function sendOrStop(event, launch) {
+    if (parkedChat) return startListSend();
     if (editorChat && !launchSend && (editorChatBinding === undefined || editorChatRestoreBlocked)) return;
     if (remoteQueueStarting()) return;
     if (continuationCarry || worktreeRequest || (worktreeRecovery && worktreeRecovery === state.activeSessionId)) return;
@@ -28633,7 +29191,36 @@ ${fullText}`
     "providerState", "githubState", "mcpServers", "mcpConnectors", "remoteStatus", "telemetryEnabled", "thumbsFeedback", "grokUpdateStatus", "initialized",
   ]);
 
+  // A reconnect, late hand-back or chip receipt still belongs to the chat.
+  // Run draft-changing frames against it, preserving the list selection.
+  const composerFrames = new Set(["initialState", "clearMessages", "sessionName", "session", "sessionTarget",
+    "setBusy", "chips", "restoreComposer", "composerDraftSession", "modeChanged", "modelChanged", "effortChanged",
+    "desktopWorktreeState", "hostLink", "agentError", "error", "exit", "userMessage", "historyReplay",
+    "sessionSuperseded", "sessionContinuedIn", "providerState", "otherAgentModels", "queuedSends"]);
   function handleHostMessage(msg, focusDraft = true) {
+    const swap = parkedChat && composerFrames.has(msg?.type);
+    const selection = swap && [input.selectionStart, input.selectionEnd, compactOpen];
+    if (swap) leaveListComposer();
+    try { applyHostMessage(msg, focusDraft && !swap); }
+    finally {
+      if (swap && document.body.classList.contains("rail-open") && !parkedChat) {
+        enterListComposer();
+        input.setSelectionRange(selection[0], selection[1]);
+        if (selection[2]) engageCompactComposer();
+      }
+    }
+    if (!phonePage() || !msg) return;
+    if (listRevealTimer && !sendWait && !worktreeRequest && !compactCloseRequested) revealListChat();
+    if (listSend) advanceListSend(msg);
+    if (firstPhonePage && msg.type === "sessionName" && msg.sessionId) {
+      firstPhonePage = false;
+      if (msg.newChat && !msg.hasHistory && !chatSetupOffer && !window.grokPhoneNavigation.targeted() &&
+          !input.value && !state.chips.length) window.grokPhoneNavigation.list();
+    }
+    if (parkedChat && msg.type === "hostLink") showListNotice(window.grokPhoneNavigation.online() ? "" : l10n("Machine offline"));
+  }
+
+  function applyHostMessage(msg, focusDraft) {
     if (!msg || typeof msg !== "object") return;
     observeInputNeededSound(msg);
     observePreferences(msg);
@@ -30058,7 +30645,8 @@ ${fullText}`
         state.voiceDraft = "";
         state.voiceInsertionActive = true;
         state.voiceLive = false;
-        input.value = t && !state.busy ? composed : "";
+        input.value = t && (!state.busy || parkedChat) ? composed : "";
+        if (parkedChat) { renderInputHighlight(); if (t) startListSend(); break; }
         renderInputHighlight();
         if (t) {
           // Speech is the composer's other door, and no click precedes it:
@@ -33355,6 +33943,7 @@ ${fullText}`
   window.addEventListener("blur", disengageComposerField);
 
   function composerAttachmentTarget() {
+    if (parkedChat) return false;
     if (state.railTransition || pendingNewOpen || composerExpectedSessionId || composerSessionId !== state.activeSessionId ||
         pendingComposerDrafts.has(composerSessionId) ||
         (editorChat && editorChatBinding === undefined)) return false;
@@ -33368,7 +33957,7 @@ ${fullText}`
       post: message => vscode.postMessage(message),
       uid: newRemoteTabToken, confirm: uiConfirm,
       id: () => state.activeSessionId,
-      draftId: () => composerSessionId,
+      draftId: () => parkedChat ? listStorageKey : composerSessionId,
       draftReady: () => !editorChat || editorChatBinding !== undefined,
       cardSession: composerAttachmentTarget,
       encrypted: () => !IS_REMOTE || remoteE2eEncrypted,
@@ -33417,7 +34006,7 @@ ${fullText}`
       return;
     }
     const longPaste = bytes > 32 * 1024;
-    const owner = composerAttachmentTarget();
+    const owner = parkedChat ? listStorageKey : composerAttachmentTarget();
     const secretPaste = (!longPaste || owner !== false) && canDetectChatSecrets() && chatSecrets.paste(pastedText, longPaste);
     if (secretPaste) {
       e.preventDefault();
@@ -33445,7 +34034,9 @@ ${fullText}`
       addError(l10n("Wait for the conversation to finish opening. Try pasting it again."));
       return;
     }
-    if (pasteId) {
+    if (pasteId && parkedChat) {
+      addListFile({ type: "pasteText", text: pastedText, pasteId }, l10n("Pasted text"));
+    } else if (pasteId) {
       state.pendingPaste += 1;
       pendingTextPastes.set(pasteId, setTimeout(() => {
         settleTextPaste(pasteId);
@@ -33471,7 +34062,7 @@ ${fullText}`
     }
     const binding = editorChatBinding;
     const connection = window.afkpilotHostLink?.connection;
-    const current = () => owner === composerAttachmentTarget() && binding === editorChatBinding && connection === window.afkpilotHostLink?.connection;
+    const current = () => owner === listStorageKey || owner === composerAttachmentTarget() && binding === editorChatBinding && connection === window.afkpilotHostLink?.connection;
     const read = async blob => {
       const name = blob.name || l10n("Clipboard image");
       const finish = beginImageRead();
@@ -33486,6 +34077,7 @@ ${fullText}`
         if (!current()) return;
         const m = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
         if (!m) throw Error();
+        if (owner === listStorageKey) return addListFile({ type: "pasteImage", mimeType: m[1], data: m[2] }, name, dataUrl);
         const previewId = newRemoteTabToken();
         rememberImagePreview(previewId, dataUrl);
         waitForImageChip(previewId, name);
@@ -33661,9 +34253,10 @@ ${fullText}`
       }
       if (e.key === "Escape") { hideMention(); return; }
     }
-    if (recallComposerPrompt(e)) return;
+    if (!parkedChat && recallComposerPrompt(e)) return;
     if (sendKey) {
       e.preventDefault();
+      if (parkedChat) return startListSend();
       if (localOpening) {
         if (composerHasSendIntent(input.value, state.chips)) sendOrStop(e);
         return;
@@ -33858,7 +34451,7 @@ ${fullText}`
     const sel = window.getSelection && window.getSelection();
     if (sel && !sel.isCollapsed) return;
     const el = document.activeElement;
-    if (!el || el === document.body) input.focus({ preventScroll: true });
+    if (!parkedChat && (!el || el === document.body)) input.focus({ preventScroll: true });
   });
   if (IS_DESKTOP_CLIENT || IS_REMOTE || document.hasFocus()) input.focus({ preventScroll: true });
   if (IS_DESKTOP_CLIENT) resetDocumentScroll();

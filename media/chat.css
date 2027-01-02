@@ -1165,7 +1165,7 @@ body.desk:not(.desk-with-ft) .rail-action-btn { width: 24px; height: 24px; }
 @media (hover: none), (pointer: coarse) {
   .rail-menu-project-import > .rail-menu-item:last-child { min-height: 44px; }
 }
-.rail-menu-sep { height: 1px; margin: 3px 6px; background: var(--vscode-panel-border); }
+.rail-menu-sep { flex: none; height: var(--menu-card-gap); }
 .rail-menu-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .rail-menu-value { flex: 0 1 auto; margin-inline-start: auto; color: var(--vscode-descriptionForeground); font-size: 12px; }
 .rail-menu-chevron { display: inline-flex; flex: 0 0 16px; color: var(--vscode-descriptionForeground); }
@@ -1197,7 +1197,6 @@ body.desk:not(.desk-with-ft) .rail-action-btn { width: 24px; height: 24px; }
 .rail-menu-card .rail-menu-icon svg { width: 100%; height: 100%; }
 .rail-menu-card .rail-menu-value { font-size: 14px; }
 .rail-menu-card .rail-menu-item > .rail-menu-label { white-space: normal; overflow-wrap: anywhere; }
-.rail-menu-card .rail-menu-sep { flex: none; margin: 4px 0; background: var(--vscode-editorWidget-border); }
 .rail-menu-card .rail-menu-item-rich { align-items: center; padding-block: 8px; }
 .rail-menu-card .rail-menu-item-rich .rail-menu-text, .rail-menu-card .rail-menu-item-rich .rail-menu-label { white-space: normal; }
 .rail-menu-card .rail-menu-desc { font-size: 14px; }
@@ -1298,7 +1297,7 @@ body.desk:not(.desk-with-ft) .rail-action-btn { width: 24px; height: 24px; }
 /* Keep the project filter in view while its list scrolls. */
 .project-sheet .picker-group.project-choice-list { flex: 0 1 auto; overflow-y: auto; }
 .project-sheet .rail-menu-enter { display: none; }
-.project-sheet .rail-menu-heading { padding: 4px 16px 8px; color: var(--vscode-descriptionForeground); font-size: var(--rail-meta-font-size); }
+.project-sheet .rail-menu-heading { padding: 4px 16px 8px; }
 .project-sheet .rail-project-filter { min-height: 44px; }
 .project-choice-row:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: -2px; }
 .session-rename-controls { display: flex; gap: 6px; flex: none; }
@@ -1315,7 +1314,7 @@ body.desk:not(.desk-with-ft) .rail-action-btn { width: 24px; height: 24px; }
 @media (hover: none), (pointer: coarse) {
   .rail-menu .rail-project-filter { min-height: 44px; font-size: 16px; }
 }
-.rail-menu-heading { padding: 8px 9px 3px; font-weight: normal; }
+.rail-menu-heading { padding: 8px 9px 3px; }
 .rail-menu-project { min-height: 44px; padding-inline: 12px; }
 .rail-menu-project:focus { background: var(--vscode-list-hoverBackground); }
 .rail-menu-project .rail-twisty { width: var(--rail-mark-size); }
@@ -1775,8 +1774,7 @@ a.pr-open:hover {
 .subscription-usage .popover-fineprint { margin-top: 4px; }
 @media (hover: none), (pointer: coarse) {
   #context-popover { border-radius: var(--menu-card-radius); }
-  #context-popover :is(.subscription-usage .popover-section, .popover-fineprint, .ring-source) { font-size: 14px; }
-  #context-popover .subscription-usage .popover-section { text-transform: none; letter-spacing: normal; }
+  #context-popover :is(.popover-fineprint, .ring-source) { font-size: 14px; }
   #context-popover .popover-info { font-size: var(--menu-card-font); }
 }
 /* .history-popover sets display:flex, which would otherwise beat the UA
@@ -2092,7 +2090,10 @@ body.thinking-hidden .msg.thinking.find-reveal { display: block; }
 .chat-setup input[type="radio"],
 .project-import input[type="checkbox"] {
   flex: 0 0 auto;
-  margin: 2px 0 0;
+  /* The native glyph centres inside a box as tall as the label's first line. */
+  font: inherit;
+  height: 1lh;
+  margin: 0;
   accent-color: var(--vscode-focusBorder);
 }
 .card:is(.chat-setup, .project-import) .question-option-desc {
@@ -5366,7 +5367,6 @@ textarea#input {
 #new-project-btn:has(.project-entry-location) > svg { flex: none; }
 .rail-menu-project-where > .rail-menu-item { flex: none; min-height: 44px; padding-inline: 12px; }
 .rail-menu-project-where > .rail-menu-heading { flex: none; }
-.rail-menu-project-where > .rail-menu-sep { flex: none; margin-block: 4px; background: transparent; border: 0; }
 .rail-menu-scroll-all { overflow-y: auto; }
 .rail-menu-scroll-all > .rail-project-choices { flex: none; overflow: visible; }
 .rail-menu-project-where .rail-menu-project .popover-check { margin-inline-start: auto; }
@@ -5627,11 +5627,7 @@ textarea#input {
   outline-offset: -1px;
 }
 .model-picker-row.active .popover-check { flex: none; }
-/* Space and headings separate choice groups. */
-.model-picker .popover-section, .toolbar-menu-card .popover-section {
-  border: 0; padding: 4px 12px; font-size: max(12px, .875em); font-weight: normal;
-  letter-spacing: normal; text-transform: none;
-}
+.model-picker .popover-section, .toolbar-menu-card .popover-section { padding-inline: 12px; }
 .picker-page-header { display: flex; align-items: center; gap: 8px; padding: 4px; }
 .picker-heading-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); padding: 0; border: 0; }
 .picker-page-header h2 { font-size: inherit; margin: 0; font-weight: 600; }
@@ -5775,24 +5771,17 @@ textarea#input {
 /* ---- mode / section popover extras ---- */
 
 .mode-popover-item { min-width: 240px; }
-/* A section header sits on a divider, so it needs air on BOTH sides of it:
-   above, to separate it from the section that ended; below, to attach the
-   label to the rows it heads. It had 2px and 5px, which read as the divider
-   being stuck to whatever was above it — reported on a phone against three
-   different headers (Subscription usage, In this window, and the model
-   picker's provider groups), which is one rule seen three times. */
-.popover-section {
-  padding: 8px 10px 4px;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.5px;
-  text-transform: uppercase;
+/* Menu headings also cover the project chooser, where .rail-head-title
+   otherwise inherits the capitals used by the desktop rail. */
+body .popover-section, .rail-menu-heading {
+  font-size: var(--rail-meta-font-size);
+  font-weight: normal;
+  letter-spacing: normal;
+  text-transform: none;
   color: var(--vscode-descriptionForeground);
-  border-top: 1px solid var(--vscode-editorWidget-border);
-  margin-top: 8px;
 }
-.popover-section:first-child,
-.popover-section-first { border-top: none; margin-top: 0; }
+.popover-section { padding: 4px 10px; }
+.popover-section:not(:first-child) { margin-top: var(--menu-card-gap); }
 /* A collapsible section header (context popover Ôćĺ "Last turn", #53): the section
    label doubles as the disclosure control, so it needs the row layout + a
    rotating chevron the plain label never had. */
