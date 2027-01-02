@@ -27,7 +27,7 @@ Each section gives the principle first, then the mechanism on Next.js (App Route
 - **Individual shape.** A workspace is one user. There are no organizations, no second role, no organization management and no onboarding task. Its permission matrix has one member actor.
 - **Nothing references the identity provider's org id or user id except the `workspaces` table**, and, where the product records authorship, one member table. The product keys on its own row, never on a vendor's id.
   - **Reason:** a change of identity provider is then a migration of one table, or two.
-  - **Authorship** (who wrote a note, who labelled a row) gets that member table: a row holding only the workspace, the provider's user id and the product's own member id, made on the member's first write, never read for authorization and never a copy of a name, an email or a role. Author columns reference that row.
+  - **Authorship** (who wrote a note, who labeled a row) gets that member table: a row holding only the workspace, the provider's user id and the product's own member id, made on the member's first write, never read for authorization and never a copy of a name, an email or a role. Author columns reference that row.
   - It also leaves an individual-shape product a path to organizations: a later move changes that row's key, not every domain table.
 
 **The individual shape on this stack.**
@@ -55,7 +55,7 @@ Billing in this shape (Clerk's User Plans tab) has not been built yet, so such a
 
 A screen, a client, a prompt or a model may propose an action. Whenever the action crosses a trust boundary or can't be taken back, deterministic server code decides whether it happens. That covers authorization, money, sending, deleting and changing someone's records. The deciding code is a tool, a database constraint, a hook, or the orchestration logic that interprets what was proposed.
 
-- **Enforcement scales with the risk.** A two-way door can rest on judgement, such as drafting an email the person reviews. A one-way door cannot, such as sending it.
+- **Enforcement scales with the risk.** A two-way door can rest on judgment, such as drafting an email the person reviews. A one-way door cannot, such as sending it.
 - **The three functions and the database constraints below are this rule applied.** The rule is stated generally so that it also covers what neither names.
 - **For embedded agents, the agent proposes and deterministic code decides.**
   - A tool takes its identity from the session's caller, resolved by the three functions, never from an id the model supplies.
@@ -89,7 +89,7 @@ The order on every protected request is: resolve the thing from the URL, find it
   - In the individual shape there is no role. The member is the user the workspace is keyed to, and actions are still gated by permission strings.
   - The map lives in one module, the permission module (`authz.ts`, say), and the identity provider's own permission system is not used for it (§ Roles and entitlements never touch).
 - **Screens read permission-derived booleans, one per permission, never role names.**
-- **A screen gates a control on the *same* permission the action behind it checks**, not on a neighbouring one that happens to be granted to the same roles today. Today's coincidence becomes tomorrow's hole the moment one role gains the neighbour without the other.
+- **A screen gates a control on the *same* permission the action behind it checks**, not on a neighboring one that happens to be granted to the same roles today. Today's coincidence becomes tomorrow's hole the moment one role gains the neighbor without the other.
 - **What a screen *says* is gated too.** Suppose a console has worked out that two roles need different words. It owes that split to every state it renders, not only the state where the difference was noticed.
   - A control the caller cannot see is a gap. A sentence promising them the control is a lie they will act on.
   - **Assert it as the capability**, not state by state: no state offers this caller anything their permissions withhold. The defect is always in the state nobody enumerated.
@@ -112,7 +112,7 @@ The order on every protected request is: resolve the thing from the URL, find it
 - **A caller with no session** (an API token, an agent's grant) has no session `has()`. Only when the product has such callers:
   - read the owning workspace's subscription from the billing provider's backend API, and parse it strictly;
   - **take each subscribed plan's features from the provider's plan list, matched by plan id**, not from the copy embedded in the subscription. On Clerk that copy can carry only the features shown on the pricing table, so hiding gated features can make every API-token call on a paid workspace read as free (observed `2026-10-23`);
-  - keep an item that is active, or cancelled with its period end still ahead: a cancel ends the paid period at its end, not on the day;
+  - keep an item that is active, or canceled with its period end still ahead: a cancel ends the paid period at its end, not on the day;
   - feed the slugs through the same mapping. A parse failure, an inactive subscription or any error is the free tier.
   - The mechanics: `clerk-production § Billing`.
 - **A background worker with no session that must know a workspace's plan** (to route work only a paid plan gets, say) reads a **plan mirror**: a column the app writes only from a verified read. It holds no billing-provider key.

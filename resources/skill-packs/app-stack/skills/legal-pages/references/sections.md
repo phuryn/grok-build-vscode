@@ -91,7 +91,7 @@ Check storage and access, including remote access and onward transfers. For UK p
 
 | What is transferred and why | Recipient and destination | How the transfer is protected |
 | --- | --- | --- |
-| {{transferred data and purpose: from the application and provider data flows}} | {{transfer recipient and destination: use the verified recipient, country or international organisation and any relevant remote access}} | {{transfer mechanism: give the applicable adequacy decision or its absence and the actual safeguards or other lawful transfer ground confirmed for this transfer}} |
+| {{transferred data and purpose: from the application and provider data flows}} | {{transfer recipient and destination: use the verified recipient, country or international organization and any relevant remote access}} | {{transfer mechanism: give the applicable adequacy decision or its absence and the actual safeguards or other lawful transfer ground confirmed for this transfer}} |
 
 {{access to safeguards: explain how to obtain a copy of the applicable safeguards or where to find them, using the confirmed source or contact route}}
 ```
@@ -103,7 +103,7 @@ Use one row per kind of data. Distinguish account records, content, logs, backup
 ```markdown
 | Kind of data | How long it is kept | What happens afterwards |
 | --- | --- | --- |
-| {{retention category: identify the record or copy from the inventory}} | {{retention period or criterion: use the actual job, deletion trigger or provider lifecycle, plus the confirmed legal requirement where applicable}} | {{end of retention: say from the code or provider settings what is deleted, anonymised or kept and what exceptions apply}} |
+| {{retention category: identify the record or copy from the inventory}} | {{retention period or criterion: use the actual job, deletion trigger or provider lifecycle, plus the confirmed legal requirement where applicable}} | {{end of retention: say from the code or provider settings what is deleted, anonymized or kept and what exceptions apply}} |
 
 {{account deletion and retained records: give the available steps from the account flow or verified request process, explain what closure removes and identify any records or copies kept afterwards and why}}
 ```
@@ -117,7 +117,7 @@ Use the browser checks in rule 2 to build the table. Include browser storage and
 
 | Name | Set by | Purpose | Lifetime |
 | --- | --- | --- | --- |
-| {{storage name: use the observed cookie name or storage key and identify the storage type}} | {{storage setter: identify the operator or third party that writes it}} | {{storage purpose: describe what it does, when it is set and whether it is essential or consent-based, as verified}} | {{storage lifetime: give the observed expiry, renewal or removal behaviour from configuration and browser checks}} |
+| {{storage name: use the observed cookie name or storage key and identify the storage type}} | {{storage setter: identify the operator or third party that writes it}} | {{storage purpose: describe what it does, when it is set and whether it is essential or consent-based, as verified}} | {{storage lifetime: give the observed expiry, renewal or removal behavior from configuration and browser checks}} |
 
 {{browser choices: from the actual controls, explain how to refuse or withdraw consent and what happens if a needed item is blocked or cleared}}
 
@@ -144,12 +144,12 @@ You have the following rights under data protection law. Some depend on why and 
 - Erasure. Ask us to delete your personal data where the right applies. The law may allow or require some records to be kept, for example to meet a legal obligation or defend a legal claim.
 - Restriction. Ask us to limit how we use your personal data in certain circumstances, for example while its accuracy is checked.
 - Objection. Object to use based on legitimate interests or a public task on grounds relating to your situation. You can object to direct marketing at any time, including profiling related to that marketing.
-- Portability. Ask for the personal data you gave us in a structured, commonly used and machine-readable format when we use it by automated means on the basis of consent or a contract. You can ask us to send it directly to another organisation where technically possible.
+- Portability. Ask for the personal data you gave us in a structured, commonly used and machine-readable format when we use it by automated means on the basis of consent or a contract. You can ask us to send it directly to another organization where technically possible.
 - Withdrawal of consent. Where we rely on consent, you can withdraw it at any time. Withdrawal leaves the lawfulness of use before withdrawal unchanged.
 
 To exercise a right or withdraw consent, write to {{contact email}} and tell us what you want to do. We may ask for information reasonably needed to verify your identity. {{rights request instructions: give any verified self-service route and the minimum details needed to locate records, including any practical limits for records with no account identifier}}
 
-{{processor-held data: where we hold data for a business customer, "If we hold your data for an organisation that uses our service, ask that organisation first. We will pass your request on and help it respond."}}
+{{processor-held data: where we hold data for a business customer, "If we hold your data for an organization that uses our service, ask that organization first. We will pass your request on and help it respond."}}
 
 We respond without undue delay, normally within one month under the applicable law. Where the law allows more time because of the complexity or number of requests, we will tell you within that first month, explain why and take up to two further months. Requests are generally free of charge.
 
@@ -160,7 +160,7 @@ You can complain to {{supervisory authority}}. You may also have the right to co
 
 ### Whether you must give us data
 
-Distinguish information the law requires, data required by or to enter a contract, and optional data. Use the actual validation and service behaviour to explain the consequence for each required item.
+Distinguish information the law requires, data required by or to enter a contract, and optional data. Use the actual validation and service behavior to explain the consequence for each required item.
 
 ```markdown
 | Information | When it is required | What happens if you do not give it to us |
@@ -180,10 +180,10 @@ Check whether any decision is made solely by automated processing, including pro
 
 ### Children
 
-Match the actual audience and age rules to the terms. If children may use the service or have their details supplied by someone else, explain how this works. Confirm relevant age thresholds and any parental authorisation with counsel.
+Match the actual audience and age rules to the terms. If children may use the service or have their details supplied by someone else, explain how this works. Confirm relevant age thresholds and any parental authorization with counsel.
 
 ```markdown
-{{children and the service: use the owner's eligibility rules and verified flows to say whether and how children can use the service, how their data is handled, and whether and how parental authorisation is obtained where required}}
+{{children and the service: use the owner's eligibility rules and verified flows to say whether and how children can use the service, how their data is handled, and whether and how parental authorization is obtained where required}}
 
 If you have questions about a child's personal data or believe it was supplied without permission where permission was required, please contact us at {{contact email}}.
 ```
@@ -217,7 +217,7 @@ VAT number — {{VAT number with country prefix}}
 
 If you create an account, give accurate account details and keep them up to date. Keep your sign-in details secure. Tell us promptly if you think someone else is using your account without permission.
 
-If you accept these terms for an organisation, you must have authority to do so. {{organisation account responsibilities: where applicable, describe who controls membership and access and who is responsible for use under the organisation's account, based on the implemented roles}}
+If you accept these terms for an organization, you must have authority to do so. {{organization account responsibilities: where applicable, describe who controls membership and access and who is responsible for use under the organization's account, based on the implemented roles}}
 ```
 
 ### Acceptable use
@@ -243,7 +243,7 @@ Use this block if users can supply content. Match any permission to the specific
 ```markdown
 You keep the rights you have in content you submit. You must have the rights and permissions needed to submit it and to grant us the permission below.
 
-You give us non-exclusive permission to use your content only as needed to provide the service. {{content licence scope: specify the operations, audience, necessary service providers and duration from actual content flows and owner-approved terms}}
+You give us non-exclusive permission to use your content only as needed to provide the service. {{content license scope: specify the operations, audience, necessary service providers and duration from actual content flows and owner-approved terms}}
 
 {{content visibility: explain who can see, share or receive content under the actual publishing and access controls so you know what may become public}}
 ```
@@ -340,4 +340,4 @@ Questions about these terms? Email {{contact email}} or write to {{operator lega
 
 ### Where to start with a DPA
 
-A product offering business customers a data processing agreement can start from the European Commission's standard contractual clauses between controllers and processors. They are set out in Implementing Decision (EU) 2021/915 under GDPR Art. 28(7) and cover Art. 28(3), including how the customer authorises sub-processors, hears of changes in advance and can object. See [the decision on EUR-Lex](https://eur-lex.europa.eu/eli/dec_impl/2021/915/oj) (read 2026-12-08). Have counsel confirm which terms apply to the relationship and assess any international transfer safeguards separately.
+A product offering business customers a data processing agreement can start from the European Commission's standard contractual clauses between controllers and processors. They are set out in Implementing Decision (EU) 2021/915 under GDPR Art. 28(7) and cover Art. 28(3), including how the customer authorizes sub-processors, hears of changes in advance and can object. See [the decision on EUR-Lex](https://eur-lex.europa.eu/eli/dec_impl/2021/915/oj) (read 2026-12-08). Have counsel confirm which terms apply to the relationship and assess any international transfer safeguards separately.

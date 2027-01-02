@@ -62,7 +62,7 @@ Advertising support and then omitting `iss` from one response, or returning a di
 **Optional, and worth it for a product with accounts:**
 
 - **Sign-up inside the sign-in window.** A ChatGPT user who has no account yet meets the product's sign-in in ChatGPT's window. When the provider can create the account there and the first authenticated call creates whatever the product needs, nobody has to leave ChatGPT. Prove it with a fresh sign-up that ends in a successful tool call against production. For a listed server this is the default (`server.md § The first call`).
-- **`id_token_hint`.** On reauthorization, to add scopes, ChatGPT may send the earlier ID token, so a provider that issued one and honours the hint skips a fresh login.
+- **`id_token_hint`.** On reauthorization, to add scopes, ChatGPT may send the earlier ID token, so a provider that issued one and honors the hint skips a fresh login.
 - **Several accounts.** One authenticated, read-only tool marked `_meta["openai/profile"]: true`, with the profile schema as its `outputSchema`, lets users tell connected accounts apart.
 - **Enterprise domain restrictions**: OIDC discovery, `openid` and `email` advertised and enabled, and a UserInfo endpoint returning `email` and `email_verified: true`.
 

@@ -35,25 +35,25 @@ Then ask the two follow-up questions:
 2. **Every tool is referenced** from a tools index or from the doc that uses it.
 3. **New files are routed immediately** — added to the right index or parent file when created, not later.
 4. **The entry file's router is the entry layer.** It routes to doctrine and never summarizes it. A new file rarely needs a router row; it needs a reference from the right file in an existing chain.
-5. **Memory is not a substitute for structure.** An agent's memory is for behaviour corrections, not for routing to tools or knowledge files: a route or owner choice that lives only in memory is invisible to another vendor's builder or reviewer and to the next machine. Standing choices go straight to the entry file or user-level instructions (`SKILL.md` § The entry file).
+5. **Memory is not a substitute for structure.** An agent's memory is for behavior corrections, not for routing to tools or knowledge files: a route or owner choice that lives only in memory is invisible to another vendor's builder or reviewer and to the next machine. Standing choices go straight to the entry file or user-level instructions (`SKILL.md` § The entry file).
 6. **Separate evidence from rules.** A file over about 200 lines where rules and their supporting data coexist splits: the rules stay where the router points, and the methodology, tables and postmortems move to an evidence file, opened only when revisiting a rule or running a new analysis. The rule file links to its evidence; the evidence file is never the one the router opens.
 
 ## Filing without accretion
 
 The failure mode of an agent-maintained instruction file is not neglect; it is accretion — every lesson added as a rule until the file reads like a compliance checklist and the agent works from rules instead of principles.
 
-- **Update proactively.** When the next move is obvious — a missing rule, an outdated pattern, a better framing, a gap caught mid-task — edit the file. Ask the owner only when the change needs the owner's judgement (a genuinely new principle, retiring a rule, a taste call: `SKILL.md`, budgets).
+- **Update proactively.** When the next move is obvious — a missing rule, an outdated pattern, a better framing, a gap caught mid-task — edit the file. Ask the owner only when the change needs the owner's judgment (a genuinely new principle, retiring a rule, a taste call: `SKILL.md`, budgets).
 - **The default filing mode is evidence, not rules.** A new learning usually lands as a receipt or a calibration under a rule that already exists. **A genuinely new rule is rare**, and should usually replace or generalize one.
 - **Rules earn their place with evidence.** Every rule is loaded into every future context. Before adding a rule or a check, cite the violation: which change, which incident, what failed. Patterns from an outside linter or style guide are idea sources, not rule sources — filter them through "does this repository actually do this?"
-- **Choose deliberately between a codifiable rule and a judgement principle.** Ask whether the rule needs mechanical checking or judgement in context. Codifying judgement flattens it into checklist behaviour. Default to a principle when nuance is real; codify only when "is X present? yes/no" gives a useful answer.
-- **Two lanes, never mixed.** *Judgement* lives in principles and must fit working memory at the moment of the work. *Lint* — mechanical checks — stays a short end-pass and never grows judgement.
+- **Choose deliberately between a codifiable rule and a judgment principle.** Ask whether the rule needs mechanical checking or judgment in context. Codifying judgment flattens it into checklist behavior. Default to a principle when nuance is real; codify only when "is X present? yes/no" gives a useful answer.
+- **Two lanes, never mixed.** *Judgment* lives in principles and must fit working memory at the moment of the work. *Lint* — mechanical checks — stays a short end-pass and never grows judgment.
 - **If a check fires repeatedly, fix the upstream principle** instead of adding a check.
 - **A rule that has never caught anything is sediment**, unless it guards an irreversible or outward-facing step, which works by preventing what it would catch. Rules earn their place by measured effect; one that has caught nothing across dozens of uses is put to the owner, who retires it (deleted, or moved to the history) or keeps it. The agent retires none on its own (`SKILL.md`, budgets).
 - **When a session starts to feel rule-bound rather than principle-led, say so** to the owner; that is the signal for a consolidation pass.
 
 ## Memory → instructions: when a correction graduates
 
-An agent's memory holds behaviour corrections and facts that vary by conversation. The instruction file holds rules that apply to all future work.
+An agent's memory holds behavior corrections and facts that vary by conversation. The instruction file holds rules that apply to all future work.
 
 **Promote a memory into the instruction file (or the doc its row opens) when:**
 
@@ -98,7 +98,7 @@ For a repository whose knowledge is deep enough to need it, draw the chain once 
 ```
 entry file (always loaded, a few KB — a dispatcher)
 ├── router → one entry file or a few operative files per task class
-│   ├── building or changing behaviour → test rules, the doc for the behaviour
+│   ├── building or changing behavior → test rules, the doc for the behavior
 │   ├── releasing → the release procedure
 │   └── maintaining these instructions → this file
 ├── always-on rules (capped) → the files they route to

@@ -1,6 +1,6 @@
 # Third-party notices
 
-`references/collections.md` distils parts of the design collections below, so its checklists work without installing them. Its sections were changed throughout: shortened, reworded, reordered and merged with this skill's own rules. The rest of this skill is this collection's own work, under its MIT licence.
+`references/collections.md` distils parts of the design collections below, so its checklists work without installing them. Its sections were changed throughout: shortened, reworded, reordered and merged with this skill's own rules. The rest of this skill is this collection's own work, under its MIT license.
 
 ## Impeccable
 
@@ -10,7 +10,7 @@ Copyright 2025 Paul Bakaus. Licensed under the Apache License, Version 2.0; a co
 
 ## `frontend-design`
 
-[anthropics/claude-plugins-official](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/frontend-design), by Anthropic, summarised in `references/collections.md` § `frontend-design`. Licensed under the Apache License, Version 2.0; a copy is in `LICENSE-APACHE-2.0.txt` beside this file. Not affiliated with or endorsed by Anthropic.
+[anthropics/claude-plugins-official](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/frontend-design), by Anthropic, summarized in `references/collections.md` § `frontend-design`. Licensed under the Apache License, Version 2.0; a copy is in `LICENSE-APACHE-2.0.txt` beside this file. Not affiliated with or endorsed by Anthropic.
 
 ## Taste
 

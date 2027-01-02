@@ -57,6 +57,7 @@ Run tests against development with dedicated test accounts. Hand back each suite
 ## Screens (when the stage adds or changes any)
 
 - The design method: the `ui-design` skill, from `app-stack` installed in the builder (`$app-stack:ui-design` in Codex), or its `SKILL.md` path for a builder with no packs installed; its `references/method.md` read before any screen.
+- The picture the owner approved for each changed screen that left a choice, by path. Build what it shows; name any place the code forced a difference.
 - The jobs map rows this stage serves: the job in the user's words → its screen → that screen's one question → its primary action.
 - The data rules that stay out of the copy, each with the plain-words outcome a screen shows instead.
 - Example data that fills every screen it touches.
@@ -75,5 +76,5 @@ Run tests against development with dedicated test accounts. Hand back each suite
 
 ## Needs a person
 
-- <Dashboard settings, accounts, numbers that are judgements — anything the builder cannot do or decide.>
+- <Dashboard settings, accounts, numbers that are judgments — anything the builder cannot do or decide.>
 ```

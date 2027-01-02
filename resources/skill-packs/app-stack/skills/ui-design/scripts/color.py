@@ -1,6 +1,6 @@
-"""Measure colours instead of describing them: OKLCH lightness, chroma and hue for each colour, and
+"""Measure colors instead of describing them: OKLCH lightness, chroma and hue for each color, and
 the WCAG contrast of every pair. Hue is what tells a tint that drifted (a cobalt whose wash reads
-violet); contrast is what tells a border, a text colour or a chart pair that is too faint.
+violet); contrast is what tells a border, a text color or a chart pair that is too faint.
 
     python color.py "#1f2de6" "#eceefe" "#ffffff"
     python color.py --pairs "#1f2de6/#eaf0ff" "#ffffff/#3d5cff"
@@ -21,7 +21,7 @@ def _rgb(hex_: str) -> tuple[float, float, float]:
     if len(h) == 3:
         h = "".join(ch * 2 for ch in h)
     if len(h) != 6:
-        raise ValueError(f"not a hex colour: {hex_}")
+        raise ValueError(f"not a hex color: {hex_}")
     return tuple(_channel(int(h[i:i + 2], 16)) for i in (0, 2, 4))  # type: ignore[return-value]
 
 
@@ -46,15 +46,15 @@ def contrast(fg: str, bg: str) -> float:
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    p.add_argument("colours", nargs="*", help="hex colours: each gets OKLCH, and every pair gets a contrast")
+    p.add_argument("colors", nargs="*", help="hex colors: each gets OKLCH, and every pair gets a contrast")
     p.add_argument("--pairs", nargs="*", default=[], help="fg/bg pairs to measure on their own")
     a = p.parse_args()
-    for c in a.colours:
+    for c in a.colors:
         L, C, H = oklch(c)
         hue = f"{H:5.1f}" if C >= 0.008 else "  -  "  # below this chroma a hue is invisible
         print(f"{c:>9}  L {L:.3f}  C {C:.3f}  hue {hue}")
-    for i, x in enumerate(a.colours):
-        for y in a.colours[i + 1:]:
+    for i, x in enumerate(a.colors):
+        for y in a.colors[i + 1:]:
             print(f"{x} on {y}: {contrast(x, y):.2f}:1")
     for pair in a.pairs:
         fg, bg = pair.split("/")

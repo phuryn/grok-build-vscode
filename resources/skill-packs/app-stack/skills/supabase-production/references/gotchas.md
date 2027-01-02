@@ -41,7 +41,7 @@ Postgres refuses the change. Put `drop function if exists` on the exact signatur
 
 Code that turns a refused delete into a message checks both codes, and so does a test that asserts one. Development and production can run different majors, and nothing announces the move, so record each project's major (`projects-and-backups.md`).
 
-**A local stand-in on another major is no evidence about the hosted project.** That includes an embedded Postgres build such as PGlite, which was Postgres 18 (`2026-10-21`). Check schema behaviour on the development project, with migrations applied there by CLI.
+**A local stand-in on another major is no evidence about the hosted project.** That includes an embedded Postgres build such as PGlite, which was Postgres 18 (`2026-10-21`). Check schema behavior on the development project, with migrations applied there by CLI.
 
 ## An RPC's HTTP status comes from its SQLSTATE, and three codes mislead
 

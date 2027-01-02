@@ -62,7 +62,7 @@ Those decisions are here.
     - a secret key in the publishable variable;
     - client-side links into or out of a provider-less surface;
     - Clerk's menus opening behind a modal dialog, and a design token that loops through Clerk's own variable;
-    - the border colour Clerk fades itself, and the dark logos it leaves black in dark mode;
+    - the border color Clerk fades itself, and the dark logos it leaves black in dark mode;
     - social buttons that change form when a third provider is switched on;
     - the plan tab that must match the workspace model;
     - the organization profile's navigation, hidden rather than unmounted below its breakpoint;
@@ -77,7 +77,7 @@ Those decisions are here.
 
 **Apply every setup step on the development instance first.**
 
-1. **Create the application.** The dashboard offers a long "Add authentication" prompt: don't paste it. In a repository it does not recognise, it scaffolds an app of its own in a subfolder. The page you want is *Configure → API keys*. Choose the sign-in methods: email, and Google if you want one-click sign-in.
+1. **Create the application.** The dashboard offers a long "Add authentication" prompt: don't paste it. In a repository it does not recognize, it scaffolds an app of its own in a subfolder. The page you want is *Configure → API keys*. Choose the sign-in methods: email, and Google if you want one-click sign-in.
 2. **Set the workspace model before the first migration and billing.**
    - In the organization shape, turn *Organizations* on and set *Membership required* (the switch Clerk calls *Force organization selection*). Do it now, before the first migration and before billing.
    - **Require first and last names when creating the first organization automatically.** Only the dashboard changes this sign-up requirement.

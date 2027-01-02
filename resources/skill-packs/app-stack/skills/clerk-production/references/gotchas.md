@@ -18,7 +18,7 @@ Read these before touching Clerk. They can fail silently or look like a differen
 - A surface that skips `ClerkProvider` is crossed only by full loads, both ways
 - Clerk's menus open behind a modal `<dialog>`
 - A design token named like one of Clerk's variables loops
-- Clerk fades the border colour it is given, and leaves dark logos black
+- Clerk fades the border color it is given, and leaves dark logos black
 - The plan's tab must match the workspace model
 - A dashboard feature's slug is derived from its display name; a features-only patch moves features to Free
 - A subscription read carries only a plan's visible features
@@ -133,11 +133,11 @@ Clerk portals its menus (the organization switcher's, the user button's) to `<bo
 
 Clerk's components define their own CSS custom properties. Pass `appearance.variables.colorPrimary: "var(--accent)"` while Clerk also defines `--accent`, and the value refers to itself: the primary button can turn transparent. Alias the kit's token through a name of the product's own (`--clerk-primary: var(--accent)`) and pass that. (`2026-10-22`.)
 
-## Clerk fades the border colour it is given, and leaves dark logos black
+## Clerk fades the border color it is given, and leaves dark logos black
 
-Clerk paints its resting borders and input rings from `colorBorder` (`colorNeutral` when that is unset) at 7 to 11 % of its strength (read in clerk-js 5.128.3 on `2026-11-21`). It expects a full-strength colour, which is what its own themes pass: `colorNeutral: "white"` in the dark theme, the foreground in the shadcn one (read in `@clerk/themes` 2.4.57 the same day). A kit's edge or hairline token is already faint, so Clerk fades it a second time.
+Clerk paints its resting borders and input rings from `colorBorder` (`colorNeutral` when that is unset) at 7 to 11 % of its strength (read in clerk-js 5.128.3 on `2026-11-21`). It expects a full-strength color, which is what its own themes pass: `colorNeutral: "white"` in the dark theme, the foreground in the shadcn one (read in `@clerk/themes` 2.4.57 the same day). A kit's edge or hairline token is already faint, so Clerk fades it a second time.
 
-- **Pass the kit's text colour as `colorBorder`, never an edge or hairline token.**
+- **Pass the kit's text color as `colorBorder`, never an edge or hairline token.**
 - No variable brings a resting edge to 3:1: at full strength an input's is about 1.3:1 on a white card and 1.4:1 on Clerk's dark one (computed from those fractions). Where the kit holds control edges to 3:1 (WCAG 2.2 SC 1.4.11), reaching it means overriding Clerk's own styles; confirm any override by the computed edge on the rendered page, at rest and in focus.
 - Measure each edge on the rendered sign-in page, in each mode the product has, against the card it sits on.
 - Clerk serves the GitHub and X logos as dark images (read at `img.clerk.com` on `2026-11-21`). Some of its themes invert GitHub, Apple, Vercel and OKX Wallet through `providerIcon__<provider>`, none of them X (read in `@clerk/themes` 2.4.57 the same day). Invert each logo that still renders dark the same way, in dark mode only.

@@ -72,10 +72,10 @@ A streaming service for one segment: people who care about live sports events an
 - **Leave out factors the segment doesn't care about.** Don't keep them because competitors fight over them.
 - **Don't try to beat every competitor on every factor.** That is the opposite of a strategy, and usually unaffordable.
 - **Don't use one curve for several segments.**
-- **Don't treat assumed scores as findings.** Unlabelled guesses look exactly like evidence on a chart.
+- **Don't treat assumed scores as findings.** Unlabeled guesses look exactly like evidence on a chart.
 
 Each rule's origin, the case that taught it, is in `receipts.md` beside this file; read it when a rule's edge is unclear.
 
 ## How you can tell it worked
 
-The curve is for one segment, and every score has a source or is labelled an assumption. Its reading says where the product must be far ahead and what it deliberately doesn't compete on.
+The curve is for one segment, and every score has a source or is labeled an assumption. Its reading says where the product must be far ahead and what it deliberately doesn't compete on.

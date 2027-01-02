@@ -77,7 +77,7 @@ The layout is the Agent SDK variant's, on purpose: a directory runs under either
 
 **History** is sent as the conversation it was: `conversation()` drops empty turns and any assistant turn before the first user turn (the API requires the conversation to open with the user), then appends the prompt. The Agent SDK variant flattened it into a "Previous conversation" preamble; turns are what the model is trained on.
 
-**One model call, not an agent.** A feature that asks the model once and acts on a structured answer (pick a brand colour from candidates code found, propose checks for an endpoint) needs no wrapper and no tool loop. It keeps the rules of the Messages API reference that fit one call: the model pinned; a live run, outside the gate, before the model, the prompt or the schema changes, with its time and tokens recorded; a per-actor cost ceiling; and code that checks every answer before anyone sees it. Caching is the rule that does not carry over. A run here reads its own cache on every request after the first, but calls minutes apart pay the 1.25x write for a five-minute entry nobody reads: leave it off (measured `2026-10-22`: about 1,200 tokens in and $0.00016 a call on Haiku 5.5, where a cache hit would have saved under a hundredth of a cent).
+**One model call, not an agent.** A feature that asks the model once and acts on a structured answer (pick a brand color from candidates code found, propose checks for an endpoint) needs no wrapper and no tool loop. It keeps the rules of the Messages API reference that fit one call: the model pinned; a live run, outside the gate, before the model, the prompt or the schema changes, with its time and tokens recorded; a per-actor cost ceiling; and code that checks every answer before anyone sees it. Caching is the rule that does not carry over. A run here reads its own cache on every request after the first, but calls minutes apart pay the 1.25x write for a five-minute entry nobody reads: leave it off (measured `2026-10-22`: about 1,200 tokens in and $0.00016 a call on Haiku 5.5, where a cache hit would have saved under a hundredth of a cent).
 
 ---
 
@@ -164,7 +164,7 @@ for await (const ev of askAgent({ agent: 'knowledge-agent', prompt, history })) 
 }
 ```
 
-| Step | Behaviour |
+| Step | Behavior |
 |---|---|
 | Events | One `text` event per model response that has text (the runner's non-streaming mode: each iteration is one complete response). Then `done`, or `error` with the reason. The subtypes `error_max_turns` and `error_max_budget_usd` keep the Agent SDK's names, so a caller written for either wrapper reads both. |
 | Ceilings | Checked after each response. When a response asks for tools and the run has used `maxTurns` responses, or its cost has reached `maxBudgetUsd`, the wrapper leaves the loop: the runner runs a response's tools only when asked for the next one, so they never run (measured). A response that crosses a ceiling but answers is kept as the answer. The runner's own `max_iterations` is not used: measured, it runs the last response's tools and then stops, so they run for nothing. |

@@ -6,7 +6,7 @@ Six collections, each with a stage where it leads (`SKILL.md § Which collection
 - what to keep out;
 - how to get it.
 
-The distillations adapt each collection's text under its licence; `NOTICE.md` beside `SKILL.md` carries the notices.
+The distillations adapt each collection's text under its license; `NOTICE.md` beside `SKILL.md` carries the notices.
 
 **Over all of them: the kit binds and the collections advise.** A suggestion reaches code only as a token or a primitive in the kit, recorded in the kit README. Where a collection disagrees with `method.md`, the method wins. Where two collections disagree, § Where they disagree says which side this skill takes.
 
@@ -46,7 +46,7 @@ The collections were rechecked at their source on `2026-11-05`: Impeccable `c889
   - Legible to new users beats clever.
   - Use active voice, and make a button say what happens.
   - An action keeps its name through the flow ("Publish" → "Published").
-  - An error says what happened and how to fix it, and never apologises.
+  - An error says what happened and how to fix it, and never apologizes.
   - An empty screen is an invitation to act.
   - Sentence case.
 
@@ -54,7 +54,7 @@ The collections were rechecked at their source on `2026-11-05`: Impeccable `c889
 
 ## UI/UX Pro Max: candidates for a "which one"
 
-**What it is.** A searchable local catalogue, rather than a point of view. It has:
+**What it is.** A searchable local catalog, rather than a point of view. It has:
 - 79 styles;
 - 192 product profiles with palettes and font pairings;
 - chart types;
@@ -107,11 +107,11 @@ A Python script queries it and can also generate a whole design system. ([nextle
   - No pie above five categories.
   - Marks 3:1 against the background, labels 4.5:1.
   - Empty, loading and error states.
-  - Locale-aware numbers, and the time granularity labelled.
+  - Locale-aware numbers, and the time granularity labeled.
   - Sortable tables expose `aria-sort`.
 - **Tailwind and Next.js.**
   - Complete class names, never interpolated ones (`` `bg-${c}-500` ``).
-  - Colours declared in the theme and used by role (`bg-primary`), not by arbitrary value.
+  - Colors declared in the theme and used by role (`bg-primary`), not by arbitrary value.
   - `text-balance` on headings, never a hand-placed `<br>`.
 - **Retheming an existing product.**
   1. Audit the hard-coded values.
@@ -132,7 +132,7 @@ A Python script queries it and can also generate a whole design system. ([nextle
 
   Use only `ui-ux-pro-max`.
 - **Its generated palettes are raw hex** and its product profiles are generic. For example, "SaaS" maps to glassmorphism, which the other two collections ban; AI/Chatbot defaults to a violet primary (`#7C3AED`, read `2026-11-05`), not a choice for this product. Treat a palette as a candidate to measure with `scripts/color.py`, never a decision.
-- **`stack/.mcp.json` starts three MCP servers at `@latest`**: `@playwright/mcp`, `chrome-devtools-mcp` and `shadcn` (read `2026-11-05`). A catalogue lookup needs none of them; do not import its stack configuration.
+- **`stack/.mcp.json` starts three MCP servers at `@latest`**: `@playwright/mcp`, `chrome-devtools-mcp` and `shadcn` (read `2026-11-05`). A catalog lookup needs none of them; do not import its stack configuration.
 - **Its truncation rules:** ellipsis with a tooltip, `truncate`, `line-clamp`. The method refuses them; keep its wrapping rules, which match ours.
 - **`references/pro-rules.md`** is scoped to native mobile apps by its own notice.
 
@@ -169,7 +169,7 @@ It needs Python 3 (standard library only), and the search makes no network calls
 - **Shell.**
   - Product mark and name at the top, with the workspace as a switcher.
   - A sidebar about 230px wide.
-  - The current item is a neutral grey pill on light screens, brighter text on dark.
+  - The current item is a neutral gray pill on light screens, brighter text on dark.
   - Group labels in sentence case, never uppercase.
   - Counts only on queues that need action.
   - Never a dark or saturated sidebar on a light screen.
@@ -184,8 +184,8 @@ It needs Python 3 (standard library only), and the search makes no network calls
   - One container split by 1px dividers beats separate tiles. No icon circles.
   - The answer figure is at least 1.3× its siblings.
   - A delta names its window in words.
-  - Colour means good or bad, not up or down: rising latency is red.
-  - A zero or undefined change is grey; a change from zero reads "+4 (new)".
+  - Color means good or bad, not up or down: rising latency is red.
+  - A zero or undefined change is gray; a change from zero reads "+4 (new)".
 - **Charts** (with `dataviz` leading).
   - One series per chart, three at most.
   - Faint gridlines and no y-axis line.
@@ -196,11 +196,11 @@ It needs Python 3 (standard library only), and the search makes no network calls
   - Forecasts dashed.
   - One subject keeps one hue.
 - **Tables.**
-  - Rows 36–53px; headers grey and sentence case.
+  - Rows 36–53px; headers gray and sentence case.
   - No zebra stripes, no header band.
   - Numbers right-aligned in tabular figures, with fixed decimals per metric.
   - A sign on every change.
-  - A missing value is a grey dash; a real zero is printed.
+  - A missing value is a gray dash; a real zero is printed.
   - A full list states its total ("1–50 of 1,284").
   - A status pill is a pale tint with dark text of the same hue, and it never wraps.
 - **Forms and settings.**
@@ -210,11 +210,11 @@ It needs Python 3 (standard library only), and the search makes no network calls
   - Destructive actions go last, in their own section, naming the object.
   - One save model per view.
   - Show what a setting produces beside its control: the invite email or the notification as it will arrive.
-- **Type and colour.**
+- **Type and color.**
   - Check that `tabular-nums` really changes the face's digit widths.
   - Every text tier, placeholders included, reaches 4.5:1.
   - Radii either tight (4–8px) or soft (16–24px), and nested radii step down.
-  - Roughly 3% of pixels coloured: the accent on data plus at most one control.
+  - Roughly 3% of pixels colored: the accent on data plus at most one control.
 - **States.**
   - Loading is the final layout, with flat placeholders at their real size and no layout shift.
   - An error stays inside the block that failed, says when the data was last good, and offers Retry.
@@ -229,7 +229,7 @@ It needs Python 3 (standard library only), and the search makes no network calls
   2. Answer in writing:
      - Is the biggest thing the answer?
      - Do the edges line up?
-     - Is colour only on data, status and the one primary action? Does the face you chose show on the first screen?
+     - Is color only on data, status and the one primary action? Does the face you chose show on the first screen?
      - Do the numbers add up and align?
      - Do zeros and dashes read right?
      - Do legend swatches match their marks?
@@ -242,9 +242,9 @@ It needs Python 3 (standard library only), and the search makes no network calls
 - **Its current run as a replacement for this checklist.** Its dashboard section is about choosing a direction; the kit already is one.
 - **Its files and tokens.** Do not copy a second token vocabulary or working files into the product; take a useful choice into its kit.
 - **The old chapter's truncation** (§7.4: ellipsis on one line, IDs cut to about 8 characters). The method refuses it.
-- **The old run's bans labelled taste, not evidence** ("Why these, honestly"): violet and indigo, monospace, hairlines, index numbers. The method has its own rules for mono and numbering; the rest is the product's call.
+- **The old run's bans labeled taste, not evidence** ("Why these, honestly"): violet and indigo, monospace, hairlines, index numbers. The method has its own rules for mono and numbering; the rest is the product's call.
 - **"A border or a shadow, never both."** That's taste. A bordered panel can have a faint resting shadow, as in Supabase.
-- **"Toggle on is green or near-black."** On a product whose job is to report health, green is a state, so a toggle is never green there (the method: action and state never share a colour).
+- **"Toggle on is green or near-black."** On a product whose job is to report health, green is a state, so a toggle is never green there (the method: action and state never share a color).
 
 **Get it.** For app screens, use the checklist above and its pinned source; a fresh install no longer supplies that chapter. For company websites, or a direction for a new dashboard, follow [Taste's current README](https://github.com/Leonxlnx/taste-skill) (read `2026-12-25`).
 
@@ -259,7 +259,7 @@ It needs Python 3 (standard library only), and the search makes no network calls
   - Five dimensions, each scored 0–4:
     - accessibility;
     - performance;
-    - theming: hard-coded colours, broken dark mode, values that don't follow the theme;
+    - theming: hard-coded colors, broken dark mode, values that don't follow the theme;
     - responsive: fixed widths, small targets, sideways scroll, text scaling;
     - implementation integrity.
   - Bands out of 20: 18+ excellent, 14+ good, 10+ acceptable, 6+ poor, below 6 critical.
@@ -302,20 +302,20 @@ It needs Python 3 (standard library only), and the search makes no network calls
     3. flow, responsive and kit drift;
     4. visual and motion inconsistencies;
     5. code cleanup.
-  - Every control has default, hover, focus, active, disabled, loading, error and success behaviour.
+  - Every control has default, hover, focus, active, disabled, loading, error and success behavior.
   - "Promote genuinely reusable values to tokens; do not create a system abstraction for one local exception."
   - End by reading your own diff for churn and leftovers.
 - **The craft floor** (`reference/craft-floor.md`).
   - Real illustration or none.
   - Body and placeholder text at 4.5:1.
-  - On a coloured surface, tint secondary text from the surface's hue, never plain grey.
+  - On a colored surface, tint secondary text from the surface's hue, never plain gray.
   - More space above a heading than below it.
   - Theme the browser's own surfaces: text selection, caret, scrollbars, focus ring, underline offset.
   - Refuse:
     - nested cards;
     - eyebrow labels;
     - gradient text;
-    - a coloured side border over 1px on a card;
+    - a colored side border over 1px on a card;
     - decorative glass;
     - sparklines standing in for content;
     - emoji or glyphs as icons;
@@ -337,7 +337,7 @@ It needs Python 3 (standard library only), and the search makes no network calls
 - **Detector rules worth checking by hand:**
   - side tabs;
   - nested cards;
-  - grey text on colour;
+  - gray text on color;
   - lines over about 80 characters;
   - body text closer than 16px to the viewport edge;
   - leading under 1.3;
@@ -352,7 +352,7 @@ It needs Python 3 (standard library only), and the search makes no network calls
 - **Network and telemetry.** Starting a new design always asks its roll API at impeccable.style. Telemetry is on unless you opt out: `DO_NOT_TRACK=1`, `IMPECCABLE_NO_TELEMETRY=1`, or `"telemetry": false` in `.impeccable/config.json`.
 - **Live mode,** which runs a `package.json` script in a shell.
 - **Its truncation recipes** (`.truncate`, `-webkit-line-clamp`, the first in `harden.md`). The method refuses them: text a person typed wraps.
-- **Its allowance for "a coloured rail or header"** (`reference/mode-operate.md`, read `2026-11-05`). The method keeps chrome neutral and the accent on actions. A tinted ground is allowed when it carries neither action nor state colour.
+- **Its allowance for "a coloured rail or header"** (`reference/mode-operate.md`, read `2026-11-05`). The method keeps chrome neutral and the accent on actions. A tinted ground is allowed when it carries neither action nor state color.
 
 **Get it.** Its install adds the hooks above, which is the owner's call on each machine. Without it, the checklists above are the audit: read its `skill/reference/` files for the full text.
 
@@ -364,7 +364,7 @@ It needs Python 3 (standard library only), and the search makes no network calls
 
 **Take.** Its procedure, in order:
 1. Pick the form first: sometimes the answer is a stat, not a chart.
-2. Assign colour by its job: categorical, sequential, diverging or status.
+2. Assign color by its job: categorical, sequential, diverging or status.
 3. Run the validator, never eyeball it.
 4. Apply the mark specs.
 5. Add hover by default.
@@ -374,9 +374,9 @@ It needs Python 3 (standard library only), and the search makes no network calls
 Its non-negotiables:
 - categorical hues in a fixed order, never cycled;
 - one axis, never two;
-- colour follows the entity, not its rank;
-- status colours reserved for status;
-- text in text tokens, never the series colour;
+- color follows the entity, not its rank;
+- status colors reserved for status;
+- text in text tokens, never the series color;
 - a legend for two or more series.
 
 **Keep out.** Nothing, but a builder outside Claude Code never sees it. When a product has charts, write the chart rules it needs into the kit README.
@@ -394,11 +394,11 @@ The pre-ship row gives the full visual checks. Apply the scope in `SKILL.md` § 
 | Stage | Leads | Take | Keep out |
 |---|---|---|---|
 | The jobs. Before any screen | this skill, § Before any screen | the jobs map; the data rules kept out of the copy | a screen per table |
-| Direction. No look yet; the look is the problem; a public page whose job is to persuade | `frontend-design` (always on) | a direction grounded in the product's subject; a plan (palette, type, layout, principles) checked against the generic defaults before anything is built; keeping brand colours still runs the kit stage | a new direction per screen. Once one is picked, it stops leading |
+| Direction. No look yet; the look is the problem; a public page whose job is to persuade | `frontend-design` (always on) | a direction grounded in the product's subject; a plan (palette, type, layout, principles) checked against the generic defaults before anything is built; keeping brand colors still runs the kit stage | a new direction per screen. Once one is picked, it stops leading |
 | A choice between options. A palette, a font pairing, a chart type, a stack's convention | UI/UX Pro Max | candidates to choose from. The pick goes into the kit by hand | its persisted design-system files and its installer: a second design system beside the kit |
 | The kit | the method, with `frontend-design`'s plan | tokens and primitives that satisfy every rule in `method.md`, each held by a test where one can be written | anything a collection proposes that the method forbids |
-| Screens people work in. Dashboards, admin, tables, settings | the app-screen checklist in `references/collections.md § Taste`, distilled from its last upstream app chapter | the screen's one question and face; every block's empty, zero, loading and error state; colour only on data, status and the one primary action; its screenshot critique, three rounds at most | Taste's current run, and its palette and type when a kit exists |
-| Charts | `dataviz` (built in) | form first, colour last; its palette validator; one axis; hover by default | state colours reused as series colours |
+| Screens people work in. Dashboards, admin, tables, settings | the app-screen checklist in `references/collections.md § Taste`, distilled from its last upstream app chapter | the screen's one question and face; every block's empty, zero, loading and error state; color only on data, status and the one primary action; its screenshot critique, three rounds at most | Taste's current run, and its palette and type when a kit exists |
+| Charts | `dataviz` (built in) | form first, color last; its palette validator; one axis; hover by default | state colors reused as series colors |
 | What a screen says | `references/screens.md § What a screen may claim`, and `frontend-design`'s section on writing | sentences only as true as what the renderer is handed; one function for every summary of a state | — |
 | Before it ships | `references/screens.md § What to verify visually`, then Impeccable | every width, state, theme and role; Pro Max's web checks (`quick-reference.md` §1–3, §8, §9, inside the UI/UX Pro Max skill; without it, its distilled list in `collections.md`) as a quick pass; Impeccable's audit, hardening and polish | Pro Max's native/mobile pre-delivery checklist for web work; Impeccable's commands that write their own design documents, and any redesign through it; ellipsis for text a person typed |
 | The owner judges the look | `references/review.md` | measured claims, before/after specimens in the real tokens, fixes split from the owner's calls | opinions without numbers |
@@ -407,13 +407,13 @@ The pre-ship row gives the full visual checks. Apply the scope in `SKILL.md` § 
 | Question | They say | This skill |
 |---|---|---|
 | Glass | Pro Max recommends it for SaaS; Taste and Impeccable ban it | no |
-| Colour in the chrome | Taste: on data and status, never a saturated sidebar; Impeccable's app mode allows a coloured rail | neutral chrome; the accent acts (method) |
+| Color in the chrome | Taste: on data and status, never a saturated sidebar; Impeccable's app mode allows a colored rail | neutral chrome; the accent acts (method) |
 | Truncation | all three offer ellipsis or line-clamp | refused: text a person typed wraps, and the kit test refuses truncation (method) |
 | Dark neutrals | Taste: true neutral; Impeccable: always tinted | the kit decides, measured with `scripts/color.py`, recorded in the kit README |
 | Fonts | Impeccable flags Inter, Roboto and Geist; Taste defaults to Inter | the kit decides; `frontend-design`'s *choose deliberately* applies |
 | Illustration | Impeccable wants it in empty states; the preserved Taste app chapter bans it | the owner decides from specimens in the kit; real illustration or none |
 | Step numbers | the preserved Taste app chapter bans index numbers | allowed for a real sequence or rank, never decoration (method) |
-| Loading | Pro Max allows shimmer; Taste doesn't | placeholders at real size with no layout shift (all three agree); shimmer is taste, and honours reduced motion if used |
+| Loading | Pro Max allows shimmer; Taste doesn't | placeholders at real size with no layout shift (all three agree); shimmer is taste, and honors reduced motion if used |
 | Widths | Pro Max 375/768/1024/1440; Taste 390/768/1440; Impeccable 640/768/1024 | the product's capture and assertion widths (`screens.md § What to verify visually`); theirs are advice |
 | Severity | three different scales | Impeccable's P0–P3 for design findings; code keeps the review's own |
 | Weight as emphasis | Taste and Pro Max use weight for hierarchy | hierarchy yes, but never as a second signal for state (owner's preference, `SKILL.md`) |

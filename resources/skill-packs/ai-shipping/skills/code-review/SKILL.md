@@ -7,7 +7,7 @@ description: "'Review this', 'find bugs', 'is this fix safe': review code for de
 
 ## Purpose
 
-**Review for supported defects with concrete consequences and checked counterarguments.** Most review output is noise: unranked suspicions that cannot be acted on. Each finding here needs required behaviour, a feasible trigger, a concrete contradiction, an observable consequence and the strongest counterargument checked.
+**Review for supported defects with concrete consequences and checked counterarguments.** Most review output is noise: unranked suspicions that cannot be acted on. Each finding here needs required behavior, a feasible trigger, a concrete contradiction, an observable consequence and the strongest counterargument checked.
 
 **the defects reviewers miss are rarely visible inside one file.** They are disagreements between participants that each look reasonable alone. Examples include caller and callee, producer and consumer, writer and later reader, or branches that should establish the same state. A file-by-file checklist never holds both halves together. Review the agreement, not the file.
 
@@ -90,7 +90,7 @@ For a non-idempotent external create, check each write's durable state before an
 
 **Probe authority reconciliation and identity correlation explicitly.** Strong agents almost never even report these two classes: they miss them at the look, not at the fix. Naming them in a checklist does not make agents inspect them.
 
-1. **Authority reconciliation.** Follow a proposed value through validation, normalisation, negotiation or commit. Find downstream state still derived from the proposal where the authority can return something different. A requested value is not an applied value. Force them apart and ask what still reads the request.
+1. **Authority reconciliation.** Follow a proposed value through validation, normalization, negotiation or commit. Find downstream state still derived from the proposal where the authority can return something different. A requested value is not an applied value. Force them apart and ask what still reads the request.
 2. **Identity and correlation.** Trace how an operation's result finds its originating entity. Establish that the key stays unique, stable and live long enough under overlap, reordering, removal and reuse. A label, position or arrival order is suspicious exactly when those properties can fail. Run two operations concurrently and complete them out of order.
 
 The full thirteen diagnostic lenses, each with a detection tell, are in `references/correctness-taxonomy.md`. They overlap; they are not a quota to fill.
@@ -105,7 +105,7 @@ The full thirteen diagnostic lenses, each with a detection tell, are in `referen
 4. An observable consequence: wrong output, state, effect, completion or progress.
 5. An examined counterargument: the strongest mechanism that would prevent or repair it.
 
-Actively hunt for the refutation. Look for an enclosing guarantee making the execution impossible, synchronisation excluding the interleaving, or reconciliation before any consequential read. Also check intentional contracts, input-excluding preconditions and a different responsible owner.
+Actively hunt for the refutation. Look for an enclosing guarantee making the execution impossible, synchronization excluding the interleaving, or reconciliation before any consequential read. Also check intentional contracts, input-excluding preconditions and a different responsible owner.
 
 | Outcome | Rule |
 |---|---|
@@ -152,7 +152,7 @@ Comparison baseline:
 Selected dimensions:
 
 [Severity] [Dimension] Concrete consequence
-  Expectation:  required behaviour, and the evidence for it
+  Expectation:  required behavior, and the evidence for it
   Trigger:      feasible preconditions and execution
   Defect:       the violated relationship
   Evidence:     source locations for EVERY participant

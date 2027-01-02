@@ -68,6 +68,10 @@ marker records the sandbox too, every resume re-sends it as
 `-c sandbox_mode="<mode>"`, and the sandbox codex reports is checked the same
 way as the model.
 
+On Linux, new and resumed sessions first check that Codex's sandbox can run
+`/bin/echo ok`. Failure exits 1 without changing the marker. Only a known
+danger-full-access session skips this check.
+
 Codex binary lookup, in order:
     1. $CODEX_BIN
     2. `codex` on PATH (via shutil.which); for the npm package, the native binary
@@ -168,6 +172,28 @@ def find_codex_bin() -> str:
         "[codex.py] could not locate codex binary. Install the OpenAI ChatGPT "
         "VS Code extension, install codex CLI on PATH, or set $CODEX_BIN."
     )
+
+
+def sandbox_problem(binary: str, cwd: Path) -> str:
+    """Codex CLI 0.180.0, measured 2027-01-01 on Linux: exec could exit 0 with every command denied."""
+    try:
+        proc = subprocess.run([binary, "sandbox", "--", "/bin/echo", "ok"], cwd=str(cwd),
+                              capture_output=True, encoding="utf-8", errors="replace", input="", timeout=30)
+    except (OSError, subprocess.SubprocessError) as err:
+        return str(err) or type(err).__name__
+    if proc.returncode == 2 and "usage:" in proc.stderr.lower():
+        sys.stderr.write("[codex.py] this Codex build's `sandbox` command takes other arguments, so its sandbox wasn't checked.\n")
+        return ""
+    if proc.returncode:
+        return f"exit {proc.returncode} {proc.stderr.strip() or proc.stdout.strip()}".rstrip()
+    return "" if "ok" in proc.stdout.splitlines() else f"expected 'ok' on stdout, got {proc.stdout[:200]!r}"
+
+
+SANDBOX_HELP = (
+    "On Ubuntu, Codex needs the bwrap-userns-restrict AppArmor profile loaded. "
+    "Only a person should apply that system security setting. The agent must leave it alone. "
+    "In a container, the container's settings decide."
+)
 
 
 def read_marker() -> dict:
@@ -499,23 +525,26 @@ def main() -> None:
 
     slow_start.warn("[codex.py]")
     codex_bin = find_codex_bin()
+    # Only a resume of the recorded session inherits its settings.
+    own = auto_resume or (args.session and marker.get("session") == args.session)
+    model = args.model or (marker.get("model") if own else None)
+    sandbox = args.sandbox or (marker.get("sandbox") if own else None)
+    if not args.session and not auto_resume:
+        sandbox = sandbox or "read-only"
+    if platform.system() == "Linux" and sandbox != "danger-full-access":
+        problem = sandbox_problem(codex_bin, work_dir)
+        if problem:
+            sys.stderr.write(f"[codex.py] Codex's own sandbox can't start on this machine ({problem}). "
+                             f"The session did not run. {SANDBOX_HELP}\n"
+                             "  danger-full-access runs without that limit where the person has chosen it.\n")
+            sys.exit(1)
     if args.session:
-        # The marker's model and sandbox apply only when the marker names this session.
-        own = marker.get("session") == args.session
-        model = args.model or (marker.get("model") if own else None)
-        sandbox = args.sandbox or (marker.get("sandbox") if own else None)
         proc = run_codex_resume(codex_bin, args.session, model, msg, work_dir, args.effort, sandbox)
         started_new = False
     elif not auto_resume:
-        model = args.model
-        sandbox = args.sandbox or "read-only"
         proc = run_codex_new(codex_bin, model, sandbox, msg, work_dir, args.effort)
         started_new = True
     else:
-        # A resume without --model or --sandbox keeps what the session was started
-        # with, which codex itself would replace with the config's.
-        model = args.model or marker["model"]
-        sandbox = args.sandbox or marker["sandbox"]
         proc, started_new = run_codex_resume_or_new(
             codex_bin, marker["session"], model, sandbox, msg, work_dir, args.effort, args.deck
         )

@@ -41,7 +41,7 @@ Each heading is a rule from `SKILL.md` or a reference, with the case that taught
 
 ## Run the screenshot critique and scored audit for new or materially changed journeys and kit changes.
 
-- `2026-11-05`, an evals product passed the walkthrough and rendered pass but ran neither critique nor audit nor owner look review: control borders measured 1.61:1 against the method's 3:1, and the loudest colour on every healthy screen said *press* three or four times.
+- `2026-11-05`, an evals product passed the walkthrough and rendered pass but ran neither critique nor audit nor owner look review: control borders measured 1.61:1 against the method's 3:1, and the loudest color on every healthy screen said *press* three or four times.
 
 ## Give new landing, pricing, onboarding or teaching screens to a newcomer before the owner sees them.
 
@@ -66,7 +66,7 @@ Each heading is a rule from `SKILL.md` or a reference, with the case that taught
 
 ## A control names what pressing it does, and looks pressable only when it can act now.
 
-- `2026-12-13`, a monitoring product's seven product pages, built from one template, labelled the hero's second button "Read the guide". The owner did not expect a step-by-step setup behind it: the agents page showed the capability and a start button, nothing on configuring it, though existing customers land there too. Four products had guides their own page never linked. A test reading the guide registry now holds both. The owner kept the main landing page out of the rule: its guides are reached through the header and footer. The same day, a live Q&A product's pages had "Moderation guide" and "Branding guide" buttons.
+- `2026-12-13`, a monitoring product's seven product pages, built from one template, labeled the hero's second button "Read the guide". The owner did not expect a step-by-step setup behind it: the agents page showed the capability and a start button, nothing on configuring it, though existing customers land there too. Four products had guides their own page never linked. A test reading the guide registry now holds both. The owner kept the main landing page out of the rule: its guides are reached through the header and footer. The same day, a live Q&A product's pages had "Moderation guide" and "Branding guide" buttons.
 
 - `2026-12-17`, an evals product's newcomer reader mispredicted "Show saved review", a "?" that opened the account menu, an example list that looked interactive, and a "Show as sent" switch that changed nothing.
 
@@ -87,9 +87,9 @@ Each heading is a rule from `SKILL.md` or a reference, with the case that taught
 
 - `2026-10-22`, the owner approved a faint resting shadow under bordered panels for a monitoring product, as Supabase does.
 
-## Keeping a brand's colours does not inherit a design system.
+## Keeping a brand's colors does not inherit a design system.
 
-- `2026-11-05`, an evals product treated keeping its colours as skipping direction and kept a kit of a few dozen utility rules: one radius, five type sizes, four hand-drawn icons, and no motion, elevation or z-index tokens.
+- `2026-11-05`, an evals product treated keeping its colors as skipping direction and kept a kit of a few dozen utility rules: one radius, five type sizes, four hand-drawn icons, and no motion, elevation or z-index tokens.
 
 ## When no cookie means "follow the device", the server cannot know which palette is showing.
 
@@ -103,16 +103,16 @@ Each heading is a rule from `SKILL.md` or a reference, with the case that taught
 
 - `2026-12-03`, an e-signature product's main area stayed blank for several seconds while the client fetched data. The browser tests passed because they waited for the content.
 
-## The accent acts; state colours report; a healthy screen says so in its own colour.
+## The accent acts; state colors report; a healthy screen says so in its own color.
 
-- `2026-10-22`, a monitoring product: its healthy overview's loudest colours were the accent button, an accent-tinted nav item, and amber and red icons on tiles counting zero.
-- `2026-10-22`, the same product: its info callout used the accent's wash and read lavender, and its owner, on the rail's grey mark: "Why this is gray? This is our logo."
+- `2026-10-22`, a monitoring product: its healthy overview's loudest colors were the accent button, an accent-tinted nav item, and amber and red icons on tiles counting zero.
+- `2026-10-22`, the same product: its info callout used the accent's wash and read lavender, and its owner, on the rail's gray mark: "Why this is gray? This is our logo."
 
-## No coloured bar down the side of a card.
+## No colored bar down the side of a card.
 
 - `2026-12-25`, a remote-control product drew its sub-agent and workflow cards with a blue left bar that turned yellow or red for attention; its owner: "Something looks bad there".
 
-## Action and state never share a colour.
+## Action and state never share a color.
 
 - `2026-10-22`, a monitoring product weighed and kept a blue accent against a green one for exactly this.
 
@@ -120,7 +120,7 @@ Each heading is a rule from `SKILL.md` or a reference, with the case that taught
 
 - `2026-10-22`, a monitoring product: a 267° blue's wash sat at 280° and its owner asked why the product was violet.
 
-## Before saturating a state colour, measure what colour-blind people keep.
+## Before saturating a state color, measure what color-blind people keep.
 
 - `2026-10-22`, a mid-green bar would have dropped the healthy/warning lightness ratio from 2.0:1 to 1.6:1.
 
@@ -163,7 +163,7 @@ Each heading is a rule from `SKILL.md` or a reference, with the case that taught
 
 ## Shared chrome sits at the same edges on every page that carries it.
 
-- `2026-12-09`, a live Q&A product's pricing page held its header 230px inside where every other page held it, on production for at least a phase. The release look opened that capture at full size and passed it, and the owner found it. Its page column, centred by auto margins in a flex column, had shrunk to its content.
+- `2026-12-09`, a live Q&A product's pricing page held its header 230px inside where every other page held it, on production for at least a phase. The release look opened that capture at full size and passed it, and the owner found it. Its page column, centered by auto margins in a flex column, had shrunk to its content.
 
 ## On a screen holding unsent input or live state, the chrome's links open in a new tab, all but jumps within the page
 
@@ -189,11 +189,11 @@ Each heading is a rule from `SKILL.md` or a reference, with the case that taught
 ## A choice whose options need explaining is a list, not a segment.
 
 - `2026-09-21`, a live Q&A product: three one-word options told the person nothing about what each would do.
-- `2026-10-22`, a monitoring product: its selected card's inset bar curved at both ends and disappeared under forced colours.
+- `2026-10-22`, a monitoring product: its selected card's inset bar curved at both ends and disappeared under forced colors.
 
 ## An icon-only control shows an icon and nothing else.
 
-- `2026-09-04`, a live Q&A product: three labelled actions shipped in the icon control and printed across each other while every DOM assertion passed.
+- `2026-09-04`, a live Q&A product: three labeled actions shipped in the icon control and printed across each other while every DOM assertion passed.
 
 ## Icons within one menu or segmented control are distinct.
 
@@ -266,7 +266,7 @@ Each heading is a rule from `SKILL.md` or a reference, with the case that taught
 
 - `2026-10-22`, a monitoring product: Clerk's primary button, handed the kit's `--accent`, a name Clerk also defines, went transparent.
 
-## A vendor that fades a colour itself is given the full-strength colour.
+## A vendor that fades a color itself is given the full-strength color.
 
 - `2026-11-21`, three live products: their sign-in edges measured 1.02 to 1.11:1 against the card.
 
@@ -286,13 +286,13 @@ Each heading is a rule from `SKILL.md` or a reference, with the case that taught
 
 - `2026-10-22`, a reviewer that seeded monitors into the test gate's account failed a gate run mid-review.
 
-## Count the colours of a healthy day.
+## Count the colors of a healthy day.
 
-- `Undated`: This one count explained most of "okay but not stunning" in a dashboard whose healthy overview's loudest colours were its blue button, a lavender nav item, and amber and red icons on tiles counting zero.
+- `Undated`: This one count explained most of "okay but not stunning" in a dashboard whose healthy overview's loudest colors were its blue button, a lavender nav item, and amber and red icons on tiles counting zero.
 
 ## Run every rule in `method.md`
 
-- `Undated`: Past reviews caught tints that drifted off the accent's hue; the accent on the current nav item; alarm icons at zero; borderless Cancels; a coloured bar down the side of a card; flag emoji; mono URLs; twelve boxes in three styles; summaries of one state computed in several places.
+- `Undated`: Past reviews caught tints that drifted off the accent's hue; the accent on the current nav item; alarm icons at zero; borderless Cancels; a colored bar down the side of a card; flag emoji; mono URLs; twelve boxes in three styles; summaries of one state computed in several places.
 
 ## Review the change independently
 
@@ -348,7 +348,7 @@ Each heading is a rule from `SKILL.md` or a reference, with the case that taught
 
 ## A stated invariant with no test is a comment.
 
-- `2026-09-16`, a colour literal violated the token file's unenforced rule for months.
+- `2026-09-16`, a color literal violated the token file's unenforced rule for months.
 
 ## A test that pins a rule has not pinned its call site, and when a component's contract changes, enumerating its callers is the work.
 
@@ -381,3 +381,11 @@ Each heading is a rule from `SKILL.md` or a reference, with the case that taught
 ## A custom page or section inside a vendor component takes the vendor's layout.
 
 - `2026-11-18`, a live Q&A product had three custom pages in one vendor modal. Two older pages appeared in captures across several releases. The checks missed them until the owner compared them with a built-in page. The built-in title aligned with the close button. Navigation collapsed at 768 px and sections stacked at 992 px. A divider using about 3.5% text color was nearly invisible in dark mode.
+
+## Show the owner a picture first when a visible change leaves a choice.
+
+- `2027-01-01`, a remote-control app for coding agents: the owner agreed in words to two equal cards on the dashboard with a command visible without expanding, and the builder's brief went out at once. The owner: "No design for the new dashboard? Was it obvious". Drawn on the real page in a few minutes, the change moved: the copy control became an icon inside the command's box. The owner's limit, `2027-01-02`: "Changing a label ... Some changes are obvious", and no options for everything.
+
+## When the kit gains or changes a pattern, check every component of that kind against it.
+
+- `2027-01-02`, the same app: its phone menus had been defined, and some context menus still wore the old desktop style on a phone. The owner: "once we defined mobile menus, we should check if other menus follow the design system on mobile". The checks had covered the screens that changed, where a closed menu doesn't show.

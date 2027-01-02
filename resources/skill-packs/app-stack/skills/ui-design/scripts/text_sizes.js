@@ -6,7 +6,7 @@
 
    It returns { sizes: [{ px, characters, where }], close: [[a, b]] }, the largest size first. `where`
    names the first element at that size, never its text, because a screen can show a key or someone's
-   data. `close` holds neighbours less than 1 px apart, usually a mistake. It reads visible text and
+   data. `close` holds neighbors less than 1 px apart, usually a mistake. It reads visible text and
    text fields in this page only: no iframes, shadow roots, images or SVG. It changes nothing.
 */
 (() => {

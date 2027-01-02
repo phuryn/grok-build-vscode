@@ -86,7 +86,7 @@ Read `references/router.md` for the pattern in depth and a starter router for an
 | an owner's departure from skill defaults | once, dated and in their words: the entry file for product choices, user-level instructions for global choices; design detail in the kit README with an entry-file pointer |
 | installed packs | the entry file: each agent and the packs installed in it; the packs update themselves, so nothing pins a version; never assume another agent loads the coordinator's install |
 | deferred work | the backlog, each item with the reason it waits and the trigger that reopens it |
-| a behaviour correction from one conversation | memory, until it graduates; standing owner choices go straight to instructions (`references/maintenance.md`) |
+| a behavior correction from one conversation | memory, until it graduates; standing owner choices go straight to instructions (`references/maintenance.md`) |
 | what is true of one product only | that product's repository, never a shared skill |
 | a rule whose compliance depends on memory at the decisive moment | a test, a script or a required argument |
 
@@ -115,7 +115,7 @@ Read `references/router.md` for the pattern in depth and a starter router for an
 
 ## Prose vs. code
 
-**Ask whether compliance depends on memory at the decisive moment before encoding a rule.** If yes, prose will lose. Use a required argument, script, validation or test that runs. Writing it down feels like fixing it, which makes the reflex invisible from inside. Keep prose for taste and judgement, short and routed to. Read `references/prose-vs-code.md` for app-repository forms of a code path.
+**Ask whether compliance depends on memory at the decisive moment before encoding a rule.** If yes, prose will lose. Use a required argument, script, validation or test that runs. Writing it down feels like fixing it, which makes the reflex invisible from inside. Keep prose for taste and judgment, short and routed to. Read `references/prose-vs-code.md` for app-repository forms of a code path.
 
 ## The working rules every app's file carries
 
@@ -149,7 +149,7 @@ The reasons behind these rules are in `references/working-rules.md`.
 
 - **Keep each receipt's date and what happened, naming the product by kind.** The receipt is why a later reader trusts the rule. The reason is the sentence they can check and find false.
 - **Prefer replacing or generalizing a rule to adding one.** If the same check keeps firing, fix the principle upstream instead of adding another check.
-- **Choose deliberately between a codifiable rule and a judgement principle.** Codify only when “is X present? yes/no” gives a useful answer; codifying judgement flattens it into checklist behaviour.
+- **Choose deliberately between a codifiable rule and a judgment principle.** Codify only when “is X present? yes/no” gives a useful answer; codifying judgment flattens it into checklist behavior.
 - **Date what a platform did or required and correct its line when it changes.** Use “verified on” or “observed”; never leave the old line beside the new.
 
 ## When the repository writes its own skills

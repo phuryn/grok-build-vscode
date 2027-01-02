@@ -53,7 +53,7 @@ describe.each(listAgents())('%s', (agent) => {
 
   test('answers using server-side history and refuses a foreign owner', async () => {
     const word = randomUUID();
-    const first = await answer({ agent, context, prompt: `Remember this exact test code for a later turn: ${word}. Reply with an acknowledgement.` });
+    const first = await answer({ agent, context, prompt: `Remember this exact test code for a later turn: ${word}. Reply with an acknowledgment.` });
     await expect(transcript(first.sessionId, `${owner}-other`, client)).rejects.toBeInstanceOf(NoSuchSession);
     await expect(async () => {
       for await (const _ of askAgent({ agent, owner: `${owner}-other`, sessionId: first.sessionId, prompt: 'Hi' }, client)) {

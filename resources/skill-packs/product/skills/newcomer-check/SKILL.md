@@ -1,6 +1,6 @@
 ---
 name: newcomer-check
-description: "'Review our landing', 'is onboarding clear', 'would a stranger get this': before the owner sees new or rewritten landing, pricing, onboarding or teaching screens or copy, a plan or mock included, and at phase close for changed journeys. Blind readers play the product's personas."
+description: "'Review our landing', 'is onboarding clear', 'would a stranger get this': before the owner sees new or rewritten public pages, onboarding or teaching screens or copy, a plan or mock included, and at phase close for changed journeys. Blind readers play the product's personas."
 ---
 
 # Newcomer check
@@ -9,7 +9,7 @@ description: "'Review our landing', 'is onboarding clear', 'would a stranger get
 
 ## When to run it
 
-- **Check new copy before the owner sees it, while it is still a plan or a mock.** Wrong copy costs least to fix there, and the owner shouldn't be the first newcomer. This covers a new or rewritten landing page, pricing page, onboarding step or teaching text. On a landing or pricing page a changed sentence doesn't need it; a rewritten instruction on an onboarding or teaching step does.
+- **Check new copy before the owner sees it, while it is still a plan or a mock.** Wrong copy costs least to fix there, and the owner shouldn't be the first newcomer. This covers a new or rewritten public page (landing, pricing, user guide, comparison), onboarding step or teaching text. On a public page a changed sentence or a replaced image doesn't need it; a rewritten instruction in a guide, onboarding or teaching step does. A comparison page is a landing page for someone weighing an alternative, so its readers get objections too.
 - **Check new or materially changed journeys at phase close**, after the visual checks and before the review series, as a step of its own. Run it before any earlier preview of a stage with new onboarding or teaching copy too, even when reviews and tests are deferred.
 - **Run it whenever the owner asks** whether a page or a flow is clear.
 - **Skip it for a tool only its owner will use**, unless they ask, wherever a rule or a routing table calls for it: nobody new will read its screens.

@@ -27,7 +27,7 @@ Worked rows from an app repository:
 
 | When you are… | The rule that applies | Open |
 |---|---|---|
-| fixing a bug | A regression test that fails before the fix; the doc that described the old behaviour, corrected | the test rules (rules that came from bugs) |
+| fixing a bug | A regression test that fails before the fix; the doc that described the old behavior, corrected | the test rules (rules that came from bugs) |
 | writing a query or a migration | The schema is the source, not memory; migrations by CLI with the target spelled out; a rename or drop the deployed code still reads ships in two steps — add the new, drop the old once the build reading it is live | the migrations directory, newest first · the generated database types · the `supabase-production` skill |
 | writing framework code | This framework version is newer than your training data | the framework's own bundled docs (for Next.js, `node_modules/next/dist/docs/`) |
 | deferring anything, or asked what remains | Every deferral has a reason and a revisit trigger | the backlog |

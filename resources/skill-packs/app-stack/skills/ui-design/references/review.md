@@ -2,11 +2,11 @@
 
 ## Full phase visual checks
 
-**Run the rendered check, screenshot critique and scored audit.** Check screens against `screens.md` § What to verify visually. Critique at 1440, 768 and 390, with three rounds at most. Both critique and the scored Impeccable-style audit run from the `collections.md` checklists without installing the collections.
+**Run the rendered check, screenshot critique and scored audit.** Check screens against `screens.md` § What to verify visually. Critique at 1440, 768 and 390, with three rounds at most. For a new or changed kit pattern, both cover the components of that kind; the whole app is for a redesign, a release's visual pass or the owner's request. Both critique and the scored Impeccable-style audit run from the `collections.md` checklists without installing the collections.
 
 ## The owner's look review
 
-When the owner judges what is built — a general impression, a product they admire, a question about borders, buttons or colour — or before a release's visual pass. **A design review produces decisions, not opinions.**
+When the owner judges what is built — a general impression, a product they admire, a question about borders, buttons or color — or before a release's visual pass. **A design review produces decisions, not opinions.**
 - Every claim is measured.
 - Every recommendation the owner sees comes with a before/after built from the product's real tokens.
 - Every change is sorted into one of two kinds:
@@ -24,22 +24,22 @@ A rule another product already paid for costs the full price again when this one
 ## The procedure
 
 1. **Answer the owner's questions first, in their words.** Quote each one. Give a verdict in one sentence, the evidence, and the change as `file:line` before → after. Everything else in the review comes after those answers.
-2. **Capture every main screen.** That means light and dark, at 1440 and at 390 wide, in the healthy state and in a problem state, plus close-ups of the components in question.
+2. **Capture every main screen, and what opens on it.** That means menus, dialogs and popovers too, light and dark, at 1440 and at 390 wide, in the healthy state and in a problem state, plus close-ups of the components in question.
    - Data-dependent states come from the product's real components on a temporary local route with fake data.
    - **Never write to shared test accounts or the owner's workspaces** to stage a screenshot. Staged data can break a concurrent test run.
 3. **Measure, don't describe.**
    - Sample pixels from the owner's reference screenshots.
    - Run `scripts/text_sizes.js` on every main screen, in the browser's console or through Playwright. It counts the text sizes the screen renders and names those less than 1 px apart.
-   - Run `scripts/color.py` on every colour in question, for OKLCH hue, chroma and lightness and WCAG contrast.
+   - Run `scripts/color.py` on every color in question, for OKLCH hue, chroma and lightness and WCAG contrast.
    - When the product the owner admires (the reference) is open source, read its theme and component source for the exact recipe. Supabase's UI is: `packages/ui/build/css/themes/light.css`, its card and radio-group components.
    - The session that presents the review recomputes the headline numbers itself, whoever wrote the report.
-4. **Count the colours of a healthy day.** List the most saturated things on the main screen when nothing is wrong, and what each one says. If the loudest colours say "press" and "beware", the product can't feel reassuring however good its parts are. For example, check a blue button, a lavender nav item, and amber and red icons on tiles counting zero.
+4. **Count the colors of a healthy day.** List the most saturated things on the main screen when nothing is wrong, and what each one says. If the loudest colors say "press" and "beware", the product can't feel reassuring however good its parts are. For example, check a blue button, a lavender nav item, and amber and red icons on tiles counting zero.
 5. **Run every rule in `method.md`** against the screenshots and the code, and every check in `screens.md`. Check for:
    - tints that drift off the accent's hue;
    - the accent on the current nav item;
    - alarm icons at zero;
    - borderless Cancels;
-   - a coloured bar down the side of a card;
+   - a colored bar down the side of a card;
    - flag emoji;
    - mono URLs;
    - twelve boxes in three styles;
@@ -49,7 +49,7 @@ A rule another product already paid for costs the full price again when this one
    - Each specimen is scoped (one class prefix, its own variables), so a set of them assembles into one page.
    - Publish that page where the owner can open it on a phone, as an artifact. Specimens decide faster than prose.
 7. **Sort fixes from owner's calls.** The test: does the change contradict something written, or is it taste? If either, it's the owner's call. Give each one a recommendation (do it / try it / don't) and what it goes against, and ask for the answers in one message, by number.
-8. **Build the fixes, and hold each rule with a test** where one can be written: a source scan, as the colour-literal guard is, or a pinned pair in the token test. Write a rule for this product only into its kit README, and a general one as a change for this collection that names the file `SKILL.md § When something is learned` gives it (`method.md`, `screens.md` or `review.md`), each with its receipt; an edit to the installed pack is lost at its next update. A rule that only exists in a review report is gone by the next product.
+8. **Build the fixes, and hold each rule with a test** where one can be written: a source scan, as the color-literal guard is, or a pinned pair in the token test. Write a rule for this product only into its kit README, and a general one as a change for this collection that names the file `SKILL.md § When something is learned` gives it (`method.md`, `screens.md` or `review.md`), each with its receipt; an edit to the installed pack is lost at its next update. A rule that only exists in a review report is gone by the next product.
 9. **Review the change independently**, like any other code. Presentation changes misstate state.
    - When a change touches one sentence about state, the brief asks for an audit of **every** sentence on that screen about the same state.
 10. **Record every owner decision, including a no, with its reason**: in the product's decision log, and, when it is a preference rather than a product choice, in the kit README or the owner's user-level agent instructions (`SKILL.md § The owner's standing preferences`). A rejected recommendation without its reason comes back in the next review.
@@ -69,7 +69,7 @@ Put the specimens in `mockups.md`, rendered together in one HTML page. Put the s
 
 ## Delegating it
 
-- The reviewer is the strongest model available. This is judgement work.
+- The reviewer is the strongest model available. This is judgment work.
 - Give the reviewer the owner's screenshots, the repository, the product's design README, the questions in the owner's words, the location of a running dev server (read-only), and the no-writes rule for shared data.
 - The session agent:
   - verifies the key numbers with `scripts/color.py`;

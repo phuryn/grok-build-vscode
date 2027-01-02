@@ -12,7 +12,7 @@
 - **When the proposal artifact or a design pass offers options, the options and the owner's pick land here.**
 - **A pick the agent made under the owner's blanket go is provisional** — *Picked: provisional*, by the agent, with the go quoted — and listed for the owner's one read. It becomes a pick once the owner has read it, or a new entry where the owner says otherwise.
 - **Every entry has a reopen trigger.** A decision with no stated condition for revisiting it gets re-argued every time someone new meets it.
-- **Every pick says who made it.** *Picked by the owner*, with their own words; *picked by the agent*, with why it was the agent's call to make. A number the agent proposed is labelled as its proposal until the owner confirms it. An unattributed pick reads, a week later, as the owner's.
+- **Every pick says who made it.** *Picked by the owner*, with their own words; *picked by the agent*, with why it was the agent's call to make. A number the agent proposed is labeled as its proposal until the owner confirms it. An unattributed pick reads, a week later, as the owner's.
 - **The log records decisions.** Proposal and plan choices are asked on the proposal's page, which the `flight-deck` owner's page links to rather than repeats; other asks go on the owner's page. Once answered, record the decision here in the same turn and close the ask.
 - Product decisions only. A rule about how to build goes in the agent instructions; deferred work goes in the backlog with its revisit trigger.
 

@@ -14,9 +14,10 @@ The page (`assets/owner-page.html`) shows one initiative: its status, the owner'
   "milestones": [
     {"name": "Prototype", "state": "done", "duration": "5 h"},
     {"name": "Sign-in and data", "state": "done", "duration": "7 h"},
+    {"name": "Version 1", "state": "done", "release": true, "at": "2026-10-24T15:20:00Z"},
     {"name": "Billing", "state": "now", "duration": "4–5 h", "eta": ["2026-10-25T17:00:00Z", "2026-10-25T18:30:00Z"]},
     {"name": "Custom domains", "state": "next", "duration": "3 h", "eta": "2026-10-27T09:00:00Z"},
-    {"name": "First release", "state": "next", "duration": "30 min", "eta": "30 min after your go", "go": true}
+    {"name": "Version 2", "state": "next", "release": true, "go": true, "duration": "30 min", "eta": "30 min after your go"}
   ],
   "see": [
     {"title": "The pricing page, on dev", "link": "https://dev.example.com/pricing"},
@@ -33,13 +34,16 @@ The page (`assets/owner-page.html`) shows one initiative: its status, the owner'
 
 - **`milestones`** are the plan's own phases, not tasks. The page counts them itself ("Phase 3 of 4: Billing"), so never write that line. List them in the plan's order. Without any, it shows the text in `phase`, such as "Planning".
 - **`go: true`** marks a phase that starts only on the owner's go, such as a release. It isn't counted, nor in the time until everything is built, since only the owner knows when it starts. Its `state` becomes `now` once the go is given.
+- **`release: true`** marks a release that changes the app: a phase's, or a follow-up's. Place it after the phases it carries. It isn't counted as a phase. Add `go: true` while it waits for the owner's go. Once it is reviewed, tested and serving in production, set `state` to `done` and `at` to the time it went live: the row then says "In production since" that time, "Reviewed and tested". The page works out each finished phase's words from the release after it: "Released" or "Built, not released yet". A phase that went live without a release of the app, such as new guide pages, takes `at` itself and reads "Live since" that time.
 - **`see`** is what the owner can look at: a preview, a before-and-after page, a proposal. With a `link` they can open it now; with an `eta` it is coming. At most three. Remove a line once they have reacted to it or it is out of date.
-- **`done`, `now` and `next`** are at most three lines each, in the owner's terms. A line says what the phases and the board don't; leave a list out rather than repeat a phase's name. `done` is what landed since the owner last looked, not a changelog: replace its lines, never append.
+- **`done`, `now` and `next`** are at most three lines each, in the owner's terms. A line says what the phases and the board don't; leave a list out, or the board, rather than repeat a phase's name. `done` is what landed since the owner last looked, not a changelog: replace its lines, never append.
 - **`percent`** draws the bar.
 
-Write the document when a milestone changes or a line stops being true, not on every step. It needs no republish.
+Write the document when a milestone changes or a line stops being true, not on every step. It needs no republish. Write the whole document with `set`, never `merge`, which keeps fields you meant to drop.
 
-**A milestone's `duration` and `eta` are all the timing you write; the page does the rest.** `duration` is a length of time in plain text, never a date, a state or whom it waits on: the plan's estimate while the step is ahead ("1–1.5 h"), how long it took once done ("2 h"), nothing for a wait such as the owner's test. `eta` is when a step will be done, on every step not done yet: one time, or `[earliest, latest]` when unsure. A step without one shows "No ETA yet" to the owner. Write it in ISO 8601 with an offset, as your clock gives it: `Z`, `+01:00`, `+0100` or `+01`, with a `T` or a space before the time and any fraction of a second. `updated` takes the same form. The page shows these times in the viewer's own time zone, with "today" or "tomorrow" where it fits, whatever clock the agent's machine runs on (a cloud machine's is often UTC). It shows "Done" for a finished step and "Late" once a step's latest time passes, kept current while the page stays open. Text that isn't such a time shows as written, so "30 min after your go" works too. Move an ETA before it goes late.
+**Then check what the owner sees:** save the document you wrote and run `node <skill dir>/scripts/owner_headline.cjs <status.json>` with the `TZ` environment variable set to the owner's zone (`TZ=Europe/Warsaw node …` in bash, `$env:TZ = "Europe/Warsaw"` first in PowerShell). Fix every warning, and read the headline as the owner would. Run it from the installed pack's folder, so it carries the current rules. It speaks for a page published from that pack's template: republish an older page first (below).
+
+**A milestone's `duration` and `eta` are all the timing you write; the page does the rest.** `duration` is a length of time in plain text, never a date, a state or whom it waits on: the plan's estimate while the step is ahead ("1–1.5 h"), how long it took once done ("2 h"), nothing for a wait such as the owner's test. `eta` is when a step will be done, on every step not done yet: one time, or `[earliest, latest]` when unsure. A step without one shows "No ETA yet" to the owner. Write it in ISO 8601 with an offset, as your clock gives it: `Z`, `+01:00`, `+0100` or `+01`, with a `T` or a space before the time and any fraction of a second. `updated` takes the same form. The page shows these times in the viewer's own time zone, with "today" or "tomorrow" where it fits, whatever clock the agent's machine runs on (a cloud machine's is often UTC). It shows "Done" for a finished step (or, with release rows, the words above) and "Late" once a step's latest time passes, kept current while the page stays open. Text that isn't such a time shows as written, so "30 min after your go" works too. Move an ETA before it goes late.
 
 **`board`** is an array on a status document: `[{"title": "…", "column": "next", "note": "…"}]`. Keep 5 to 10 key work items, not every task and not the owner's asks. `title` is required. `column` is `next`, `now`, `blocked` or `done`; an unknown value shows under Next. The page lists at most 10 of them, grouped as Now, Blocked, Next and Done, in the order written; a group with nothing in it is left out. `note` is one line: why blocked and on whom, or the evidence it is done. A card blocked on the owner says so in its note, and the ask itself is an item in `items`, where they can answer it. Rewrite the array in place, like done/now/next; never append a history.
 
@@ -73,7 +77,7 @@ Write the document when a milestone changes or a line stops being true, not on e
 
 **Each initiative has its own page**, so its link always shows the same work. Publish a new one from the current `assets/owner-page.html` when an initiative starts, and leave the shipped one's page as its record. Republish a running page to its own URL when the file here has changed; the database survives.
 
-**Update an older page's data before you republish it.** This page reads only `status/current`, so a status kept in `status/<area>` moves there first. Mark each phase that waits for the owner's go with `go: true`, or its time counts as building time.
+**Update an older page's data before you republish it.** This page reads only `status/current`, so a status kept in `status/<area>` moves there first. Mark each phase that waits for the owner's go with `go: true`, or its time counts as building time. Mark every release that already shipped with `release: true` and its `at`, or work that is live reads "Built, not released yet". A finished go that wasn't a release, such as a pilot, takes `release: false`.
 
 **A page that still holds several initiatives is split.** Until it is, each session takes only its own initiative's answers from it.
 

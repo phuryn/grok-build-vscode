@@ -3,7 +3,7 @@ import { describe, test, expect, vi } from 'vitest';
 vi.mock('server-only', () => ({}));
 import { askAgent } from '@/lib/agent';
 
-// The example knowledge-agent's own behaviour, against the real model (outside the gate).
+// The example knowledge-agent's own behavior, against the real model (outside the gate).
 
 async function ask(prompt: string): Promise<string> {
   let text = '';

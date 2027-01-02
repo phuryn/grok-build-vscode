@@ -4,7 +4,7 @@ The `app-lifecycle` skill's capabilities ("Public companion repository") say whe
 
 ## What it is
 
-- **Two jobs**: the product's public issue tracker (no application source; outside pull requests are not accepted) and the open-source **stdio MCP server that wraps the product's REST API** with the hosted server's tools, under a permissive licence (MIT) and a stated minimum Node version.
+- **Two jobs**: the product's public issue tracker (no application source; outside pull requests are not accepted) and the open-source **stdio MCP server that wraps the product's REST API** with the hosted server's tools, under a permissive license (MIT) and a stated minimum Node version.
 - **Three ways to install**: the npm package (`npx -y <package>`), a desktop bundle (`<product>.mcpb`) attached to each GitHub release, and `npx -y github:<owner>/<product>#vX.Y.Z`.
 - **Its own `AGENTS.md`** holds the package's rules and its release procedure, and says nothing about the private application beyond its public API.
 - **Layout**: the REST client (reads, actions, pagination, any Markdown the tools build); the stdio server (tools, error mapping, the reply-size cap); tests with no network (`node --test`); `manifest.json` (the desktop bundle's manifest); `server.json` (the registry entry, `references/directories.md`); a bundle script; `glama.json`; `.mcpbignore`; `.gitattributes`; CI and Dependabot.
@@ -49,7 +49,7 @@ The version lives in `package.json`, `package-lock.json` (top level and `package
 
 - **CI on the supported Node versions (for example 20, 22 and 24)**: `npm ci`, `npm test`, and a smoke step that pipes `initialize`, `notifications/initialized` and `tools/list` into the server with an empty token, checks the output for the server's name and a tool, **and checks the exit status**: a `|| true` once let a crash or a timeout pass whenever the expected strings had printed.
 - **`.gitattributes` forces LF in every checkout.** A version packed on Windows with `core.autocrlf=true` shipped CRLF line endings in both the npm package and the bundle; harmless that time, but a pack must not depend on the machine.
-- Dependabot, CodeQL and vulnerability alerts on; `.mcpbignore` keeps tests, scripts, `server.json`, `AGENTS.md` and `glama.json` out of the bundle, and `files` in `package.json` limits the npm package to the source, the README and the licence.
+- Dependabot, CodeQL and vulnerability alerts on; `.mcpbignore` keeps tests, scripts, `server.json`, `AGENTS.md` and `glama.json` out of the bundle, and `files` in `package.json` limits the npm package to the source, the README and the license.
 
 ## After a product release
 

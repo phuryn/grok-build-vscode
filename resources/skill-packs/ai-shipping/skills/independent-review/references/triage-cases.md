@@ -2,7 +2,7 @@
 
 ## Layout and performance claims
 
-**A layout or performance claim is settled on the running build, not by re-reading the file — in either direction.** Stylesheet arithmetic may be right while the conclusion is false. A flex item's automatic minimum is its content; cells wider on paper than their container can shrink rather than overflow. "Obviously it shrinks" is as speculative as "obviously it overflows": measure before accepting or rejecting. Measure visible text against neighbours in the same column, not the named container. The defect itself can produce matching box edges. Measure performance on both builds, with the baseline built from `HEAD` in its own worktree. Let the numbers retire the fix. Measure a vendor's capacity again before an old figure sets a severity, since vendors change without notice. A probe that spends money or shares a production quota waits for the owner's go.
+**A layout or performance claim is settled on the running build, not by re-reading the file — in either direction.** Stylesheet arithmetic may be right while the conclusion is false. A flex item's automatic minimum is its content; cells wider on paper than their container can shrink rather than overflow. "Obviously it shrinks" is as speculative as "obviously it overflows": measure before accepting or rejecting. Measure visible text against neighbors in the same column, not the named container. The defect itself can produce matching box edges. Measure performance on both builds, with the baseline built from `HEAD` in its own worktree. Let the numbers retire the fix. Measure a vendor's capacity again before an old figure sets a severity, since vendors change without notice. A probe that spends money or shares a production quota waits for the owner's go.
 
 ## Clustered or recurring findings
 
@@ -22,7 +22,7 @@ When a rule hides information from product users, grade further probes by harm t
 
 **When a repair writes a field that says who decided, scope it by the subject** (this participant, this item), never by the rows' current state. A state filter skips exactly the rows another actor already decided.
 
-**When the actor is an attacker, ask whether the finding adds a capability the attacker does not already have in that position.** A mechanism granting nothing new is a description, not a vulnerability; question 2 in `SKILL.md` § Triage passes too easily here. Watch for reasoning from one entry point without reading neighbouring rows in the permission table.
+**When the actor is an attacker, ask whether the finding adds a capability the attacker does not already have in that position.** A mechanism granting nothing new is a description, not a vulnerability; question 2 in `SKILL.md` § Triage passes too easily here. Watch for reasoning from one entry point without reading neighboring rows in the permission table.
 
 **Improve the average; the exception is the person's work.** Polish serves the case most people meet, letting the rest degrade honestly with geometry intact. Use a same-size placeholder so nothing jumps when the real thing arrives. Anything losing or duplicating what a person made gets full treatment, however rare.
 
@@ -40,13 +40,13 @@ When a rule hides information from product users, grade further probes by harm t
 
 ## Copy, docs and platform changes
 
-**When a round changes one user-facing sentence, read its neighbours and the assertions around its pin.** A repair can distract from a nearby claim it just made false.
+**When a round changes one user-facing sentence, read its neighbors and the assertions around its pin.** A repair can distract from a nearby claim it just made false.
 
 **Search every doc when a state they all describe changes.** When production exists or a feature goes live, find old-state phrases and fix them in one pass. Do not stop at the line the round named. When a rule is repealed, find sentences that argued for it: comments, fixtures and doc paragraphs. Ask what each still holds up.
 
 **Repair a drifted pair by copying the sentence that is right into the place that is wrong.** Never write a third version; pin their agreement in the same change.
 
-**When a repair delegates behaviour to the platform, enumerate what the old code decided.** A deleted handler takes its judgement with it; the diff shows only deletion. When replacing a control, inspect its odd attributes: `aria-disabled` where `disabled` would do, or a seemingly redundant handler. Grep deleted lines for the comment arguing for them.
+**When a repair delegates behavior to the platform, enumerate what the old code decided.** A deleted handler takes its judgment with it; the diff shows only deletion. When replacing a control, inspect its odd attributes: `aria-disabled` where `disabled` would do, or a seemingly redundant handler. Grep deleted lines for the comment arguing for them.
 
 ## Planning ingest, queue and concurrency work
 

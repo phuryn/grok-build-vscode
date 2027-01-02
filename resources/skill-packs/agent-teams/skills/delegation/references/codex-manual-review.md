@@ -4,6 +4,8 @@ Open this reference before falling back to a raw Codex review. The `independent-
 
 **Apply `independent-review` for round scope, brief, triage and stopping.** With Codex installed, the wrapper runs this command by default. `--reviewer codex` forces it. On Windows, pass `--windows-sandbox elevated|unelevated` to override its mode; absent that flag, it reads config (observed `2026-11-16`, Codex CLI 0.169.0). It passes `--effort` (`xhigh` by default). Pass the confirmed choice as `--model` because the wrapper ignores the configured model. Repository instructions rank reviewers first. When running by hand, get the prompt with `--subject-only`, which writes subject and prompt into the git directory and prints their paths. Use a new session meeting the review bar, never the Codex partner wrapper (`scripts/codex.py`) and never a resume of the building thread:
 
+On Linux, run `codex sandbox -- /bin/echo ok` first: where it fails, every command of a read-only round is denied although the run exits 0 (`codex.md`).
+
 ```bash
 # macOS and Linux
 codex exec --json --ephemeral --ignore-user-config --ignore-rules -s read-only \

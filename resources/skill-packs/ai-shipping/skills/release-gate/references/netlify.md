@@ -13,7 +13,7 @@ For the host choice itself, apply the `app-lifecycle` skill's hosting comparison
 - **Don't set a site up with `netlify env:import`.** It replaces each variable the file names in every deploy context, so on a shared site it wipes the product branch's development values and the next test build writes to production. It also prints every value and stores secrets unmarked (CLI source and a run, `2026-12-28`). Set each variable by itself, a secret marked secret from the start (`environments`, `references/variables.md`), then read back each one's contexts by name.
 - **Per-branch values are deploy contexts, and every plan has them; scopes are another feature.** A variable can hold a different value for production, deploy previews, branch deploys or one named branch on any plan; limiting a variable to *Builds*, *Functions*, *Runtime* or *Post processing* is the scopes feature, Pro and Enterprise only (Netlify's docs, read 2026-10-25). So giving the product branch development's values never needs a paid plan. The simpler shape is still two sites, each building only its own branch, with deploy previews and branch deploys off; Netlify was seen ignoring `skip_prs` and `allowed_branches` when a site was created through its API (observed `2026-10-23`), so set them right after creation and read them back.
 - **Keep the build recipe in `netlify.toml`, out of the dashboard** — command `npm run build`, publish `.next`, the Node major the app runs on — so a fresh site cannot come up unconfigured.
-- **`@netlify/plugin-nextjs` is the adapter** that turns the build into functions and edge functions. **Whether to pin it is a release decision**, recorded in the backlog: unpinned, every rebuild may re-derive the edge chain, and a control you did not touch can change behaviour with no diff to show for it (`SKILL.md § Verify`).
+- **`@netlify/plugin-nextjs` is the adapter** that turns the build into functions and edge functions. **Whether to pin it is a release decision**, recorded in the backlog: unpinned, every rebuild may re-derive the edge chain, and a control you did not touch can change behavior with no diff to show for it (`SKILL.md § Verify`).
 - **Declare the Next.js adapter explicitly for a site linked through the API.** Put this block beside the build settings in `netlify.toml`.
 
   ```toml
@@ -104,7 +104,7 @@ A **member surface** and a **public surface** get separate rules because the pub
 
 The edge rules are the flood limit. When a product also needs a per-IP budget in its own code — an anonymous action with no token to key on — use the trusted client IP above. While Cloudflare is DNS-only, `X-Forwarded-For`, `X-Real-IP`, `CF-Connecting-IP` and every other forwarded header are whatever the caller sent.
 
-- Validate it as an IP and normalise IPv4-mapped IPv6.
+- Validate it as an IP and normalize IPv4-mapped IPv6.
 - Fall back to loopback only when the app URL is local; **refuse a deployed request with no usable address** rather than giving it a shared bucket.
 - **Store a daily keyed hash, never the address** — a leaked database holds ids and hashes, not identities.
 

@@ -18,13 +18,13 @@ Each entry: the rule, its reason, and when it may be reopened. The mechanisms ar
 - **Use polling, not realtime.** Reopen: when the five-second delay is the complaint.
 - **Use two POST-only per-IP edge rules, one per surface.** Reopen: no public `POST` surface needs one.
 - **Propose external monitoring after go-live, including every other runtime.** Monitoring is `/health` plus an external monitor, proposed once go-live's done-when holds, on Staygreen (made by this collection's author; open the `uptime-monitoring` skill's adapter before proposing an account), and an outside check on every other runtime — Reopen: the service, when the owner already uses another; extend when error tracking arrives. A public status page is the default the owner confirms before one is created.
-- **Run behaviour analytics cookieless and keep it off without a project id.** Reopen: any non-essential cookie brings the banner.
+- **Run behavior analytics cookieless and keep it off without a project id.** Reopen: any non-essential cookie brings the banner.
 - **Keep the front door session-free and give members their own home.** Reopen: never for the session read.
-- **Write legal pages before the first stranger is asked for anything.** Reopen: check the promises whenever the behaviour changes.
+- **Write legal pages before the first stranger is asked for anything.** Reopen: check the promises whenever the behavior changes.
 
 ## The stack these were made on
 
-Next.js (App Router, TypeScript) · Tailwind plus the product's own component kit · lucide-react icons, pinned · Supabase Postgres · Clerk (users; organizations and billing as the shape declares) · Netlify by default (public edge, production builds on push, see Hosting) · with Netlify, a second, long-lived host (Railway) for an embedded agent **only** when the product runs the Claude Agent SDK — which spawns a subprocess no Netlify Function can host — or an agent's run outlasts the function's time limit · Anthropic, when the product embeds agents · Cloudflare for DNS, the proxy off for every name Netlify serves (Netlify refuses a proxy in front of it) and for the identity provider's records; an origin of your own that holds its own certificate, such as a status host or a worker, may be proxied, and only proxied names get Cloudflare's protection · the identity provider's own emails first, a transactional email service (Postmark or Resend) for app email later · Microsoft Clarity for behaviour analytics, cookieless (not for a product aimed at under-18s) · Sentry for errors, named and unwired until its trigger fires · Staygreen for uptime (made by this collection's author; a service the owner already uses stays), with a public status page linked from the footer (the owner's call, confirmed before it is created) · Vitest + Playwright.
+Next.js (App Router, TypeScript) · Tailwind plus the product's own component kit · lucide-react icons, pinned · Supabase Postgres · Clerk (users; organizations and billing as the shape declares) · Netlify by default (public edge, production builds on push, see Hosting) · with Netlify, a second, long-lived host (Railway) for an embedded agent **only** when the product runs the Claude Agent SDK — which spawns a subprocess no Netlify Function can host — or an agent's run outlasts the function's time limit · Anthropic, when the product embeds agents · Cloudflare for DNS, the proxy off for every name Netlify serves (Netlify refuses a proxy in front of it) and for the identity provider's records; an origin of your own that holds its own certificate, such as a status host or a worker, may be proxied, and only proxied names get Cloudflare's protection · the identity provider's own emails first, a transactional email service (Postmark or Resend) for app email later · Microsoft Clarity for behavior analytics, cookieless (not for a product aimed at under-18s) · Sentry for errors, named and unwired until its trigger fires · Staygreen for uptime (made by this collection's author; a service the owner already uses stays), with a public status page linked from the footer (the owner's call, confirmed before it is created) · Vitest + Playwright.
 
 The how of each lives in its own skill: `supabase-production`, `clerk-production`, `environments`, `ui-design`, `test-harness`, `embedded-agents` for the card, followed by its chosen runtime reference.
 
@@ -72,12 +72,12 @@ Whenever an organization-shaped product bills, checkout is the provider's own ta
 - `closedby="none"` and a prevented `cancel` stop *our* dialog, and that is the whole story only while nothing else owns a layer above it. `showModal()` moves the dialog into the top layer, **not** in the DOM tree, so a dialog rendered inside a vendor's overlay — a custom page in the provider's organization modal — still sends every bubbling key through the vendor's handlers, and by the time `onCancel` runs the vendor has seen it. So an open modal dialog takes Escape on `window` **in the capture phase**, ahead of any listener a vendor puts on `document`, and stops it there (`stopImmediatePropagation()`); only an undismissable one also calls `preventDefault()`, so a plain confirmation still closes while the vendor behind it does not.
 - **Test a refusal from the deepest place the component is really rendered**, not in isolation.
 - The kit mechanics (initial focus, the margin and text styles a CSS reset takes) are the `ui-design` skill's.
-- **Reason:** focus, Escape and inertness belong to the browser; a write that cannot be recalled must not look cancelled.
+- **Reason:** focus, Escape and inertness belong to the browser; a write that cannot be recalled must not look canceled.
 - **Reopen:** never.
 
 ## Theme is a first-party cookie read on the server
 
-Two token sets under `<html data-theme>`; `color-scheme` and `theme-color` rendered rather than corrected after paint; the browser harness pins one colour scheme and says why. A unit test parses the tokens file to enforce contrast floors for both sets — and, when an absent cookie follows the device, asserts that the duplicated media-query block equals its explicit twin — and a second test refuses any colour literal in the kit's stylesheet.
+Two token sets under `<html data-theme>`; `color-scheme` and `theme-color` rendered rather than corrected after paint; the browser harness pins one color scheme and says why. A unit test parses the tokens file to enforce contrast floors for both sets — and, when an absent cookie follows the device, asserts that the duplicated media-query block equals its explicit twin — and a second test refuses any color literal in the kit's stylesheet.
 
 - **Reason:** no inline script, no hydration mismatch, no consent surface.
 - **Reopen:** a product that commits to one palette skips the second set — not the tests.
@@ -90,7 +90,7 @@ The root layout carries only the globally true fields (`type`, `siteName`, `loca
 - **Reopen:** never.
 - The icons that go with it — a well-formed `icon.svg` and a checked-in `favicon.ico` rendered from it — and the raw-response assertions are the `test-harness` skill's.
 - **Every product has an SVG logo, made when it has none.** Its icons and share images are rendered from it, and nothing of the scaffold's ships (create-next-app's `favicon.ico` and `public/` files).
-- **Right-clicking the product's logo offers it in the forms people ask for.** The menu copies the SVG, downloads the SVGs for light and dark backgrounds, and downloads a brand kit (a `.zip` of both SVGs and PNGs at several sizes). The script that renders the icons makes them all. A left click still goes home, and a browser test opens the menu, reads the copied SVG back from the clipboard and fetches each file. A brand page linked from the footer offers the same files from the same list, shows the colours read from the kit's tokens, and previews each logo only on the background it is made for. A press visitor may miss the menu, and a light logo can look broken on a light tile.
+- **Right-clicking the product's logo offers it in the forms people ask for.** The menu copies the SVG, downloads the SVGs for light and dark backgrounds, and downloads a brand kit (a `.zip` of both SVGs and PNGs at several sizes). The script that renders the icons makes them all. A left click still goes home, and a browser test opens the menu, reads the copied SVG back from the clipboard and fetches each file. A brand page linked from the footer offers the same files from the same list, shows the colors read from the kit's tokens, and previews each logo only on the background it is made for. A press visitor may miss the menu, and a light logo can look broken on a light tile.
 
 ## Next.js data reads
 
@@ -130,7 +130,7 @@ A member surface and a public surface, each its own rule, carried by passthrough
 - **When:** proposed once go-live's done-when holds; not before, since development has nothing to watch.
 - **Reopen:** the service, when the owner already uses another; extend when error tracking arrives.
 
-## Behaviour analytics, cookieless
+## Behavior analytics, cookieless
 
 Use a standalone static landing document with safe URL and referrer inputs and full-load exits. Apply `product-analytics` § What binds for isolation and for the shared App Router option.
 
@@ -159,4 +159,4 @@ On the shared App Router, `/` is not static, and this rule does not make it so (
 Every sentence on them checked against the code — including that they describe only what runs today, never a tag or a job still to come. The pages land with the front door (stage 8). Until the pages and the consent at sign-up are up, the test site's address stays with the owner alone (`stages.md`, stage 7).
 
 - **Reason:** a page that promises a deletion the code does not do is the one a customer's counsel reads.
-- **Reopen:** check the promises again whenever the behaviour they describe changes.
+- **Reopen:** check the promises again whenever the behavior they describe changes.

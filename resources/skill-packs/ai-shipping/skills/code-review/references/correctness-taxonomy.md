@@ -8,13 +8,13 @@ detect it**, because a class name alone changes nothing about what a reviewer lo
 
 Lenses 1 and 2 are the ones strong reviewers — human and machine — miss most often, and the only two
 that warrant an explicit forced probe rather than a read-through. Both are failures of *looking*, not
-of judgement: the code reads sensibly at each participant, and the defect exists only in the
+of judgment: the code reads sensibly at each participant, and the defect exists only in the
 relationship between them.
 
 ---
 
 ### 1. Authority reconciliation
-Follow a proposed value through validation, normalisation, negotiation or commit. Identify downstream
+Follow a proposed value through validation, normalization, negotiation or commit. Identify downstream
 state still derived from the **proposal** when the authority can legitimately return something
 different. Check that reconciliation happens *before* the first consequential use.
 
@@ -50,7 +50,7 @@ durable.
 ### 6. Replay and effect cardinality
 Follow retries, duplicate delivery, repeated callbacks and re-entry into effects. Compare the actual
 delivery guarantee against the required effect count — especially where an effect costs money, sends
-a message or mutates a shared total. Inspect deduplication scope, lifetime, and behaviour after
+a message or mutates a shared total. Inspect deduplication scope, lifetime, and behavior after
 partial success.
 
 ### 7. Composition and precedence
@@ -66,7 +66,7 @@ representation.
 ### 9. Framing and incremental processing
 Compare logical item boundaries against actual read, write, iterator and callback boundaries. Test
 split items, combined items, partial writes and early termination. Inspect buffering, flush and
-finalisation — especially the last item.
+finalization — especially the last item.
 
 ### 10. Representation and information loss
 Compare the values a producer can emit against the distinctions a consumer relies on. Trace
@@ -82,7 +82,7 @@ Three sub-shapes carry most of it:
   sentinel like `-1` standing in for "no answer" and then being counted. **Probe:** for each value
   that can be missing, enumerate which of the six it can actually be, and check the consumer
   distinguishes the ones that matter.
-- **Projection and field-set drift.** A producer - a query, a DTO, a serialiser, a mapper - stops
+- **Projection and field-set drift.** A producer - a query, a DTO, a serializer, a mapper - stops
   emitting a field, and consumers degrade silently rather than failing. **Probe:** diff the field set
   a producer actually selects against every field its consumers read, including nested projections
   and the fields a *renderer* touches. Also check for a field read under a name the producer never

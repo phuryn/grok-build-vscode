@@ -47,7 +47,7 @@ Each finding cites the documented intent and the code that contradicts it, file 
 
 **Rank documented-but-unenforced gaps by what crossing them exposes.** That absence of enforcement is a finding on its own.
 
-**Flag undocumented-but-enforced behaviour, even though it is usually fine.** The docs are stale, weakening the next audit.
+**Flag undocumented-but-enforced behavior, even though it is usually fine.** The docs are stale, weakening the next audit.
 
 **Add this intent axis to security and performance audits.** It feeds those audits and does not replace their sink-level analysis.
 

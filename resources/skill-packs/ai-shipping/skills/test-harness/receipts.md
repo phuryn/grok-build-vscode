@@ -32,7 +32,7 @@ Each heading is a rule from `SKILL.md` or its references, with the case that tau
 
 - `2026-11-04`, an evals product: a sandboxed builder wrote tests it could not run; 9 of 193 failed on test-side mistakes on the session agent's machine, then several timed out at 30 seconds against a remote database taking 130ms per round trip.
 
-## A bug fix lands with a regression test run against broken behaviour.
+## A bug fix lands with a regression test run against broken behavior.
 
 - `2026-10-23`, a monitoring product: a review round's fix came with a journey check that passed on the commit before it; the fix was reverted and the assertion kept.
 
@@ -82,7 +82,7 @@ Each heading is a rule from `SKILL.md` or its references, with the case that tau
 
 - `2026-11-17`, the Claude Code team's account of how it verifies changes (Addy Osmani, "How the Claude Code team thinks about verification", claude.dev, 2026-11-16, read `2026-11-17`): property tests pick edge cases without the bias of the agent that wrote the code; the four kinds named are round trips, invariants, idempotency and equivalence.
 
-## When a rewrite must not change behaviour, run old and new on the same inputs.
+## When a rewrite must not change behavior, run old and new on the same inputs.
 
 - `2026-11-17`, the Claude Code team's account of how it verifies changes (Addy Osmani, "How the Claude Code team thinks about verification", claude.dev, 2026-11-16, read `2026-11-17`): for large migrations, old and new systems run on the same inputs, with irrelevant differences normalized and a list of approved ones.
 
@@ -240,7 +240,7 @@ Each heading is a rule from `SKILL.md` or its references, with the case that tau
 
 ## A change that deliberately repaints owns every assertion that named the old paint
 
-- `2026-09-20`, a live Q&A product: a repaint left old-colour assertions red, and no assertion pinned the edge that alone distinguished a control from its surface.
+- `2026-09-20`, a live Q&A product: a repaint left old-color assertions red, and no assertion pinned the edge that alone distinguished a control from its surface.
 
 ## A failure byte-identical after a fix usually means a second copy of what you fixed.
 
@@ -374,7 +374,7 @@ Each heading is a rule from `SKILL.md` or its references, with the case that tau
 
 - `2026-12-03`, an e-signature product's client-triggered Server Action reads took 1.25 s each. The main area stayed blank for 2.9 s after sending and 4.3–4.9 s on reload. Playwright waits passed.
 
-## A modal `<dialog>` is centred only by the browser's `margin: auto`, which Tailwind's preflight zeroes, and it inherits text styles from wherever its button sits.
+## A modal `<dialog>` is centered only by the browser's `margin: auto`, which Tailwind's preflight zeroes, and it inherits text styles from wherever its button sits.
 
 - `2026-10-21`, every dialog in a product opened at the top left, one opened from a table's actions cell came out right-aligned and unwrapped.
 
@@ -392,7 +392,7 @@ Each heading is a rule from `SKILL.md` or its references, with the case that tau
 
 ## A browser test that reloads on an optimistic state cancels the write it meant to check.
 
-- `2026-08-27`, a reload cancelled a write.
+- `2026-08-27`, a reload canceled a write.
 
 ## A form field can exist before the thing behind it has happened:
 
@@ -448,7 +448,7 @@ Each heading is a rule from `SKILL.md` or its references, with the case that tau
 
 ## A test can arrive broken from the tooling that wrote it.
 
-- `2026-09-20`, a regex written through a heredoc into a Python string had its `\b` turned into a backspace byte, because `\b` is a valid Python escape and `\[` is not, so one regex on the line could never match while its neighbour survived.
+- `2026-09-20`, a regex written through a heredoc into a Python string had its `\b` turned into a backspace byte, because `\b` is a valid Python escape and `\[` is not, so one regex on the line could never match while its neighbor survived.
 
 - `Undated`, earlier than `2026-09-20`, a double-encoded em dash left two assertions that could never pass.
 
@@ -458,7 +458,7 @@ Each heading is a rule from `SKILL.md` or its references, with the case that tau
 
 ## A vendor's element keys, state classes and painted surfaces are measured from the rendered DOM — never inferred from types, docs or names.
 
-- `2026-09-17`, guessed Clerk locators, colour readings and a disappearing active pill each invented a different defect.
+- `2026-09-17`, guessed Clerk locators, color readings and a disappearing active pill each invented a different defect.
 
 ## A vendor's API responses are the same: a fake returns the shape the vendor actually sends, captured from a real call, never the shape its types or docs suggest.
 

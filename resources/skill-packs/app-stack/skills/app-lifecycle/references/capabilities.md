@@ -20,7 +20,7 @@ For example, plan edge flood limits before writing any code. The request: *a lim
 3. **What to implement**, file by file — including what the user sees when a request is refused, not only the refusal.
 4. **How to test it**, honestly: what a unit test pins, what **cannot run locally** (the host's edge does not exist in development, so the proof is the deploy log and a smoke against the deployed site), and what is checked by hand on a phone.
 5. **Acceptance criteria** a person can check.
-6. **What needs a person**: the hosting plan (it bounds how many rules exist) and any number that is a judgement rather than a measurement — "if the first real room on a shared network trips it, change the number, not the design."
+6. **What needs a person**: the hosting plan (it bounds how many rules exist) and any number that is a judgment rather than a measurement — "if the first real room on a shared network trips it, change the number, not the design."
 
 ## The capabilities
 
@@ -33,7 +33,7 @@ Default stages reach the first release. The rest is proposed, not pasted. Prereq
 | Legal pages + legal consent at sign-up (the `legal-pages` skill) | before the first stranger is asked for anything (with the front door) |
 | Share cards + icons | any public page that will be pasted into a chat — the front door is one |
 | Help guides | at go-live; earlier when a directory listing asks for a docs page, or the same support question arrives twice |
-| Behaviour analytics, cookieless (the `product-analytics` skill) | a landing page exists and the privacy page can promise it |
+| Behavior analytics, cookieless (the `product-analytics` skill) | a landing page exists and the privacy page can promise it |
 | Error tracking | the first real users, or the first 500 nobody saw |
 | Production branch + release procedure | the first release to a real audience |
 | Hosted CI gate | at go-live, or when a second person pushes to the product branch — as its own change |
@@ -68,7 +68,7 @@ Error capture and alerts for failures users encounter (Sentry, on this stack); n
 - **Owner:** create the project, supply its deployment credentials, configure alert recipients.
 - **How:** the `environments` skill (variables); record the wiring in the product's integration notes when it exists.
 
-### Behaviour analytics, cookieless
+### Behavior analytics, cookieless
 Session recordings and heatmaps on a standalone static landing document by default, with cookies off and both storage consents denied. The tag stays off without a project id. Apply `product-analytics` § What binds for safe inputs, full-load exits and the shared App Router option.
 - **When:** a landing page exists and the privacy page can promise it.
 - **Owner:** create the project, switch its cookies off, capture the setting in a screenshot, on the shared App Router have Clarity's support mask the URL parameters the agent names (or decide with counsel to record them), then supply the project id.

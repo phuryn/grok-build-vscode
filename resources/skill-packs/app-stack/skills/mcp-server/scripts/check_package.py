@@ -99,11 +99,11 @@ def image_size(path):
     return None
 
 
-def luminance(hex_colour):
+def luminance(hex_color):
     def channel(c):
         c /= 255
         return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
-    r, g, b = (int(hex_colour[i:i + 2], 16) for i in (1, 3, 5))
+    r, g, b = (int(hex_color[i:i + 2], 16) for i in (1, 3, 5))
     return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
 
 
@@ -240,10 +240,10 @@ def check_interface(root, interface, has_mcp):
     prompts = interface.get("defaultPrompt")
     if prompts is not None:
         prompts = [prompts] if isinstance(prompts, str) else prompts
-        normalised = [" ".join(str(p).split()).casefold() for p in prompts]
+        normalized = [" ".join(str(p).split()).casefold() for p in prompts]
         if len(prompts) > 3:
             error("interface.defaultPrompt: at most three starter prompts")
-        if len(set(normalised)) != len(normalised):
+        if len(set(normalized)) != len(normalized):
             error("interface.defaultPrompt: starter prompts must be unique")
         for p in prompts:
             if not one_line(p) or len(p) > 128:
@@ -252,13 +252,13 @@ def check_interface(root, interface, has_mcp):
                 error(f"interface.defaultPrompt: {p!r} must not @mention a server")
 
     for field, background, label in (("brandColor", "#FFFFFF", "white"), ("brandColorDark", "#212121", "#212121")):
-        colour = interface.get(field)
-        if colour is None:
+        color = interface.get(field)
+        if color is None:
             continue
-        if not re.match(r"^#[0-9A-Fa-f]{6}$", str(colour)):
-            error(f"interface.{field}: {colour!r} must be #RRGGBB")
-        elif (ratio := contrast(colour, background)) < 2:
-            error(f"interface.{field}: {colour} is {ratio:.2f}:1 against {label}; at least 2:1 is required")
+        if not re.match(r"^#[0-9A-Fa-f]{6}$", str(color)):
+            error(f"interface.{field}: {color!r} must be #RRGGBB")
+        elif (ratio := contrast(color, background)) < 2:
+            error(f"interface.{field}: {color} is {ratio:.2f}:1 against {label}; at least 2:1 is required")
 
     for field in ("logo", "composerIcon", "logoDark", "composerIconDark"):
         value = interface.get(field)

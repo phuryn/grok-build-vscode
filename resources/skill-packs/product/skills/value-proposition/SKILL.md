@@ -105,7 +105,7 @@ Strategyzer's Value Proposition Canvas, by Alexander Osterwalder, is widely used
 
 ## How you can tell it worked
 
-All six parts are filled from evidence, and the statement names the alternative the customer uses today. Someone in the segment would recognise their own situation in it.
+All six parts are filled from evidence, and the statement names the alternative the customer uses today. Someone in the segment would recognize their own situation in it.
 
 ## Notes
 

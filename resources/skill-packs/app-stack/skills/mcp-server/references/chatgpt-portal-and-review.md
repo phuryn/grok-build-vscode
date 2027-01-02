@@ -30,7 +30,7 @@ From the publishing account to the months after publication, in the order the wo
 
 In Metadata & Skills → Review information → **Review details**. What the ZIP supplied is shown read-only and changes only with a new ZIP; the reviewer's credentials are typed here and never travel in the package.
 
-- **The test cases**: the five and three from `plugin.json`. Run every one against the test account before submitting. Rejections cite outputs that do not match the expected behaviour, that add information the request did not ask for (personal identifiers included), or that fail on one of the surfaces the plugin is offered on (ChatGPT, Codex).
+- **The test cases**: the five and three from `plugin.json`. Run every one against the test account before submitting. Rejections cite outputs that do not match the expected behavior, that add information the request did not ask for (personal identifiers included), or that fail on one of the surfaces the plugin is offered on (ChatGPT, Codex).
 - **The video.** OpenAI asks for one that shows "the main use cases and tools across supported platforms", at a URL a reviewer can open. Record it against production: on the web through a custom connector, since an unapproved plugin runs only as a local install in the desktop app or Codex, and on each other surface the plugin is offered on. One product's ran about three minutes, narrated. Show every positive case, one negative case, ChatGPT's confirmation before a destructive tool, and what the user's audience or customers see between the calls. Host it unlisted at a URL that opens without an account; with embedding off on the video host, the portal's preview may be blank while the link itself works.
 - **Release notes**: what this version changed, required at final submission.
 - **The reviewer account**, for a server with sign-in:
@@ -49,7 +49,7 @@ OpenAI gives no estimate for a review and asks that nobody contact support to ex
 
 ## Rejection and appeal
 
-The rejection email names the checks that failed. The common ones, in OpenAI's own list: the reviewers could not connect with the URL and credentials given; a test case did not produce the expected result; replies carry user-related data the privacy policy does not name; annotations do not match behaviour. Add one more: an unverified or mismatched publishing identity. One product's first rejection (2026-10-23) cited three at once: identifiers the request did not need, fields the privacy policy did not name, and the identity (`chatgpt-tools-and-data.md § Replies` and § The privacy policy, and § Before the first upload above).
+The rejection email names the checks that failed. The common ones, in OpenAI's own list: the reviewers could not connect with the URL and credentials given; a test case did not produce the expected result; replies carry user-related data the privacy policy does not name; annotations do not match behavior. Add one more: an unverified or mismatched publishing identity. One product's first rejection (2026-10-23) cited three at once: identifiers the request did not need, fields the privacy policy did not name, and the identity (`chatgpt-tools-and-data.md § Replies` and § The privacy policy, and § Before the first upload above).
 
 - **Fix, then submit a corrected ZIP**, which is what the submission page says. To argue instead, **appeal by replying to the rejection email** with the reasoning and any new information.
 - **If the rejected plugin cannot take an update**, which OpenAI support called a known issue on 2026-10-19, the fallback is a new plugin: the same identity and domain, a new plugin id, the corrected package, and the Authentication field checked again before connecting.
@@ -90,7 +90,7 @@ Approval does not publish. Open the approved version and **Publish plugin** on t
 - [ ] Without sign-in: an outside `tools/list` succeeds and an outside call is refused. With sign-in: the portal's connect succeeds with the test account.
 - [ ] No input asks for a key, password or code, and no reply carries one.
 - [ ] Every reply leaf, nested and error ones included, is named on the privacy page (a test, both ways); no internal or diagnostic id the next call does not need.
-- [ ] The hints match behaviour: irreversible effects in tools of their own, marked destructive; anything the public sees open-world.
+- [ ] The hints match behavior: irreversible effects in tools of their own, marked destructive; anything the public sees open-world.
 - [ ] The five and three cases pass in the routing evals and with the test account; the video opens without an account.
 - [ ] The four URLs answer `200` and name the same publisher; the support contact reaches a person.
 - [ ] The domain token is served as plain text.

@@ -19,7 +19,7 @@ description: "Documenting an AI-built app for handoff, review or audit: the docs
 1. Agent instructions — `AGENTS.md`, `CLAUDE.md`, and everything they import or point to. They often name the docs folder, its files, who maintains each one, and how dates are recorded.
 2. A docs location — an existing `docs/`, `documentation/`, or similar folder.
 3. Existing equivalents — documents covering the same subjects, under any name: `ARCHITECTURE.md`, `docs/security.md`, `docs/env.md`. Match on coverage, not file name.
-4. An existing test-coverage map — a file mapping behaviour to its tests, such as `docs/test-coverage.md`. Match on coverage: a `TESTS.md` or `testing.md` describing how the repo tests is the testing method, not the coverage map.
+4. An existing test-coverage map — a file mapping behavior to its tests, such as `docs/test-coverage.md`. Match on coverage: a `TESTS.md` or `testing.md` describing how the repo tests is the testing method, not the coverage map.
 5. A reports location — wherever the repo already keeps audit or review output.
 
 - **Follow what you find.** Use the repo's docs location, update its existing equivalent rather than creating a parallel file, and keep its naming and date conventions. Required contents stay the same; only location and name change. Follow any agent instructions about how or by whom a doc is maintained.

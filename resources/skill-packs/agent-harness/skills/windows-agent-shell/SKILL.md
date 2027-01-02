@@ -18,7 +18,7 @@ description: "A coding agent on Windows: Git Bash path rewriting, PowerShell quo
 
 ## Paths
 
-1. **Forward slashes, always, in anything a bash shell will read.** Bash treats `\` as an escape. Write `C:/Python313/python.exe`; Windows accepts it. Backslashes also fed Claude Code's Windows command analyser and caused permission prompts.
+1. **Forward slashes, always, in anything a bash shell will read.** Bash treats `\` as an escape. Write `C:/Python313/python.exe`; Windows accepts it. Backslashes also fed Claude Code's Windows command analyzer and caused permission prompts.
 2. **Uppercase the drive letter for any tool that takes its root from the working directory.** Use `C:/work/app` rather than `c:/work/app` with `npm --prefix`. On Vitest, a lowercase drive can give `No test suite found`, zero tests and exit 1. Keep the command shape constant when comparing runs: changed shapes can look like a worker-count cliff or a broken suite.
 3. **Prevent Git Bash from rewriting leading-slash arguments passed to native programs.** It rewrites any argument starting with `/` into a Windows path before the program sees it. `gh api /repos/owner/name` fails with `invalid API endpoint: "C:/Program Files/Git/repos/owner/name"`. `--flag=/etc/x` arrives as `--flag=C:/Program Files/Git/etc/x`. Drop the leading slash (`gh api repos/owner/name`) or set `MSYS_NO_PATHCONV=1` for that command.
 4. **Convert Git Bash's `/c/x` paths before Windows programs open them.** Git Bash spells `C:/x` as `/c/x`, which Windows programs can't open. Convert paths read from commands (`/c/x` → `C:/x`). Claude Code hook-input file paths arrive with backslashes even under Git Bash; normalize before comparing.
@@ -46,7 +46,7 @@ description: "A coding agent on Windows: Git Bash path rewriting, PowerShell quo
 
 ## Claude Code auto mode on Windows Git Bash
 
-**Make each path, directory and write target literal for the analyser.** If an ordinary command stops for manual approval, try the harmless probe `cd <dir> && sed -n '1,5p' <file>`. If the problem still reproduces, open `references/troubleshooting.md` for the dated workaround table. Drop workarounds whose cause is gone.
+**Make each path, directory and write target literal for the analyzer.** If an ordinary command stops for manual approval, try the harmless probe `cd <dir> && sed -n '1,5p' <file>`. If the problem still reproduces, open `references/troubleshooting.md` for the dated workaround table. Drop workarounds whose cause is gone.
 
 **Use directory flags for commands resolving configuration from their working directory.** Use `npm --prefix <dir> run <script>`, `git -C <dir>`, `node <absolute script path>`, and `--cwd <dir>` for delegate CLIs. `npm --prefix` was verified to set the script's own working directory and survive nested `npm run`. A standalone `cd` leaving the session's project root was bounced next call with `Shell cwd was reset to ...`.
 
@@ -60,7 +60,7 @@ description: "A coding agent on Windows: Git Bash path rewriting, PowerShell quo
 
 ## Commit messages and other text passed to a CLI
 
-**Write CLI text to a file and pass it by path.** Use `git commit -F <file>`, `gh ... --body-file <file>`, or `gh api ... -F body=@<file>`. The shell expands nothing in the file, and an analyser has nothing to infer.
+**Write CLI text to a file and pass it by path.** Use `git commit -F <file>`, `gh ... --body-file <file>`, or `gh api ... -F body=@<file>`. The shell expands nothing in the file, and an analyzer has nothing to infer.
 
 **Write text containing backslashes with the file tool.** Run scripts by path and pass other text by path. Skip heredocs even with a quoted delimiter, because the Windows Bash tool can strip an escape. See `test-harness` § Generated files in `references/rules-from-bugs.md` for the related test rule.
 
@@ -89,12 +89,13 @@ Limit how many heavy jobs run at once instead of lowering their priority.
    - **Prefer the oldest surface that answers the question.** For example: `gh api user --jq .login`, which every plausible version has.
    - **Branch on the exit code, never on stdout.** An error can itself be JSON; treating it as success can report a user called `{`.
    - **Encode the older contract in the test fake.** Reject `--json` the way the old `gh auth status` version does.
-2. **A new value on an existing message is not additive.** A new message type is additive: an old receiver doesn't recognise it and drops it. A new value on an existing field reaches the old handler's default branch. Read what it does with an unrecognised value: reject it (safe), map to a default, or half-handle it. The last two need a capability flag, exactly as a new type does.
-3. **The dev box's tools are part of what a review can see.** Tell the reviewer when the target differs, and explicitly reproduce the target's behaviour in the test. GNU coreutils 9.2 and later exit 1 when `mv -n` declines to overwrite; Git Bash's `mv` exits 0.
+2. **A new value on an existing message is not additive.** A new message type is additive: an old receiver doesn't recognize it and drops it. A new value on an existing field reaches the old handler's default branch. Read what it does with an unrecognized value: reject it (safe), map to a default, or half-handle it. The last two need a capability flag, exactly as a new type does.
+3. **The dev box's tools are part of what a review can see.** Tell the reviewer when the target differs, and explicitly reproduce the target's behavior in the test. GNU coreutils 9.2 and later exit 1 when `mv -n` declines to overwrite; Git Bash's `mv` exits 0.
+4. **Changing `HOME`, `USERPROFILE` and `APPDATA` doesn't isolate every CLI.** Some find the real profile another way and write their sign-in there, over the one you meant to protect. So before a test login, ask the CLI who is signed in (for example `railway whoami`) under the real profile. If someone is, don't log in from that Windows user; use a token or another machine. After a login, check where the file landed.
 
 ## Re-verify
 
-**Retest each version-specific fact and replace any line whose behaviour changed.** Correct its entry in `receipts.md` and remove workarounds whose cause is gone. Open `references/troubleshooting.md` for the retest matrix.
+**Retest each version-specific fact and replace any line whose behavior changed.** Correct its entry in `receipts.md` and remove workarounds whose cause is gone. Open `references/troubleshooting.md` for the retest matrix.
 
 Each rule's origin, the case that taught it, is in `receipts.md` beside this file; read it when a rule's edge is unclear.
 
@@ -106,6 +107,6 @@ A probe shows the program received the arguments, paths and text you meant. The 
 
 | File | Does |
 |---|---|
-| `scripts/check_text.py` | flags mojibake (UTF-8 decoded as CP1252 or CP1250), a UTF-8 BOM, CRLF and invalid UTF-8 in files, directories or a repository's changed and untracked files (`--changed`); `--fix-crlf` normalises line endings and nothing else; `--self-test` checks the checker |
+| `scripts/check_text.py` | flags mojibake (UTF-8 decoded as CP1252 or CP1250), a UTF-8 BOM, CRLF and invalid UTF-8 in files, directories or a repository's changed and untracked files (`--changed`); `--fix-crlf` normalizes line endings and nothing else; `--self-test` checks the checker |
 | `scripts/probe_argv.py` | prints the arguments a program actually received, its working directory and its pipe encodings, for measuring what a shell did to a command |
-| `references/troubleshooting.md` | dated Git Bash auto-mode workarounds and retest commands for individual shell behaviours |
+| `references/troubleshooting.md` | dated Git Bash auto-mode workarounds and retest commands for individual shell behaviors |
